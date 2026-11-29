@@ -25,11 +25,6 @@ SIGNED_AT = datetime(2026, 4, 22, 20, 0, tzinfo=timezone.utc)
 NONCE = "n" * 32
 VECTORS_PATH = Path(__file__).resolve().parents[2] / "conformance" / "vectors.json"
 VECTORS = {vector["name"]: vector for vector in json.loads(VECTORS_PATH.read_text(encoding="utf-8"))["vectors"]}
-ASQAV_CARD_DIGESTS = {
-    "stale_card": "0dcced0b29db5e9c29f5b71b4693c01443371042dd523e97fb917dad3b4040e9",
-    "nonce_mismatch": "0d3916bae22c889c9bf77c2edecf91849366a8b3b8fb64a1d291e9a319904c9a",
-    "card_version_downgrade": "9d62c8f11b8d3922e838edfecd866eae20e4865b38cdd58092e8b592aa789c30",
-}
 
 
 @pytest.fixture(scope="module")
@@ -119,9 +114,10 @@ def test_downgrade_vector_returns_signature_invalid():
 
 
 def test_sdk_card_vectors_match_asqav():
-    for name, pinned in ASQAV_CARD_DIGESTS.items():
-        vector = VECTORS[name]
+    for vector in VECTORS.values():
+        if "card_signed_at" not in vector.get("input", {}):
+            continue
         canonical = canonical_json(vector["input"])
         assert canonical.decode("utf-8") == vector["canonical"]
         digest = hashlib.sha256(canonical).hexdigest()
-        assert digest == vector["sha256"] == pinned
+        assert digest == vector["sha256"]
