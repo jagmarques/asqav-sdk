@@ -113,11 +113,25 @@ def test_downgrade_vector_returns_signature_invalid():
     assert verify_card(vector["input"], None, signed_at + timedelta(seconds=60)) == [SIGNATURE_INVALID]
 
 
-def test_sdk_card_vectors_match_asqav():
-    for vector in VECTORS.values():
+def _card_vector_problems(vectors):
+    problems = []
+    for name, vector in vectors.items():
         if "card_signed_at" not in vector.get("input", {}):
             continue
         canonical = canonical_json(vector["input"])
-        assert canonical.decode("utf-8") == vector["canonical"]
-        digest = hashlib.sha256(canonical).hexdigest()
-        assert digest == vector["sha256"]
+        if canonical.decode("utf-8") != vector["canonical"]:
+            problems.append(f"{name}: canonical")
+        if hashlib.sha256(canonical).hexdigest() != vector["sha256"]:
+            problems.append(f"{name}: sha256")
+    return problems
+
+
+def test_sdk_card_vectors_match_asqav():
+    assert _card_vector_problems(VECTORS) == []
+
+
+def test_sdk_card_vector_negctl_checks_unlisted_card():
+    # NEGCTL: an unlisted card vector with a planted digest must be checked.
+    vector = dict(VECTORS["tampered_signature"], sha256="0" * 64)
+    vectors = dict(VECTORS, unlisted_card=vector)
+    assert _card_vector_problems(vectors) == ["unlisted_card: sha256"]

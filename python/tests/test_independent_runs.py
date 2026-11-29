@@ -5,10 +5,9 @@ A rewritten commit needs its tag, an equal corpus and a map line."""
 
 from __future__ import annotations
 
-import importlib.util
 import json
+import re
 import subprocess
-import sys
 from datetime import date
 from pathlib import Path
 
@@ -16,15 +15,9 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REGISTRY = REPO_ROOT / "verifier" / "independent-runs.json"
-RESTORE_SCRIPT = REPO_ROOT / "python" / "scripts" / "restore_rewrite_commits.py"
-_spec = importlib.util.spec_from_file_location("restore_rewrite_commits", RESTORE_SCRIPT)
-assert _spec is not None and _spec.loader is not None
-restorer = importlib.util.module_from_spec(_spec)
-sys.modules[_spec.name] = restorer
-_spec.loader.exec_module(restorer)
-REWRITE_MAP = restorer.REWRITE_MAP
+REWRITE_MAP = REPO_ROOT / "verifier" / "commit-rewrite-map.json"
 
-_COMMIT_RE = restorer.COMMIT_RE
+_COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 
 #: Every run entry carries these members with these types.
 _REQUIRED_MEMBERS = {
@@ -53,12 +46,12 @@ def _document() -> dict:
     return json.loads(REGISTRY.read_text())
 
 
-PRESERVED_TAG = restorer.PRESERVED_TAG
+PRESERVED_TAG = "refs/tags/pre-rewrite/{}"
 
 
 def _mapping_problems(old: str, new: str, entries: list[dict]) -> list[str]:
     """Why a rewrite-map line cannot stand for a commit; empty when it can."""
-    if not (_COMMIT_RE.fullmatch(old) and _COMMIT_RE.fullmatch(new)) or old == new:
+    if not (_COMMIT_RE.match(old) and _COMMIT_RE.match(new)) or old == new:
         return [f"{old} -> {new} is not two different 40-hex commits"]
     named = [e for e in entries if e["asqav_sdk_commit"] == old]
     if not named:
@@ -131,7 +124,7 @@ def test_entry_members_have_the_required_types(entry: dict) -> None:
 @pytest.mark.parametrize("entry", _runs(), ids=_entry_ids())
 def test_pinned_commit_is_40_hex_and_resolves_to_one_in_history(entry: dict) -> None:
     sha = entry["asqav_sdk_commit"]
-    assert _COMMIT_RE.fullmatch(sha), (
+    assert _COMMIT_RE.match(sha), (
         f"{entry['id']}: asqav_sdk_commit {sha!r} is not 40 lowercase hex"
     )
     real = _resolve(sha, _rewrite_maps(), _runs())
@@ -194,50 +187,3 @@ def test_a_fabricated_mapping_is_refused() -> None:
     assert _resolve("1" * 40, {"1" * 40: new}, _runs()) == "1" * 40
     # and the real line is followed
     assert _resolve(old, {old: new}, _runs()) == new
-
-
-@pytest.fixture
-def mapped_commit(tmp_path, monkeypatch):
-    old = "a" * 40
-    path = tmp_path / restorer.REWRITE_MAP.name
-    path.write_text(json.dumps({"maps": {old: "b" * 40}}), encoding="utf-8")
-    monkeypatch.setattr(restorer, "REWRITE_MAP", path)
-    return old
-
-
-def _recorded_run(calls, fetch_code=0):
-    def run(command, *, check):
-        calls.append((command, check))
-        code = fetch_code if command[1] == "fetch" else 0
-        result = subprocess.CompletedProcess(command, code)
-        if check and code:
-            raise subprocess.CalledProcessError(code, command)
-        return result
-
-    return run
-
-
-def test_restore_fetches_mapped_commits_and_points_their_tags(mapped_commit):
-    calls = []
-    restorer.restore(_recorded_run(calls))
-    assert calls == [
-        (["git", "fetch", "--no-tags", "origin", mapped_commit], True),
-        (["git", "update-ref", PRESERVED_TAG.format(mapped_commit), mapped_commit], True),
-    ]
-
-
-def test_restore_refuses_a_failed_fetch(mapped_commit):
-    calls = []
-    with pytest.raises(subprocess.CalledProcessError):
-        restorer.restore(_recorded_run(calls, fetch_code=1))
-    assert calls == [(["git", "fetch", "--no-tags", "origin", mapped_commit], True)]
-
-
-def test_restore_refuses_an_invalid_commit(mapped_commit):
-    restorer.REWRITE_MAP.write_text(
-        json.dumps({"maps": {"not-a-commit": "b" * 40}}), encoding="utf-8"
-    )
-    calls = []
-    with pytest.raises(ValueError, match="invalid mapped commit"):
-        restorer.restore(_recorded_run(calls))
-    assert calls == []

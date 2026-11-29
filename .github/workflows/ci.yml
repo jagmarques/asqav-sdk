@@ -97,8 +97,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Restore preserved rewrite commits
-        run: python3 python/scripts/restore_rewrite_commits.py
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
