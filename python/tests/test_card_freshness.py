@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import base64
+import hashlib
+import json
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
@@ -20,6 +23,13 @@ from asqav.verifier.verify_receipt import canonical_json
 ML_DSA_65 = pytest.importorskip("dilithium_py.ml_dsa").ML_DSA_65
 SIGNED_AT = datetime(2026, 4, 22, 20, 0, tzinfo=timezone.utc)
 NONCE = "n" * 32
+VECTORS_PATH = Path(__file__).resolve().parents[2] / "conformance" / "vectors.json"
+VECTORS = {vector["name"]: vector for vector in json.loads(VECTORS_PATH.read_text(encoding="utf-8"))["vectors"]}
+ASQAV_CARD_DIGESTS = {
+    "stale_card": "0dcced0b29db5e9c29f5b71b4693c01443371042dd523e97fb917dad3b4040e9",
+    "nonce_mismatch": "0d3916bae22c889c9bf77c2edecf91849366a8b3b8fb64a1d291e9a319904c9a",
+    "card_version_downgrade": "9d62c8f11b8d3922e838edfecd866eae20e4865b38cdd58092e8b592aa789c30",
+}
 
 
 @pytest.fixture(scope="module")
@@ -84,3 +94,34 @@ def test_tampered_card_returns_signature_invalid(keypair):
     card = _signed_card(keypair)
     card["card_version"] = "a2a.v0"
     assert verify_card(card, NONCE, SIGNED_AT + timedelta(seconds=60)) == [SIGNATURE_INVALID]
+
+
+# NEGCTL
+def test_stale_card_vector_returns_card_expired():
+    vector = VECTORS["stale_card"]
+    now = datetime(2026, 4, 22, 20, 1, tzinfo=timezone.utc)
+    assert verify_card(vector["input"], None, now) == [CARD_EXPIRED, SIGNATURE_INVALID]
+
+
+# NEGCTL
+def test_nonce_mismatch_vector_returns_nonce_mismatch():
+    vector = VECTORS["nonce_mismatch"]
+    signed_at = datetime.fromisoformat(vector["input"]["card_signed_at"])
+    failures = verify_card(vector["input"], vector["peer_sent_nonce"], signed_at + timedelta(seconds=60))
+    assert failures == [NONCE_MISMATCH, SIGNATURE_INVALID]
+    assert CARD_EXPIRED not in failures
+
+
+def test_downgrade_vector_returns_signature_invalid():
+    vector = VECTORS["card_version_downgrade"]
+    signed_at = datetime.fromisoformat(vector["input"]["card_signed_at"])
+    assert verify_card(vector["input"], None, signed_at + timedelta(seconds=60)) == [SIGNATURE_INVALID]
+
+
+def test_sdk_card_vectors_match_asqav():
+    for name, pinned in ASQAV_CARD_DIGESTS.items():
+        vector = VECTORS[name]
+        canonical = canonical_json(vector["input"])
+        assert canonical.decode("utf-8") == vector["canonical"]
+        digest = hashlib.sha256(canonical).hexdigest()
+        assert digest == vector["sha256"] == pinned
