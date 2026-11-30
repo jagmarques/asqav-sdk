@@ -32,7 +32,7 @@ import zipfile
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PY_README = ROOT / "python" / "README.md"
 TS_README = ROOT / "typescript" / "README.md"
-CONTRACT_FILE = ROOT / "conformance" / "flat-signed.json"
+CONTRACT_FILE = ROOT / "contracts" / "flat-signed.json"
 WHEEL_MEMBER = "asqav/verifier/verify_receipt.py"
 TS_MEMBER = "vrShim.js"
 
@@ -333,7 +333,7 @@ def probe_node(version: str) -> list[str]:
 def load_contract() -> tuple:
     """The flat signed-member names a published artifact must carry."""
     data = json.loads(CONTRACT_FILE.read_text())
-    return tuple(data["required"]), tuple(data["optional_when_set"])
+    return tuple(data["required"]), tuple(data["optional"])
 
 def _wheel_text(path) -> tuple:
     try:
