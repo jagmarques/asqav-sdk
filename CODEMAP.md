@@ -230,7 +230,7 @@ names | tests: test files named after the module.
 
 ## verifier/artifact_probe/
 
-- `probe_published_artifacts.py` - Probe the PUBLISHED packages, in a clean environment, for everything the docs claim | symbols: published_version claimed_python_surface probe_python probe_corpus_against_installed_python claimed_node_surface probe_node load_contract probe_flat_contract main
+- `probe_published_artifacts.py` - Probe the PUBLISHED packages, in a clean environment, for everything the docs claim | symbols: published_version claimed_python_surface probe_python probe_corpus_against_installed_python claimed_node_surface probe_node main
 
 ## verifier/conformance-vectors/
 
