@@ -25,11 +25,16 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
+import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PY_README = ROOT / "python" / "README.md"
 TS_README = ROOT / "typescript" / "README.md"
+CONTRACT_FILE = ROOT / "conformance" / "flat-signed.json"
+WHEEL_MEMBER = "asqav/verifier/verify_receipt.py"
+TS_MEMBER = "vrShim.js"
 
 
 def published_version(name: str, npm: bool = False) -> str:
@@ -325,12 +330,62 @@ def probe_node(version: str) -> list[str]:
     return failures
 
 
-def main() -> int:
+def load_contract() -> tuple:
+    """The flat signed-member names a published artifact must carry."""
+    data = json.loads(CONTRACT_FILE.read_text())
+    return tuple(data["required"]), tuple(data["optional_when_set"])
+
+def _wheel_text(path) -> tuple:
+    try:
+        with zipfile.ZipFile(path) as wheel:
+            return wheel.read(WHEEL_MEMBER).decode("utf-8", "replace"), None
+    except KeyError:
+        return None, f"wheel: no {WHEEL_MEMBER}"
+    except (zipfile.BadZipFile, OSError) as err:
+        return None, f"wheel: unreadable: {err}"
+
+def _tarball_text(path) -> tuple:
+    try:
+        with tarfile.open(path, "r:*") as tar:
+            files = [m for m in tar.getmembers() if m.isfile()]
+            found = [m for m in files if pathlib.PurePosixPath(m.name).name == TS_MEMBER]
+            if len(found) == 1:
+                return tar.extractfile(found[0]).read().decode("utf-8", "replace"), None
+    except (tarfile.TarError, OSError) as err:
+        return None, f"tarball: unreadable: {err}"
+    return None, f"tarball: no {TS_MEMBER}"
+
+def probe_flat_contract(wheel_path, tarball_path) -> list[str]:
+    """Flat signed members the wheel and the npm tarball do not carry."""
+    required, optional = load_contract()
+    failures: list[str] = []
+    results = (("wheel", _wheel_text(wheel_path)), ("tarball", _tarball_text(tarball_path)))
+    for label, (text, failure) in results:
+        if failure is not None:
+            failures.append(failure)
+        else:
+            failures += [
+                f"{label}: missing {name}"
+                for name in required + optional
+                if re.search(rf"""['\"]{re.escape(name)}['\"]""", text) is None
+            ]
+    return failures
+
+def main(argv=None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--python-only", action="store_true")
     parser.add_argument("--node-only", action="store_true")
-    args = parser.parse_args()
+    parser.add_argument("--wheel", type=pathlib.Path, help="read a built wheel")
+    parser.add_argument("--tarball", type=pathlib.Path, help="read a built npm tarball")
+    args = parser.parse_args(argv)
 
+    if args.wheel is not None or args.tarball is not None:
+        if args.wheel is None or args.tarball is None:
+            parser.error("--wheel and --tarball go together")
+        flat_failures = probe_flat_contract(args.wheel, args.tarball)
+        for failure in flat_failures:
+            print(f"  - {failure}")
+        return 1 if flat_failures else 0
     failures: list[str] = []
     if not args.node_only:
         version = published_version("asqav")
@@ -354,4 +409,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    sys.exit(main())
