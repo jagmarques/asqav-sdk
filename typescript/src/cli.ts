@@ -66,14 +66,27 @@ function hasFlag(args: string[], name: string): boolean {
   return args.includes(`--${name}`);
 }
 
-function positional(args: string[]): string[] {
+const BOOLEAN_FLAGS = new Set([
+  "all", "compact", "demo", "disable", "dry-run", "enable", "fail-closed", "force",
+  "help", "json", "local", "no-color", "no-compliance-mode", "no-only-compliance",
+  "offline", "pretty", "quiet", "raw", "strict", "verbose", "verify", "version",
+  "write", "y", "yes",
+]);
+
+/** Extract positional arguments while skipping flags and value-flag operands. */
+export function positional(args: string[]): string[] {
   const out: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined) continue;
+    if (a === "--") {
+      for (let j = i + 1; j < args.length; j++) {
+        if (args[j] !== undefined) out.push(args[j]!);
+      }
+      break;
+    }
     if (a.startsWith("--")) {
-      // skip flag and its value if no `=`
-      if (!a.includes("=")) i++;
+      if (!a.includes("=") && !BOOLEAN_FLAGS.has(a.slice(2))) i++;
       continue;
     }
     out.push(a);
@@ -1451,6 +1464,68 @@ Admin commands (org halt/resume) read a dashboard session token from ASQAV_SESSI
 `);
 }
 
+const SUBCOMMAND_HELP: Record<string, string> = {
+  login: "Usage: asqav login [--api-key KEY] [--api-base URL] [--force]\nSave an API key to ~/.asqav/credentials.\n",
+  whoami: "Usage: asqav whoami [--api-key KEY]\nShow active API key source and validate it.\n",
+  status: "Usage: asqav status [--api-key KEY]\nAlias for `asqav whoami`.\n",
+  init: "Usage: asqav init [--write] [--demo] [--local] [--json]\nPrint onboarding snippet or run an offline/cloud demo.\n",
+  verify: "Usage: asqav verify <signature_id> [--output text|json]\n",
+  sign: [
+    "Usage: asqav sign --agent-id ID --action-type T [--no-compliance-mode] [--action-json PATH|-]",
+    "                  [--receipt-type TYPE] [--risk-class low|medium|high|unknown]",
+    "                  [--sandbox-state enabled|disabled|unavailable] [--iteration-id ID]",
+    "                  [--issuer-id LEGAL] [--policy-decision permit|deny|rate_limit]",
+    "                  [--decision allow|deny|rate_limit] [--reason CODE]",
+    "                  [--algorithm ml-dsa-65|ed25519|es256] [--policy-artefact PATH|-]",
+    "                  [--session-id ID] [--valid-seconds N] [--output text|json]",
+    "",
+  ].join("\n"),
+  agents: "Usage: asqav agents (list | create <name> | revoke <agent_id> [--reason X])\n",
+  "agents list": "Usage: asqav agents list\n",
+  "agents create": "Usage: asqav agents create <name>\n",
+  "agents revoke": "Usage: asqav agents revoke <agent_id> [--reason X]\n",
+  sessions: "Usage: asqav sessions (list [--limit N] [--status S] [--agent ID] | end <session_id> [--status completed])\n",
+  "sessions list": "Usage: asqav sessions list [--limit N] [--status S] [--agent ID]\n",
+  "sessions end": "Usage: asqav sessions end <session_id> [--status completed]\n",
+  replay: "Usage: asqav replay <agent_id> <session_id> [--json]\n",
+  "replay-verify": "Usage: asqav replay-verify <agent_id> <session_id> [--strict] [--output text|json]\n",
+  preflight: "Usage: asqav preflight <agent_id> <action_type> [--json]\n",
+  budget: "Usage: asqav budget (check | record)\n",
+  "budget check": "Usage: asqav budget check --agent-id <id> --limit N --estimated-cost N [--current-spend N] [--currency USD] [--json]\n",
+  "budget record": "Usage: asqav budget record --agent-id <id> --action <type> --actual-cost N --limit N [--current-spend N] [--currency USD]\n",
+  approve: "Usage: asqav approve <session_id> <entity_id> [--json]\n",
+  compliance: "Usage: asqav compliance (frameworks | export --session <id> --output <path> [--framework eu_ai_act])\n",
+  "compliance frameworks": "Usage: asqav compliance frameworks\n",
+  "compliance export": "Usage: asqav compliance export --session <id> --output <path> [--framework eu_ai_act]\n",
+  "audit-pack": [
+    "Usage: asqav audit-pack (export | verify <bundle> | policy <digest>)",
+    "",
+    "Subcommands:",
+    "  export --start ISO --end ISO --output-file PATH [--organization-id ID] [--no-only-compliance]",
+    "  verify <bundle.json|-> [--output text|json]",
+    "  verify --offline <pack.json> [--jwks FILE] [--output text|json]",
+    "  policy <sha256:hex> [--output text|json]",
+    "",
+  ].join("\n"),
+  "audit-pack export": "Usage: asqav audit-pack export --start ISO --end ISO --output-file PATH [--organization-id ID] [--no-only-compliance]\n",
+  "audit-pack verify": "Usage: asqav audit-pack verify <bundle.json|-> [--output text|json]\n       asqav audit-pack verify --offline <pack.json> [--jwks FILE] [--output text|json]\n",
+  "audit-pack policy": "Usage: asqav audit-pack policy <sha256:hex> [--output text|json]\n",
+  payloads: "Usage: asqav payloads erase <signature_id> [--yes]\n",
+  "payloads erase": "Usage: asqav payloads erase <signature_id> [--yes]\n",
+  org: "Usage: asqav org (set-compliance-strict <org_id> --enable|--disable | halt <org_id> [--reason TEXT] [--yes] | resume <org_id>)\n",
+  "org set-compliance-strict": "Usage: asqav org set-compliance-strict <org_id> --enable|--disable\n",
+  "org halt": "Usage: asqav org halt <org_id> [--reason TEXT] [--yes]\n",
+  "org resume": "Usage: asqav org resume <org_id>\n",
+  keys: "Usage: asqav keys generate --algorithm ed25519|es256 [--out PATH]\n",
+  "keys generate": "Usage: asqav keys generate --algorithm ed25519|es256 [--out PATH]\n",
+  migrate: "Usage: asqav migrate run v3-20|v3-21|v3-22\n",
+  "migrate run": "Usage: asqav migrate run v3-20|v3-21|v3-22\n",
+};
+
+function wantsHelp(args: string[]): boolean {
+  return args.includes("--help") || args.includes("-h");
+}
+
 // === Dispatcher ===
 
 export async function runCli(argv: string[]): Promise<void> {
@@ -1462,6 +1537,15 @@ export async function runCli(argv: string[]): Promise<void> {
   if (first === "-v" || first === "--version") {
     process.stdout.write(`asqav ${CLI_VERSION}\n`);
     return;
+  }
+  if (wantsHelp(rest)) {
+    const [sub] = rest;
+    const subHelp = sub && !sub.startsWith("-") ? SUBCOMMAND_HELP[`${first} ${sub}`] : undefined;
+    const helpText = subHelp ?? SUBCOMMAND_HELP[first];
+    if (helpText) {
+      process.stdout.write(helpText);
+      return;
+    }
   }
 
   switch (first) {
