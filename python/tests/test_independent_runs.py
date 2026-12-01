@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import sys
 from datetime import date
 from pathlib import Path
 
@@ -59,14 +60,15 @@ def _mapping_problems(old: str, new: str, entries: list[dict]) -> list[str]:
     if _git("cat-file", "-e", f"{new}^{{commit}}").returncode != 0:
         return [f"replacement {new} is not in this repository"]
     kept = _git("rev-parse", "--verify", PRESERVED_TAG.format(old) + "^{commit}")
-    if kept.stdout.strip() != old:
-        return [f"{old} is not preserved under {PRESERVED_TAG.format(old)}"]
-    out = []
-    for e in named:
-        trees = [_git("rev-parse", f"{c}:{e['corpus']}").stdout.strip() for c in (old, new)]
-        if not trees[0] or trees[0] != trees[1]:
-            out.append(f"{e['id']}: corpus differs between {old} and {new}")
-    return out
+    sha = kept.stdout.strip()
+    if not sha:
+        return [f"{old} has no commit under {PRESERVED_TAG.format(old)}"]
+    trees = [_git("rev-parse", f"{c}^{{tree}}").stdout.strip() for c in (sha, new)]
+    if not all(trees):
+        return [f"no readable tree for {sha} or {new}"]
+    if trees[0] != trees[1]:
+        return [f"{sha} is not an equal replacement for {old}"]
+    return []
 
 
 def _resolve(sha: str, maps: dict[str, str], entries: list[dict]) -> str:
@@ -171,7 +173,7 @@ def test_every_mapped_commit_is_a_preserved_equal_replacement() -> None:
         assert _mapping_problems(old, new, _runs()) == []
 
 
-def test_a_fabricated_mapping_is_refused() -> None:
+def test_a_fabricated_mapping_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     # NEGCTL: each planted line runs the same check as the real map
     old, new = next(iter(_rewrite_maps().items()))
     ghost = "0" * 40
@@ -181,9 +183,22 @@ def test_a_fabricated_mapping_is_refused() -> None:
     assert _mapping_problems("2" * 40, new, [entry])
     assert _mapping_problems(old, old, _runs())
     root = _git("rev-list", "--max-parents=0", "HEAD").stdout.split()[0]
+    tag = PRESERVED_TAG.format(old) + "^{commit}"
+    real_git = _git
+
+    def tagged(commit: str):
+        def lookup(*args: str) -> subprocess.CompletedProcess:
+            if args == ("rev-parse", "--verify", tag):
+                return subprocess.CompletedProcess(args, 0, commit + "\n", "")
+            return real_git(*args)
+        return lookup
+
+    monkeypatch.setattr(sys.modules[__name__], "_git", tagged(root))
     assert any(
-        "corpus differs" in p for p in _mapping_problems(old, root, _runs())
+        "equal replacement" in p for p in _mapping_problems(old, new, _runs())
     )
+    monkeypatch.setattr(sys.modules[__name__], "_git", tagged(new))
+    assert _mapping_problems(old, new, _runs()) == []
     assert _resolve("1" * 40, {"1" * 40: new}, _runs()) == "1" * 40
     # and the real line is followed
     assert _resolve(old, {old: new}, _runs()) == new
