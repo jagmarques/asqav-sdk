@@ -191,6 +191,7 @@ def test_a_fabricated_mapping_is_refused(monkeypatch: pytest.MonkeyPatch) -> Non
     assert _mapping_problems("2" * 40, new, [entry])
     assert _mapping_problems(old, old, _runs())
     root = _git("rev-list", "--max-parents=0", "HEAD").stdout.split()[0]
+    # NEGCTL: a mismatched tag, tree or corpus is refused.
     assert any(
         "not an equal replacement" in p
         for p in _mapping_problems(old, root, _runs())
