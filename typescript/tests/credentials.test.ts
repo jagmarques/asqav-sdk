@@ -378,10 +378,13 @@ describe("credentials layer + onboarding CLI (TypeScript)", () => {
     });
   });
 
-  it("init --demo skips without a key", async () => {
+  it("init --demo runs local offline Ed25519 demo without a key", async () => {
     await inTempCwd(async () => {
       await runCli(["init", "--demo"]);
-      expect(output()).toContain("skipping demo");
+      const out = output();
+      expect(out).toContain("PASS");
+      expect(out).toContain("ed25519");
+      expect(out).toContain("sha256:");
     });
   });
 

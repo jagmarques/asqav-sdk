@@ -1196,36 +1196,135 @@ def status(
     _whoami_impl(api_key)
 
 
+def _verify_offline_init_demo(
+    receipt: dict[str, Any], signature_b64: str, public_key_pem: bytes
+) -> bool:
+    import base64
+
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+    from asqav.canonicalize import canonicalize
+
+    try:
+        pub = serialization.load_pem_public_key(public_key_pem)
+        if not isinstance(pub, Ed25519PublicKey):
+            return False
+        sig_bytes = base64.b64decode(signature_b64, validate=True)
+        pub.verify(sig_bytes, canonicalize(receipt))
+        return True
+    except (InvalidSignature, ValueError, TypeError):
+        return False
+
+
+def _run_offline_init_demo(framework: str) -> dict[str, Any]:
+    import base64
+    import hashlib
+    from datetime import datetime, timezone
+    from uuid import uuid4
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from asqav.canonicalize import canonicalize
+    from asqav.keys import generate_local_keypair
+
+    kp = generate_local_keypair("ed25519")
+    priv = serialization.load_pem_private_key(kp.private_key_pem, password=None)
+    if not isinstance(priv, Ed25519PrivateKey):
+        raise ValueError("generated key is not Ed25519")
+
+    receipt: dict[str, Any] = {
+        "receipt_id": f"rcpt_demo_{uuid4().hex[:12]}",
+        "agent_name": "asqav-init-demo",
+        "action_type": "asqav:init-demo",
+        "context": {
+            "framework": framework,
+            "demo": True,
+            "mode": "offline",
+        },
+        "signed_at": datetime.now(timezone.utc).isoformat(),
+        "algorithm": "ed25519",
+    }
+    canonical_bytes = canonicalize(receipt)
+    digest = f"sha256:{hashlib.sha256(canonical_bytes).hexdigest()}"
+    signature_b64 = base64.b64encode(priv.sign(canonical_bytes)).decode("ascii")
+    verified = _verify_offline_init_demo(receipt, signature_b64, kp.public_key_pem)
+    pub_fingerprint = f"sha256:{hashlib.sha256(kp.public_key_pem).hexdigest()[:16]}"
+
+    return {
+        "receipt_id": receipt["receipt_id"],
+        "action_type": receipt["action_type"],
+        "algorithm": "ed25519",
+        "digest": digest,
+        "signature": signature_b64,
+        "public_key_fingerprint": pub_fingerprint,
+        "public_key_pem": kp.public_key_pem.decode("ascii"),
+        "verified": verified,
+        "verdict": "PASS" if verified else "FAIL",
+        "receipt": receipt,
+    }
+
+
 @app.command("init")
 def init_cmd(
     write: bool = typer.Option(False, "--write", help="Write the snippet to asqav_governance.py."),
-    demo: bool = typer.Option(False, "--demo", help="Run one labelled demo sign."),
+    demo: bool = typer.Option(
+        False,
+        "--demo",
+        help="Run a demo sign (offline Ed25519 cryptographic demo when no API key is set).",
+    ),
+    local: bool = typer.Option(
+        False, "--local", help="Run the local Ed25519 cryptographic offline demo."
+    ),
+    json_out: bool = typer.Option(False, "--json", help="Print output as JSON."),
 ) -> None:
     # Print a ready-to-paste governance snippet for this project (non-invasive).
+    import json as json_mod
     from pathlib import Path
 
     framework = _detect_framework()
-    typer.echo(f"Detected framework: {framework}")
-    typer.echo("")
     snippet = _onboarding_snippet(framework)
-    typer.echo(snippet)
-    typer.echo("Hook wiring (Claude Code): asqav hook posttool   # audit tool calls")
+    written_file: str | None = None
+    write_status: str | None = None
 
     if write:
         target = Path("asqav_governance.py")
         if target.exists():
-            typer.echo(f"\n{target} already exists; leaving it untouched.")
+            write_status = f"{target} already exists; leaving it untouched."
         else:
             target.write_text(snippet, encoding="utf-8")
-            typer.echo(f"\nWrote {target}")
+            written_file = str(target)
+            write_status = f"Wrote {target}"
 
-    if demo:
-        from asqav.credentials import resolve_api_key
+    if not json_out:
+        typer.echo(f"Detected framework: {framework}")
+        typer.echo("")
+        typer.echo(snippet)
+        typer.echo("Hook wiring (Claude Code): asqav hook posttool   # audit tool calls")
+        if write_status:
+            typer.echo(f"\n{write_status}")
 
-        key = resolve_api_key()
-        if not key:
-            typer.echo("\nNo API key resolved; skipping demo. Run `asqav login` first.")
-            return
+    if not demo and not local:
+        if json_out:
+            typer.echo(
+                json_mod.dumps(
+                    {
+                        "mode": "snippet",
+                        "framework": framework,
+                        "written_file": written_file,
+                        "snippet": snippet,
+                    },
+                    indent=2,
+                )
+            )
+        return
+
+    from asqav.credentials import resolve_api_key
+
+    key = None if local else resolve_api_key()
+    if key:
         import asqav
 
         try:
@@ -1234,8 +1333,75 @@ def init_cmd(
         except Exception as exc:
             typer.echo(f"\nDemo sign failed: {exc}")
             raise typer.Exit(code=1)
-        typer.echo(f"\nDemo signature: {sig.signature_id}")
-        typer.echo(f"Verify it: asqav verify {sig.signature_id}")
+        sig_id = str(sig.signature_id)
+        if json_out:
+            typer.echo(
+                json_mod.dumps(
+                    {
+                        "mode": "cloud",
+                        "framework": framework,
+                        "written_file": written_file,
+                        "demo": {
+                            "signature_id": sig_id,
+                            "action_type": "asqav:init-demo",
+                            "verified": True,
+                        },
+                        "next_steps": [
+                            f"asqav verify {sig_id}",
+                            "asqav audit-pack export --help",
+                            "asqav audit-pack verify --help",
+                        ],
+                    },
+                    indent=2,
+                )
+            )
+        else:
+            typer.echo(f"\nDemo signature: {sig_id}")
+            typer.echo(f"Verify it: asqav verify {sig_id}")
+        return
+
+    try:
+        offline = _run_offline_init_demo(framework)
+    except (ValueError, ImportError) as exc:
+        typer.echo(f"\nOffline demo failed: {exc}")
+        raise typer.Exit(code=1) from exc
+
+    next_steps = [
+        "asqav login",
+        "asqav audit-pack export --help",
+        "asqav audit-pack verify --help",
+    ]
+    if json_out:
+        typer.echo(
+            json_mod.dumps(
+                {
+                    "mode": "offline",
+                    "framework": framework,
+                    "written_file": written_file,
+                    "demo": offline,
+                    "next_steps": next_steps,
+                },
+                indent=2,
+            )
+        )
+    else:
+        typer.echo("\nOffline cryptographic demo (no API key required):")
+        typer.echo(
+            f"  Status:     {offline['verdict']} (ephemeral Ed25519 signature verified locally)"
+        )
+        typer.echo(f"  Receipt:    {offline['receipt_id']}")
+        typer.echo(f"  Action:     {offline['action_type']}")
+        typer.echo(f"  Algorithm:  {offline['algorithm']}")
+        typer.echo(f"  Digest:     {offline['digest']}")
+        typer.echo(f"  Signature:  {offline['signature'][:32]}...")
+        typer.echo(f"  Public key: {offline['public_key_fingerprint']}")
+        typer.echo("\nNext steps:")
+        typer.echo("  asqav login                       # authenticate for cloud sync")
+        typer.echo("  asqav audit-pack export --help    # export auditor compliance proof packs")
+        typer.echo("  asqav audit-pack verify --help    # verify auditor compliance proof packs")
+
+    if not offline["verified"]:
+        raise typer.Exit(code=1)
 
 
 # === doctor command ===
