@@ -25,11 +25,16 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
+import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PY_README = ROOT / "python" / "README.md"
 TS_README = ROOT / "typescript" / "README.md"
+CONTRACT_FILE = ROOT / "contracts" / "flat-signed.json"
+WHEEL_MEMBER = "asqav/verifier/verify_receipt.py"
+TS_MEMBER = "vrShim.js"
 
 
 def published_version(name: str, npm: bool = False) -> str:
@@ -325,11 +330,62 @@ def probe_node(version: str) -> list[str]:
     return failures
 
 
-def main() -> int:
+def load_contract():
+    data = json.loads(CONTRACT_FILE.read_text())
+    return tuple(data["required"]), tuple(data["optional"])
+
+
+def _wheel_text(path):
+    try:
+        with zipfile.ZipFile(path) as wheel:
+            return wheel.read(WHEEL_MEMBER).decode("utf-8", "replace"), None
+    except KeyError:
+        return None, f"wheel: no {WHEEL_MEMBER}"
+    except (zipfile.BadZipFile, OSError) as err:
+        return None, f"wheel: unreadable: {err}"
+
+
+def _tarball_text(path):
+    try:
+        with tarfile.open(path, "r:*") as tar:
+            found = [m for m in tar.getmembers() if m.isfile()
+                     and pathlib.PurePosixPath(m.name).name == TS_MEMBER]
+            if len(found) == 1:
+                return tar.extractfile(found[0]).read().decode("utf-8", "replace"), None
+    except (tarfile.TarError, OSError) as err:
+        return None, f"tarball: unreadable: {err}"
+    return None, f"tarball: no {TS_MEMBER}"
+
+
+def _missing(label, text, names):
+    return [f"{label}: missing {name}" for name in names
+            if re.search(rf"""['\"]{re.escape(name)}['\"]""", text) is None]
+
+
+def probe_flat_contract(wheel_path, tarball_path) -> list[str]:
+    required, optional = load_contract()
+    failures: list[str] = []
+    for label, (text, failure) in (
+        ("wheel", _wheel_text(wheel_path)), ("tarball", _tarball_text(tarball_path))
+    ):
+        failures += [failure] if failure is not None else _missing(label, text, required + optional)
+    return failures
+
+
+def main(argv=None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--python-only", action="store_true")
     parser.add_argument("--node-only", action="store_true")
-    args = parser.parse_args()
+    parser.add_argument("--wheel", type=pathlib.Path)
+    parser.add_argument("--tarball", type=pathlib.Path)
+    args = parser.parse_args(argv)
+    if (args.wheel is None) != (args.tarball is None):
+        parser.error("--wheel and --tarball go together")
+    if args.wheel is not None:
+        flat_failures = probe_flat_contract(args.wheel, args.tarball)
+        for failure in flat_failures:
+            print(f"  - {failure}")
+        return 1 if flat_failures else 0
 
     failures: list[str] = []
     if not args.node_only:
@@ -354,4 +410,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    sys.exit(main())
