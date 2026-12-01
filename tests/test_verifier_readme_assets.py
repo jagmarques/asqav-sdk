@@ -64,12 +64,14 @@ def test_dilithium_bounded_in_verify_and_all() -> None:
     assert unbounded_extras(PYPROJECT.read_text()) == []
 
 
+# NEGCTL: fixture text must be rejected through the same helper
 def test_unbuilt_asset_fixture_rejected() -> None:
     assert unbuilt_assets("download asqav-verify-linux-arm64", release_workflow()) == {
         "asqav-verify-linux-arm64"
     }
 
 
+# NEGCTL: fixture without the upper bound must name both extras
 def test_unbounded_dilithium_fixture_rejected() -> None:
     fixture = """
 [project.optional-dependencies]
