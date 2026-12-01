@@ -32,7 +32,9 @@ def unbounded_extras(text: str) -> list[str]:
 
 
 def _git(*args: str) -> str:
-    done = subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True)
+    done = subprocess.run(
+        ["git", "-C", str(ROOT), *args], check=False, capture_output=True, text=True
+    )
     if done.returncode:
         raise RuntimeError(done.stderr.strip() or f"git {args[0]} failed")
     return done.stdout
