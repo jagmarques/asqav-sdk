@@ -1282,90 +1282,61 @@ export function runOfflineInitDemo(framework: string): OfflineInitDemoResult {
   };
 }
 
-async function cmdInit(args: string[]): Promise<void> {
-  const write = hasFlag(args, "write");
-  const demo = hasFlag(args, "demo");
-  const local = hasFlag(args, "local");
-  const jsonOut = hasFlag(args, "json");
-
-  const framework = detectFramework();
-  const snippet = onboardingSnippet(framework);
-  let writtenFile: string | null = null;
-  let writeStatus: string | null = null;
-
-  if (write) {
-    const target = "asqav_governance.ts";
-    try {
-      fs.writeFileSync(target, snippet, { encoding: "utf-8", flag: "wx" });
-      writtenFile = target;
-      writeStatus = `Wrote ${target}`;
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
-      writeStatus = `${target} already exists; leaving it untouched.`;
-    }
+function writeInitSnippet(snippet: string): { writtenFile: string | null; writeStatus: string } {
+  const target = "asqav_governance.ts";
+  try {
+    fs.writeFileSync(target, snippet, { encoding: "utf-8", flag: "wx" });
+    return { writtenFile: target, writeStatus: `Wrote ${target}` };
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+    return { writtenFile: null, writeStatus: `${target} already exists; leaving it untouched.` };
   }
+}
 
-  if (!jsonOut) {
-    process.stdout.write(`Detected framework: ${framework}\n\n`);
-    process.stdout.write(snippet);
-    if (writeStatus) {
-      process.stdout.write(`\n${writeStatus}\n`);
-    }
-  }
-
-  if (!demo && !local) {
+async function runCloudInitDemo(
+  key: string,
+  framework: string,
+  writtenFile: string | null,
+  jsonOut: boolean,
+): Promise<void> {
+  try {
+    const agent = await govern({ apiKey: key, agentName: "asqav-init-demo" });
+    const sig = await agent.sign({
+      actionType: "asqav:init-demo",
+      context: { label: "asqav init demo", demo: true },
+    });
     if (jsonOut) {
       process.stdout.write(
         `${JSON.stringify(
-          { mode: "snippet", framework, written_file: writtenFile, snippet },
+          {
+            mode: "cloud",
+            framework,
+            written_file: writtenFile,
+            demo: { signature_id: sig.signatureId, action_type: "asqav:init-demo", verified: true },
+            next_steps: [
+              `asqav verify ${sig.signatureId}`,
+              "asqav audit-pack export --help",
+              "asqav audit-pack verify --help",
+            ],
+          },
           null,
           2,
         )}\n`,
       );
+      return;
     }
-    return;
+    process.stdout.write(`\nDemo signature: ${sig.signatureId}\n`);
+    process.stdout.write(`Verify it: asqav verify ${sig.signatureId}\n`);
+  } catch (err) {
+    die(`Demo sign failed: ${(err as Error).message}`);
   }
+}
 
-  const key = local ? null : resolveApiKey();
-  if (key) {
-    try {
-      const agent = await govern({ apiKey: key, agentName: "asqav-init-demo" });
-      const sig = await agent.sign({
-        actionType: "asqav:init-demo",
-        context: { label: "asqav init demo", demo: true },
-      });
-      if (jsonOut) {
-        process.stdout.write(
-          `${JSON.stringify(
-            {
-              mode: "cloud",
-              framework,
-              written_file: writtenFile,
-              demo: {
-                signature_id: sig.signatureId,
-                action_type: "asqav:init-demo",
-                verified: true,
-              },
-              next_steps: [
-                `asqav verify ${sig.signatureId}`,
-                "asqav audit-pack export --help",
-                "asqav audit-pack verify --help",
-              ],
-            },
-            null,
-            2,
-          )}\n`,
-        );
-      } else {
-        process.stdout.write(`\nDemo signature: ${sig.signatureId}\n`);
-        process.stdout.write(`Verify it: asqav verify ${sig.signatureId}\n`);
-      }
-    } catch (err) {
-      die(`Demo sign failed: ${(err as Error).message}`);
-    }
-    return;
-  }
-
+function emitOfflineInitDemo(
+  framework: string,
+  writtenFile: string | null,
+  jsonOut: boolean,
+): void {
   const offline = runOfflineInitDemo(framework);
   const nextSteps = [
     "asqav login",
@@ -1375,13 +1346,7 @@ async function cmdInit(args: string[]): Promise<void> {
   if (jsonOut) {
     process.stdout.write(
       `${JSON.stringify(
-        {
-          mode: "offline",
-          framework,
-          written_file: writtenFile,
-          demo: offline,
-          next_steps: nextSteps,
-        },
+        { mode: "offline", framework, written_file: writtenFile, demo: offline, next_steps: nextSteps },
         null,
         2,
       )}\n`,
@@ -1405,6 +1370,45 @@ async function cmdInit(args: string[]): Promise<void> {
   if (!offline.verified) {
     process.exit(1);
   }
+}
+
+async function cmdInit(args: string[]): Promise<void> {
+  const write = hasFlag(args, "write");
+  const demo = hasFlag(args, "demo");
+  const local = hasFlag(args, "local");
+  const jsonOut = hasFlag(args, "json");
+
+  const framework = detectFramework();
+  const snippet = onboardingSnippet(framework);
+  const written = write ? writeInitSnippet(snippet) : { writtenFile: null, writeStatus: null };
+
+  if (!jsonOut) {
+    process.stdout.write(`Detected framework: ${framework}\n\n`);
+    process.stdout.write(snippet);
+    if (written.writeStatus) {
+      process.stdout.write(`\n${written.writeStatus}\n`);
+    }
+  }
+
+  if (!demo && !local) {
+    if (jsonOut) {
+      process.stdout.write(
+        `${JSON.stringify(
+          { mode: "snippet", framework, written_file: written.writtenFile, snippet },
+          null,
+          2,
+        )}\n`,
+      );
+    }
+    return;
+  }
+
+  const key = local ? null : resolveApiKey();
+  if (key) {
+    await runCloudInitDemo(key, framework, written.writtenFile, jsonOut);
+    return;
+  }
+  emitOfflineInitDemo(framework, written.writtenFile, jsonOut);
 }
 
 // === Help / usage ===
