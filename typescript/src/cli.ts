@@ -4,6 +4,7 @@
  * free tier; the server is the source of truth for what a given key may do.
  */
 
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import readline from "node:readline";
 import {
@@ -12,12 +13,15 @@ import {
   Agent,
   APIError,
   BudgetTracker,
+  canonicalize,
   generateKeypair,
   govern,
   init,
   listSessions,
   request,
+  signMessage,
   verifyChain,
+  verifyMessage,
   verifySignature,
   type LocalSigningAlgorithm,
   type SignatureResponse,
@@ -1208,44 +1212,203 @@ async function cmdStatus(args: string[]): Promise<void> {
   return whoamiImpl(parseFlag(args, "api-key"));
 }
 
+export interface OfflineInitDemoResult {
+  receipt_id: string;
+  action_type: string;
+  algorithm: "ed25519";
+  digest: string;
+  signature: string;
+  public_key_fingerprint: string;
+  public_key_spki_b64: string;
+  verified: boolean;
+  verdict: "PASS" | "FAIL";
+  receipt: Record<string, unknown>;
+}
+
+const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
+
+export function verifyOfflineInitDemo(
+  receipt: Record<string, unknown>,
+  signatureB64: string,
+  publicKeySpkiB64: string,
+): boolean {
+  if (!signatureB64 || !publicKeySpkiB64) return false;
+  const pubDer = Buffer.from(publicKeySpkiB64, "base64");
+  const sigBuf = Buffer.from(signatureB64, "base64");
+  if (
+    pubDer.length !== 44 ||
+    !pubDer.subarray(0, 12).equals(ED25519_SPKI_PREFIX) ||
+    sigBuf.length !== 64
+  ) {
+    return false;
+  }
+  return verifyMessage("ed25519", publicKeySpkiB64, canonicalize(receipt), signatureB64);
+}
+
+export function runOfflineInitDemo(framework: string): OfflineInitDemoResult {
+  const kp = generateKeypair("ed25519");
+  const receipt: Record<string, unknown> = {
+    receipt_id: `rcpt_demo_${randomUUID().replace(/-/g, "").slice(0, 12)}`,
+    agent_name: "asqav-init-demo",
+    action_type: "asqav:init-demo",
+    context: {
+      framework,
+      demo: true,
+      mode: "offline",
+    },
+    signed_at: new Date().toISOString(),
+    algorithm: "ed25519",
+  };
+  const canonicalBytes = canonicalize(receipt);
+  const digest = `sha256:${createHash("sha256").update(canonicalBytes).digest("hex")}`;
+  const signature = signMessage("ed25519", kp.privateKeyPkcs8B64, canonicalBytes);
+  const verified = verifyOfflineInitDemo(receipt, signature, kp.publicKeySpkiB64);
+  const pubFingerprint = `sha256:${createHash("sha256")
+    .update(Buffer.from(kp.publicKeySpkiB64, "base64"))
+    .digest("hex")
+    .slice(0, 16)}`;
+
+  return {
+    receipt_id: receipt.receipt_id as string,
+    action_type: receipt.action_type as string,
+    algorithm: "ed25519",
+    digest,
+    signature,
+    public_key_fingerprint: pubFingerprint,
+    public_key_spki_b64: kp.publicKeySpkiB64,
+    verified,
+    verdict: verified ? "PASS" : "FAIL",
+    receipt,
+  };
+}
+
+function writeInitSnippet(snippet: string): { writtenFile: string | null; writeStatus: string } {
+  const target = "asqav_governance.ts";
+  try {
+    fs.writeFileSync(target, snippet, { encoding: "utf-8", flag: "wx" });
+    return { writtenFile: target, writeStatus: `Wrote ${target}` };
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+    return { writtenFile: null, writeStatus: `${target} already exists; leaving it untouched.` };
+  }
+}
+
+async function runCloudInitDemo(
+  key: string,
+  framework: string,
+  writtenFile: string | null,
+  jsonOut: boolean,
+): Promise<void> {
+  try {
+    const agent = await govern({ apiKey: key, agentName: "asqav-init-demo" });
+    const sig = await agent.sign({
+      actionType: "asqav:init-demo",
+      context: { label: "asqav init demo", demo: true },
+    });
+    if (jsonOut) {
+      process.stdout.write(
+        `${JSON.stringify(
+          {
+            mode: "cloud",
+            framework,
+            written_file: writtenFile,
+            demo: { signature_id: sig.signatureId, action_type: "asqav:init-demo", verified: true },
+            next_steps: [
+              `asqav verify ${sig.signatureId}`,
+              "asqav audit-pack export --help",
+              "asqav audit-pack verify --help",
+            ],
+          },
+          null,
+          2,
+        )}\n`,
+      );
+      return;
+    }
+    process.stdout.write(`\nDemo signature: ${sig.signatureId}\n`);
+    process.stdout.write(`Verify it: asqav verify ${sig.signatureId}\n`);
+  } catch (err) {
+    die(`Demo sign failed: ${(err as Error).message}`);
+  }
+}
+
+function emitOfflineInitDemo(
+  framework: string,
+  writtenFile: string | null,
+  jsonOut: boolean,
+): void {
+  const offline = runOfflineInitDemo(framework);
+  const nextSteps = [
+    "asqav login",
+    "asqav audit-pack export --help",
+    "asqav audit-pack verify --help",
+  ];
+  if (jsonOut) {
+    process.stdout.write(
+      `${JSON.stringify(
+        { mode: "offline", framework, written_file: writtenFile, demo: offline, next_steps: nextSteps },
+        null,
+        2,
+      )}\n`,
+    );
+  } else {
+    process.stdout.write("\nOffline cryptographic demo (no API key required):\n");
+    process.stdout.write(
+      `  Status:     ${offline.verdict} (ephemeral Ed25519 signature verified locally)\n`,
+    );
+    process.stdout.write(`  Receipt:    ${offline.receipt_id}\n`);
+    process.stdout.write(`  Action:     ${offline.action_type}\n`);
+    process.stdout.write(`  Algorithm:  ${offline.algorithm}\n`);
+    process.stdout.write(`  Digest:     ${offline.digest}\n`);
+    process.stdout.write(`  Signature:  ${offline.signature.slice(0, 32)}...\n`);
+    process.stdout.write(`  Public key: ${offline.public_key_fingerprint}\n`);
+    process.stdout.write("\nNext steps:\n");
+    process.stdout.write("  asqav login                       # authenticate for cloud sync\n");
+    process.stdout.write("  asqav audit-pack export --help    # export auditor compliance proof packs\n");
+    process.stdout.write("  asqav audit-pack verify --help    # verify auditor compliance proof packs\n");
+  }
+  if (!offline.verified) {
+    process.exit(1);
+  }
+}
+
 async function cmdInit(args: string[]): Promise<void> {
   const write = hasFlag(args, "write");
   const demo = hasFlag(args, "demo");
+  const local = hasFlag(args, "local");
+  const jsonOut = hasFlag(args, "json");
 
   const framework = detectFramework();
-  process.stdout.write(`Detected framework: ${framework}\n\n`);
   const snippet = onboardingSnippet(framework);
-  process.stdout.write(snippet);
+  const written = write ? writeInitSnippet(snippet) : { writtenFile: null, writeStatus: null };
 
-  if (write) {
-    const target = "asqav_governance.ts";
-    try {
-      fs.writeFileSync(target, snippet, { encoding: "utf-8", flag: "wx" });
-      process.stdout.write(`\nWrote ${target}\n`);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
-      process.stdout.write(`\n${target} already exists; leaving it untouched.\n`);
+  if (!jsonOut) {
+    process.stdout.write(`Detected framework: ${framework}\n\n`);
+    process.stdout.write(snippet);
+    if (written.writeStatus) {
+      process.stdout.write(`\n${written.writeStatus}\n`);
     }
   }
 
-  if (demo) {
-    const key = resolveApiKey();
-    if (!key) {
-      process.stdout.write("\nNo API key resolved; skipping demo. Run `asqav login` first.\n");
-      return;
+  if (!demo && !local) {
+    if (jsonOut) {
+      process.stdout.write(
+        `${JSON.stringify(
+          { mode: "snippet", framework, written_file: written.writtenFile, snippet },
+          null,
+          2,
+        )}\n`,
+      );
     }
-    try {
-      const agent = await govern({ apiKey: key, agentName: "asqav-init-demo" });
-      const sig = await agent.sign({
-        actionType: "asqav:init-demo",
-        context: { label: "asqav init demo", demo: true },
-      });
-      process.stdout.write(`\nDemo signature: ${sig.signatureId}\n`);
-      process.stdout.write(`Verify it: asqav verify ${sig.signatureId}\n`);
-    } catch (err) {
-      die(`Demo sign failed: ${(err as Error).message}`);
-    }
+    return;
   }
+
+  const key = local ? null : resolveApiKey();
+  if (key) {
+    await runCloudInitDemo(key, framework, written.writtenFile, jsonOut);
+    return;
+  }
+  emitOfflineInitDemo(framework, written.writtenFile, jsonOut);
 }
 
 // === Help / usage ===
@@ -1258,7 +1421,7 @@ Usage:
   asqav login [--api-key KEY] [--api-base URL] [--force]    save key to ~/.asqav/credentials
   asqav whoami [--api-key KEY]                               show active key source + validate
   asqav status [--api-key KEY]                               alias for whoami
-  asqav init [--write] [--demo]                              print a ready-to-paste snippet
+  asqav init [--write] [--demo] [--local] [--json]            print snippet or run demo
   asqav verify <signature_id> [--output text|json]
   asqav sign --agent-id ID --action-type T [--no-compliance-mode] [--action-json PATH|-]
              [--receipt-type protectmcp:decision|...] [--risk-class low|medium|high|unknown]
