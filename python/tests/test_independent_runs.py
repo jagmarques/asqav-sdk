@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import sys
 from datetime import date
 from pathlib import Path
 
@@ -58,14 +59,23 @@ def _mapping_problems(old: str, new: str, entries: list[dict]) -> list[str]:
         return [f"no registry entry names {old}"]
     if _git("cat-file", "-e", f"{new}^{{commit}}").returncode != 0:
         return [f"replacement {new} is not in this repository"]
-    kept = _git("rev-parse", "--verify", PRESERVED_TAG.format(old) + "^{commit}")
-    if kept.stdout.strip() != old:
-        return [f"{old} is not preserved under {PRESERVED_TAG.format(old)}"]
+    tag = PRESERVED_TAG.format(old)
+    kept = _git("rev-parse", "--verify", tag + "^{commit}")
+    if kept.returncode != 0 or not kept.stdout.strip():
+        return [f"{old} has no commit under {tag}"]
+    trees = []
+    for c in (kept.stdout.strip(), new):
+        tree = _git("rev-parse", "--verify", f"{c}^{{tree}}")
+        if tree.returncode != 0 or not tree.stdout.strip():
+            return [f"no readable tree for {c}"]
+        trees.append(tree.stdout.strip())
+    if trees[0] != trees[1]:
+        return [f"{kept.stdout.strip()} under {tag} is not an equal replacement for {old}"]
     out = []
     for e in named:
-        trees = [_git("rev-parse", f"{c}:{e['corpus']}").stdout.strip() for c in (old, new)]
-        if not trees[0] or trees[0] != trees[1]:
-            out.append(f"{e['id']}: corpus differs between {old} and {new}")
+        tree = _git("rev-parse", "--verify", f"{new}:{e['corpus']}")
+        if tree.returncode != 0 or not tree.stdout.strip():
+            out.append(f"{e['id']}: corpus {e['corpus']} is missing at {new}")
     return out
 
 
@@ -171,7 +181,7 @@ def test_every_mapped_commit_is_a_preserved_equal_replacement() -> None:
         assert _mapping_problems(old, new, _runs()) == []
 
 
-def test_a_fabricated_mapping_is_refused() -> None:
+def test_a_fabricated_mapping_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     # NEGCTL: each planted line runs the same check as the real map
     old, new = next(iter(_rewrite_maps().items()))
     ghost = "0" * 40
@@ -181,9 +191,33 @@ def test_a_fabricated_mapping_is_refused() -> None:
     assert _mapping_problems("2" * 40, new, [entry])
     assert _mapping_problems(old, old, _runs())
     root = _git("rev-list", "--max-parents=0", "HEAD").stdout.split()[0]
+    # NEGCTL: a mismatched tag, tree or corpus is refused.
     assert any(
-        "corpus differs" in p for p in _mapping_problems(old, root, _runs())
+        "not an equal replacement" in p
+        for p in _mapping_problems(old, root, _runs())
+    )
+    missing = dict(_runs()[0], corpus="no-such-corpus")
+    assert any(
+        "is missing at" in p for p in _mapping_problems(old, new, [missing])
     )
     assert _resolve("1" * 40, {"1" * 40: new}, _runs()) == "1" * 40
     # and the real line is followed
     assert _resolve(old, {old: new}, _runs()) == new
+    tag = PRESERVED_TAG.format(old) + "^{commit}"
+    real_git = _git
+
+    def tagged(result: subprocess.CompletedProcess):
+        def lookup(*args: str) -> subprocess.CompletedProcess:
+            return result if args == ("rev-parse", "--verify", tag) else real_git(*args)
+        return lookup
+
+    absent = subprocess.CompletedProcess([], 128, "", "fatal: Needed a single revision")
+    monkeypatch.setattr(sys.modules[__name__], "_git", tagged(absent))
+    assert any(
+        "has no commit under" in p for p in _mapping_problems(old, new, _runs())
+    )
+    ghost_commit = subprocess.CompletedProcess([], 0, "3" * 40 + "\n", "")
+    monkeypatch.setattr(sys.modules[__name__], "_git", tagged(ghost_commit))
+    assert any(
+        "no readable tree" in p for p in _mapping_problems(old, new, _runs())
+    )
