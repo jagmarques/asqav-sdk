@@ -54,7 +54,7 @@ httpx = ["httpx>=0.24.0"]
 # ML-DSA-65 so a buyer can verify a receipt offline without liboqs. cryptography
 # carries the Ed25519 and ES256 axes; without it those signatures downgrade to
 # INCOMPLETE rather than verifying. The main SDK defers signing to the cloud.
-verify = ["dilithium-py>=1.0.0", "cryptography>=42"]
+verify = ["dilithium-py>=1.0.0,<2", "cryptography>=42"]
 cli = ["typer>=0.12.0", "httpx>=0.24.0"]
 # Customer-bucket archive copies (criterion 761): S3 with Object Lock,
 # written with the customer's own credentials via the standard chain.
@@ -85,7 +85,7 @@ all = [
     "typer>=0.12.0",
     # The verify extra belongs in all: without dilithium-py every ML-DSA-65 test
     # skips, so a CI run on this extra never executes the signature-path tests.
-    "dilithium-py>=1.0.0",
+    "dilithium-py>=1.0.0,<2",
     "cryptography>=42",
     "langchain-core>=0.2.0",
     # crewai, llamaindex, smolagents and dspy stay out of all: each has its own extra.

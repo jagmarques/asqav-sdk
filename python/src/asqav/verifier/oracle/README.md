@@ -174,12 +174,15 @@ its own Python runtime plus `cryptography` and `dilithium-py`, so it can check
 ML-DSA-65 (Asqav's primary format), Ed25519 (EdDSA), and ES256 with nothing else
 installed.
 
-Download the Linux arm64 binary (`asqav-verify-linux-arm64`, the only asset the
-release carries), then run it on a receipt:
+Download the binary for your platform: `asqav-verify-linux-x86_64`,
+`asqav-verify-macos`, or `asqav-verify-windows-x86_64.exe`. The release carries
+these assets. Check each download with `sha256sum -c SHA256SUMS` against the
+release's SHA256SUMS, then `gh attestation verify <asset> --repo
+jagmarques/asqav-sdk`. Then run it on a receipt:
 
 ```bash
-chmod +x asqav-verify-linux-arm64
-./asqav-verify-linux-arm64 receipt.json --keys keys.json
+chmod +x asqav-verify-linux-x86_64
+./asqav-verify-linux-x86_64 receipt.json --keys keys.json
 ```
 
 It prints the same JSON verdict and uses the same exit codes (0 verified /
