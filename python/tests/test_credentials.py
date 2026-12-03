@@ -305,12 +305,13 @@ def test_init_write_creates_file(tmp_path, monkeypatch) -> None:
     assert "asqav.Agent.create" in written.read_text()
 
 
-def test_init_demo_skips_without_key(tmp_path, monkeypatch) -> None:
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("ASQAV_API_KEY", raising=False)
+def test_init_demo_runs_offline_without_key(home, monkeypatch) -> None:
+    monkeypatch.chdir(home)
     result = runner.invoke(app, ["init", "--demo"])
-    assert result.exit_code == 0
-    assert "skipping demo" in result.output
+    assert result.exit_code == 0, result.output
+    assert "PASS" in result.output
+    assert "ed25519" in result.output
+    assert "sha256:" in result.output
 
 
 @patch("asqav.govern")

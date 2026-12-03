@@ -4,6 +4,7 @@
  * free tier; the server is the source of truth for what a given key may do.
  */
 
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import readline from "node:readline";
 import {
@@ -12,12 +13,15 @@ import {
   Agent,
   APIError,
   BudgetTracker,
+  canonicalize,
   generateKeypair,
   govern,
   init,
   listSessions,
   request,
+  signMessage,
   verifyChain,
+  verifyMessage,
   verifySignature,
   type LocalSigningAlgorithm,
   type SignatureResponse,
@@ -62,14 +66,27 @@ function hasFlag(args: string[], name: string): boolean {
   return args.includes(`--${name}`);
 }
 
-function positional(args: string[]): string[] {
+const BOOLEAN_FLAGS = new Set([
+  "all", "compact", "demo", "disable", "dry-run", "enable", "fail-closed", "force",
+  "help", "json", "local", "no-color", "no-compliance-mode", "no-only-compliance",
+  "offline", "pretty", "quiet", "raw", "strict", "verbose", "verify", "version",
+  "write", "y", "yes",
+]);
+
+/** Extract positional args, skipping flags and value-flag operands. */
+export function positional(args: string[]): string[] {
   const out: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === undefined) continue;
+    if (a === "--") {
+      for (let j = i + 1; j < args.length; j++) {
+        if (args[j] !== undefined) out.push(args[j]!);
+      }
+      break;
+    }
     if (a.startsWith("--")) {
-      // skip flag and its value if no `=`
-      if (!a.includes("=")) i++;
+      if (!a.includes("=") && !BOOLEAN_FLAGS.has(a.slice(2))) i++;
       continue;
     }
     out.push(a);
@@ -1208,44 +1225,203 @@ async function cmdStatus(args: string[]): Promise<void> {
   return whoamiImpl(parseFlag(args, "api-key"));
 }
 
+export interface OfflineInitDemoResult {
+  receipt_id: string;
+  action_type: string;
+  algorithm: "ed25519";
+  digest: string;
+  signature: string;
+  public_key_fingerprint: string;
+  public_key_spki_b64: string;
+  verified: boolean;
+  verdict: "PASS" | "FAIL";
+  receipt: Record<string, unknown>;
+}
+
+const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
+
+export function verifyOfflineInitDemo(
+  receipt: Record<string, unknown>,
+  signatureB64: string,
+  publicKeySpkiB64: string,
+): boolean {
+  if (!signatureB64 || !publicKeySpkiB64) return false;
+  const pubDer = Buffer.from(publicKeySpkiB64, "base64");
+  const sigBuf = Buffer.from(signatureB64, "base64");
+  if (
+    pubDer.length !== 44 ||
+    !pubDer.subarray(0, 12).equals(ED25519_SPKI_PREFIX) ||
+    sigBuf.length !== 64
+  ) {
+    return false;
+  }
+  return verifyMessage("ed25519", publicKeySpkiB64, canonicalize(receipt), signatureB64);
+}
+
+export function runOfflineInitDemo(framework: string): OfflineInitDemoResult {
+  const kp = generateKeypair("ed25519");
+  const receipt: Record<string, unknown> = {
+    receipt_id: `rcpt_demo_${randomUUID().replace(/-/g, "").slice(0, 12)}`,
+    agent_name: "asqav-init-demo",
+    action_type: "asqav:init-demo",
+    context: {
+      framework,
+      demo: true,
+      mode: "offline",
+    },
+    signed_at: new Date().toISOString(),
+    algorithm: "ed25519",
+  };
+  const canonicalBytes = canonicalize(receipt);
+  const digest = `sha256:${createHash("sha256").update(canonicalBytes).digest("hex")}`;
+  const signature = signMessage("ed25519", kp.privateKeyPkcs8B64, canonicalBytes);
+  const verified = verifyOfflineInitDemo(receipt, signature, kp.publicKeySpkiB64);
+  const pubFingerprint = `sha256:${createHash("sha256")
+    .update(Buffer.from(kp.publicKeySpkiB64, "base64"))
+    .digest("hex")
+    .slice(0, 16)}`;
+
+  return {
+    receipt_id: receipt.receipt_id as string,
+    action_type: receipt.action_type as string,
+    algorithm: "ed25519",
+    digest,
+    signature,
+    public_key_fingerprint: pubFingerprint,
+    public_key_spki_b64: kp.publicKeySpkiB64,
+    verified,
+    verdict: verified ? "PASS" : "FAIL",
+    receipt,
+  };
+}
+
+function writeInitSnippet(snippet: string): { writtenFile: string | null; writeStatus: string } {
+  const target = "asqav_governance.ts";
+  try {
+    fs.writeFileSync(target, snippet, { encoding: "utf-8", flag: "wx" });
+    return { writtenFile: target, writeStatus: `Wrote ${target}` };
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+    return { writtenFile: null, writeStatus: `${target} already exists; leaving it untouched.` };
+  }
+}
+
+async function runCloudInitDemo(
+  key: string,
+  framework: string,
+  writtenFile: string | null,
+  jsonOut: boolean,
+): Promise<void> {
+  try {
+    const agent = await govern({ apiKey: key, agentName: "asqav-init-demo" });
+    const sig = await agent.sign({
+      actionType: "asqav:init-demo",
+      context: { label: "asqav init demo", demo: true },
+    });
+    if (jsonOut) {
+      process.stdout.write(
+        `${JSON.stringify(
+          {
+            mode: "cloud",
+            framework,
+            written_file: writtenFile,
+            demo: { signature_id: sig.signatureId, action_type: "asqav:init-demo", verified: true },
+            next_steps: [
+              `asqav verify ${sig.signatureId}`,
+              "asqav audit-pack export --help",
+              "asqav audit-pack verify --help",
+            ],
+          },
+          null,
+          2,
+        )}\n`,
+      );
+      return;
+    }
+    process.stdout.write(`\nDemo signature: ${sig.signatureId}\n`);
+    process.stdout.write(`Verify it: asqav verify ${sig.signatureId}\n`);
+  } catch (err) {
+    die(`Demo sign failed: ${(err as Error).message}`);
+  }
+}
+
+function emitOfflineInitDemo(
+  framework: string,
+  writtenFile: string | null,
+  jsonOut: boolean,
+): void {
+  const offline = runOfflineInitDemo(framework);
+  const nextSteps = [
+    "asqav login",
+    "asqav audit-pack export --help",
+    "asqav audit-pack verify --help",
+  ];
+  if (jsonOut) {
+    process.stdout.write(
+      `${JSON.stringify(
+        { mode: "offline", framework, written_file: writtenFile, demo: offline, next_steps: nextSteps },
+        null,
+        2,
+      )}\n`,
+    );
+  } else {
+    process.stdout.write("\nOffline cryptographic demo (no API key required):\n");
+    process.stdout.write(
+      `  Status:     ${offline.verdict} (ephemeral Ed25519 signature verified locally)\n`,
+    );
+    process.stdout.write(`  Receipt:    ${offline.receipt_id}\n`);
+    process.stdout.write(`  Action:     ${offline.action_type}\n`);
+    process.stdout.write(`  Algorithm:  ${offline.algorithm}\n`);
+    process.stdout.write(`  Digest:     ${offline.digest}\n`);
+    process.stdout.write(`  Signature:  ${offline.signature.slice(0, 32)}...\n`);
+    process.stdout.write(`  Public key: ${offline.public_key_fingerprint}\n`);
+    process.stdout.write("\nNext steps:\n");
+    process.stdout.write("  asqav login                       # authenticate for cloud sync\n");
+    process.stdout.write("  asqav audit-pack export --help    # export auditor compliance proof packs\n");
+    process.stdout.write("  asqav audit-pack verify --help    # verify auditor compliance proof packs\n");
+  }
+  if (!offline.verified) {
+    process.exit(1);
+  }
+}
+
 async function cmdInit(args: string[]): Promise<void> {
   const write = hasFlag(args, "write");
   const demo = hasFlag(args, "demo");
+  const local = hasFlag(args, "local");
+  const jsonOut = hasFlag(args, "json");
 
   const framework = detectFramework();
-  process.stdout.write(`Detected framework: ${framework}\n\n`);
   const snippet = onboardingSnippet(framework);
-  process.stdout.write(snippet);
+  const written = write ? writeInitSnippet(snippet) : { writtenFile: null, writeStatus: null };
 
-  if (write) {
-    const target = "asqav_governance.ts";
-    try {
-      fs.writeFileSync(target, snippet, { encoding: "utf-8", flag: "wx" });
-      process.stdout.write(`\nWrote ${target}\n`);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
-      process.stdout.write(`\n${target} already exists; leaving it untouched.\n`);
+  if (!jsonOut) {
+    process.stdout.write(`Detected framework: ${framework}\n\n`);
+    process.stdout.write(snippet);
+    if (written.writeStatus) {
+      process.stdout.write(`\n${written.writeStatus}\n`);
     }
   }
 
-  if (demo) {
-    const key = resolveApiKey();
-    if (!key) {
-      process.stdout.write("\nNo API key resolved; skipping demo. Run `asqav login` first.\n");
-      return;
+  if (!demo && !local) {
+    if (jsonOut) {
+      process.stdout.write(
+        `${JSON.stringify(
+          { mode: "snippet", framework, written_file: written.writtenFile, snippet },
+          null,
+          2,
+        )}\n`,
+      );
     }
-    try {
-      const agent = await govern({ apiKey: key, agentName: "asqav-init-demo" });
-      const sig = await agent.sign({
-        actionType: "asqav:init-demo",
-        context: { label: "asqav init demo", demo: true },
-      });
-      process.stdout.write(`\nDemo signature: ${sig.signatureId}\n`);
-      process.stdout.write(`Verify it: asqav verify ${sig.signatureId}\n`);
-    } catch (err) {
-      die(`Demo sign failed: ${(err as Error).message}`);
-    }
+    return;
   }
+
+  const key = local ? null : resolveApiKey();
+  if (key) {
+    await runCloudInitDemo(key, framework, written.writtenFile, jsonOut);
+    return;
+  }
+  emitOfflineInitDemo(framework, written.writtenFile, jsonOut);
 }
 
 // === Help / usage ===
@@ -1258,7 +1434,7 @@ Usage:
   asqav login [--api-key KEY] [--api-base URL] [--force]    save key to ~/.asqav/credentials
   asqav whoami [--api-key KEY]                               show active key source + validate
   asqav status [--api-key KEY]                               alias for whoami
-  asqav init [--write] [--demo]                              print a ready-to-paste snippet
+  asqav init [--write] [--demo] [--local] [--json]            print snippet or run demo
   asqav verify <signature_id> [--output text|json]
   asqav sign --agent-id ID --action-type T [--no-compliance-mode] [--action-json PATH|-]
              [--receipt-type protectmcp:decision|...] [--risk-class low|medium|high|unknown]
@@ -1292,7 +1468,133 @@ Admin commands (org halt/resume) read a dashboard session token from ASQAV_SESSI
 `);
 }
 
+const SUBCOMMAND_HELP: Record<string, string> = {
+  login: "Usage: asqav login [--api-key KEY] [--api-base URL] [--force]\nSave an API key to ~/.asqav/credentials.\n",
+  whoami: "Usage: asqav whoami [--api-key KEY]\nShow active API key source and validate it.\n",
+  status: "Usage: asqav status [--api-key KEY]\nAlias for `asqav whoami`.\n",
+  init: "Usage: asqav init [--write] [--demo] [--local] [--json]\nPrint onboarding snippet or run an offline/cloud demo.\n",
+  verify: "Usage: asqav verify <signature_id> [--output text|json]\n",
+  sign: [
+    "Usage: asqav sign --agent-id ID --action-type T [--no-compliance-mode] [--action-json PATH|-]",
+    "                  [--receipt-type TYPE] [--risk-class low|medium|high|unknown]",
+    "                  [--sandbox-state enabled|disabled|unavailable] [--iteration-id ID]",
+    "                  [--issuer-id LEGAL] [--policy-decision permit|deny|rate_limit]",
+    "                  [--decision allow|deny|rate_limit] [--reason CODE]",
+    "                  [--algorithm ml-dsa-65|ed25519|es256] [--policy-artefact PATH|-]",
+    "                  [--session-id ID] [--valid-seconds N] [--output text|json]",
+    "",
+  ].join("\n"),
+  agents: "Usage: asqav agents (list | create <name> | revoke <agent_id> [--reason X])\n",
+  "agents list": "Usage: asqav agents list\n",
+  "agents create": "Usage: asqav agents create <name>\n",
+  "agents revoke": "Usage: asqav agents revoke <agent_id> [--reason X]\n",
+  sessions: "Usage: asqav sessions (list [--limit N] [--status S] [--agent ID] | end <session_id> [--status completed])\n",
+  "sessions list": "Usage: asqav sessions list [--limit N] [--status S] [--agent ID]\n",
+  "sessions end": "Usage: asqav sessions end <session_id> [--status completed]\n",
+  replay: "Usage: asqav replay <agent_id> <session_id> [--json]\n",
+  "replay-verify": "Usage: asqav replay-verify <agent_id> <session_id> [--strict] [--output text|json]\n",
+  preflight: "Usage: asqav preflight <agent_id> <action_type> [--json]\n",
+  budget: "Usage: asqav budget (check | record)\n",
+  "budget check": "Usage: asqav budget check --agent-id <id> --limit N --estimated-cost N [--current-spend N] [--currency USD] [--json]\n",
+  "budget record": "Usage: asqav budget record --agent-id <id> --action <type> --actual-cost N --limit N [--current-spend N] [--currency USD]\n",
+  approve: "Usage: asqav approve <session_id> <entity_id> [--json]\n",
+  compliance: "Usage: asqav compliance (frameworks | export --session <id> --output <path> [--framework eu_ai_act])\n",
+  "compliance frameworks": "Usage: asqav compliance frameworks\n",
+  "compliance export": "Usage: asqav compliance export --session <id> --output <path> [--framework eu_ai_act]\n",
+  "audit-pack": [
+    "Usage: asqav audit-pack (export | verify <bundle> | policy <digest>)",
+    "",
+    "Subcommands:",
+    "  export --start ISO --end ISO --output-file PATH [--organization-id ID] [--no-only-compliance]",
+    "  verify <bundle.json|-> [--output text|json]",
+    "  verify --offline <pack.json> [--jwks FILE] [--output text|json]",
+    "  policy <sha256:hex> [--output text|json]",
+    "",
+  ].join("\n"),
+  "audit-pack export": "Usage: asqav audit-pack export --start ISO --end ISO --output-file PATH [--organization-id ID] [--no-only-compliance]\n",
+  "audit-pack verify": "Usage: asqav audit-pack verify <bundle.json|-> [--output text|json]\n       asqav audit-pack verify --offline <pack.json> [--jwks FILE] [--output text|json]\n",
+  "audit-pack policy": "Usage: asqav audit-pack policy <sha256:hex> [--output text|json]\n",
+  payloads: "Usage: asqav payloads erase <signature_id> [--yes]\n",
+  "payloads erase": "Usage: asqav payloads erase <signature_id> [--yes]\n",
+  org: "Usage: asqav org (set-compliance-strict <org_id> --enable|--disable | halt <org_id> [--reason TEXT] [--yes] | resume <org_id>)\n",
+  "org set-compliance-strict": "Usage: asqav org set-compliance-strict <org_id> --enable|--disable\n",
+  "org halt": "Usage: asqav org halt <org_id> [--reason TEXT] [--yes]\n",
+  "org resume": "Usage: asqav org resume <org_id>\n",
+  keys: "Usage: asqav keys generate --algorithm ed25519|es256 [--out PATH]\n",
+  "keys generate": "Usage: asqav keys generate --algorithm ed25519|es256 [--out PATH]\n",
+  migrate: "Usage: asqav migrate run v3-20|v3-21|v3-22\n",
+  "migrate run": "Usage: asqav migrate run v3-20|v3-21|v3-22\n",
+};
+
+function wantsHelp(args: string[]): boolean {
+  return args.includes("--help") || args.includes("-h");
+}
+
 // === Dispatcher ===
+
+type CliHandler = (args: string[]) => Promise<void> | void;
+
+function subcommandRouter(usage: string, subs: Record<string, CliHandler>): CliHandler {
+  return (args: string[]) => {
+    const [sub, ...rest] = args;
+    const handler = sub ? subs[sub] : undefined;
+    if (!handler) die(usage);
+    return handler(rest);
+  };
+}
+
+const CLI_COMMANDS: Record<string, CliHandler> = {
+  login: cmdLogin,
+  whoami: cmdWhoami,
+  status: cmdStatus,
+  init: cmdInit,
+  verify: cmdVerify,
+  sign: cmdSign,
+  agents: subcommandRouter("Usage: asqav agents (list | create <name> | revoke <agent_id>)", {
+    list: () => cmdAgentsList(),
+    create: cmdAgentsCreate,
+    revoke: cmdAgentRevoke,
+  }),
+  sessions: subcommandRouter("Usage: asqav sessions (list | end <session_id>)", {
+    list: cmdSessionsList,
+    end: cmdSessionsEnd,
+  }),
+  replay: cmdReplay,
+  "replay-verify": cmdReplayVerify,
+  preflight: cmdPreflight,
+  budget: subcommandRouter("Usage: asqav budget (check | record)", {
+    check: cmdBudgetCheck,
+    record: cmdBudgetRecord,
+  }),
+  approve: cmdApprove,
+  compliance: subcommandRouter("Usage: asqav compliance (frameworks | export)", {
+    frameworks: () => cmdComplianceFrameworks(),
+    export: cmdComplianceExport,
+  }),
+  "audit-pack": subcommandRouter(
+    "Usage: asqav audit-pack (export | verify <bundle> | policy <digest>)",
+    { export: cmdAuditPackExport, verify: cmdAuditPackVerify, policy: cmdAuditPackPolicy },
+  ),
+  payloads: subcommandRouter("Usage: asqav payloads erase <signature_id> --yes", {
+    erase: cmdPayloadsErase,
+  }),
+  org: subcommandRouter(
+    "Usage: asqav org (set-compliance-strict <org_id> --enable|--disable | halt <org_id> | resume <org_id>)",
+    { "set-compliance-strict": cmdOrgSetComplianceStrict, halt: cmdOrgHalt, resume: cmdOrgResume },
+  ),
+  keys: subcommandRouter("Usage: asqav keys generate --algorithm ed25519|es256 [--out PATH]", {
+    generate: cmdKeysGenerate,
+  }),
+  migrate: subcommandRouter("Usage: asqav migrate run v3-20|v3-21|v3-22", {
+    run: cmdMigrateRun,
+  }),
+};
+
+function resolveSubcommandHelp(first: string, rest: string[]): string | undefined {
+  const [sub] = rest;
+  const subHelp = sub && !sub.startsWith("-") ? SUBCOMMAND_HELP[`${first} ${sub}`] : undefined;
+  return subHelp ?? SUBCOMMAND_HELP[first];
+}
 
 export async function runCli(argv: string[]): Promise<void> {
   const [first, ...rest] = argv;
@@ -1304,85 +1606,16 @@ export async function runCli(argv: string[]): Promise<void> {
     process.stdout.write(`asqav ${CLI_VERSION}\n`);
     return;
   }
-
-  switch (first) {
-    case "login":
-      return cmdLogin(rest);
-    case "whoami":
-      return cmdWhoami(rest);
-    case "status":
-      return cmdStatus(rest);
-    case "init":
-      return cmdInit(rest);
-    case "verify":
-      return cmdVerify(rest);
-    case "sign":
-      return cmdSign(rest);
-    case "agents": {
-      const [sub, ...rest2] = rest;
-      if (sub === "list") return cmdAgentsList();
-      if (sub === "create") return cmdAgentsCreate(rest2);
-      if (sub === "revoke") return cmdAgentRevoke(rest2);
-      die("Usage: asqav agents (list | create <name> | revoke <agent_id>)");
+  if (wantsHelp(rest)) {
+    const helpText = resolveSubcommandHelp(first, rest);
+    if (helpText) {
+      process.stdout.write(helpText);
+      return;
     }
-    case "sessions": {
-      const [sub, ...rest2] = rest;
-      if (sub === "list") return cmdSessionsList(rest2);
-      if (sub === "end") return cmdSessionsEnd(rest2);
-      die("Usage: asqav sessions (list | end <session_id>)");
-    }
-    case "replay":
-      return cmdReplay(rest);
-    case "replay-verify":
-      return cmdReplayVerify(rest);
-    case "preflight":
-      return cmdPreflight(rest);
-    case "budget": {
-      const [sub, ...rest2] = rest;
-      if (sub === "check") return cmdBudgetCheck(rest2);
-      if (sub === "record") return cmdBudgetRecord(rest2);
-      die("Usage: asqav budget (check | record)");
-    }
-    case "approve":
-      return cmdApprove(rest);
-    case "compliance": {
-      const [sub, ...rest2] = rest;
-      if (sub === "frameworks") return cmdComplianceFrameworks();
-      if (sub === "export") return cmdComplianceExport(rest2);
-      die("Usage: asqav compliance (frameworks | export)");
-    }
-    case "audit-pack": {
-      const [sub, ...rest2] = rest;
-      if (sub === "export") return cmdAuditPackExport(rest2);
-      if (sub === "verify") return cmdAuditPackVerify(rest2);
-      if (sub === "policy") return cmdAuditPackPolicy(rest2);
-      die("Usage: asqav audit-pack (export | verify <bundle> | policy <digest>)");
-    }
-    case "payloads": {
-      const [sub, ...rest2] = rest;
-      if (sub === "erase") return cmdPayloadsErase(rest2);
-      die("Usage: asqav payloads erase <signature_id> --yes");
-    }
-    case "org": {
-      const [sub, ...rest2] = rest;
-      if (sub === "set-compliance-strict") return cmdOrgSetComplianceStrict(rest2);
-      if (sub === "halt") return cmdOrgHalt(rest2);
-      if (sub === "resume") return cmdOrgResume(rest2);
-      die("Usage: asqav org (set-compliance-strict <org_id> --enable|--disable | halt <org_id> | resume <org_id>)");
-    }
-    case "keys": {
-      const [sub, ...rest2] = rest;
-      if (sub === "generate") return cmdKeysGenerate(rest2);
-      die("Usage: asqav keys generate --algorithm ed25519|es256 [--out PATH]");
-    }
-    case "migrate": {
-      const [sub, ...rest2] = rest;
-      if (sub === "run") return cmdMigrateRun(rest2);
-      die("Usage: asqav migrate run v3-20|v3-21|v3-22");
-    }
-    default:
-      die(`Unknown command: ${first}\nRun 'asqav --help' for usage.`);
   }
+  const handler = CLI_COMMANDS[first];
+  if (!handler) die(`Unknown command: ${first}\nRun 'asqav --help' for usage.`);
+  return handler(rest);
 }
 
 // Entry point when invoked via the bin shim. The compiled bin file is
