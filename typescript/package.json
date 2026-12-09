@@ -1,6 +1,6 @@
 {
   "name": "@asqav/sdk",
-  "version": "0.10.14",
+  "version": "0.10.15",
   "description": "AI agent governance - audit trails, policy enforcement, ML-DSA cryptographic signatures",
   "keywords": [
     "ai",
