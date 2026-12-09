@@ -3,9 +3,19 @@
 All notable changes to the Asqav SDK are documented here.
 Both language halves version together; tags are independent (`py-v*`, `ts-v*`).
 
-## [Unreleased]
+## [0.10.15] - 2026-12-09
+
+### Added
+
+- **Local Ed25519 cryptographic demo in `asqav init --demo` / `--local` (#771).** Both the
+  Python and TypeScript CLIs can now run a self-contained sign-and-verify walkthrough without an API
+  key.
 
 ### Fixed
+
+- **CLI subcommand `--help` and positional arguments after boolean flags (#772).** The
+  TypeScript CLI now prints subcommand help for `<subcommand> --help` and preserves positional
+  arguments placed after boolean flags.
 
 - **The TypeScript offline verifier rebuilds the members a cloud flat hash-mode receipt signs.**
   It adds the signed outcome fields a receipt carries to the rebuilt bytes, as the Python
