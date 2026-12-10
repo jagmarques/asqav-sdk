@@ -2,16 +2,24 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import quote
 from uuid import uuid4
 
 __all__ = ["LocalQueue", "local_sign"]
 
 _DEFAULT_QUEUE_DIR = os.path.join(os.path.expanduser("~"), ".asqav", "queue")
+
+#: sync() claims an item by renaming it to this suffix; a crashed sync's claim
+#: older than _STALE_CLAIM_SECONDS goes back to the queue on the next sync().
+_INFLIGHT_SUFFIX = ".json.inflight"
+_STALE_CLAIM_SECONDS = 600
 
 
 def _validated_queue_dir(raw: str) -> Path:
@@ -39,7 +47,10 @@ class LocalQueue:
             or _DEFAULT_QUEUE_DIR
         )
         self.queue_dir = _validated_queue_dir(resolved)
-        self.queue_dir.mkdir(parents=True, exist_ok=True)
+        self.queue_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        # Items carry agent context: the queue dir is owner-only.
+        with contextlib.suppress(OSError):
+            self.queue_dir.chmod(0o700)
 
         # Queue an action for later sync. Returns the queue item ID.
     def enqueue(
@@ -48,6 +59,8 @@ class LocalQueue:
         action_type: str,
         context: dict[str, Any] | None = None,
     ) -> str:
+        if not isinstance(agent_id, str) or not agent_id:
+            raise ValueError("agent_id must be a non-empty string")
         now = datetime.now(timezone.utc)
         timestamp = now.strftime("%Y%m%d%H%M%S")
         short_id = uuid4().hex[:8]
@@ -64,7 +77,9 @@ class LocalQueue:
         # Write-then-rename: a crash never leaves a truncated .json behind.
         filepath = self.queue_dir / f"{item_id}.json"
         tmp_path = self.queue_dir / f"{item_id}.json.tmp"
-        tmp_path.write_text(json.dumps(payload, indent=2))
+        fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            fh.write(json.dumps(payload, indent=2))
         os.replace(tmp_path, filepath)
         return item_id
 
@@ -88,6 +103,7 @@ class LocalQueue:
         from .client._sign_body import _build_sign_body
         from .client._transport import _post
 
+        self._reclaim_stale_claims()
         items = self.list_pending()
         synced = 0
         failed = 0
@@ -95,6 +111,9 @@ class LocalQueue:
 
         for item in items:
             item_id = item["id"]
+            claimed = self._claim(item_id)
+            if claimed is None:
+                continue  # a concurrent sync() owns this item
             agent_id = item["agent_id"]
             action_type = item["action_type"]
             context = item.get("context", {})
@@ -103,7 +122,7 @@ class LocalQueue:
                 # Same body builder as Agent.sign(): under hash-only the context
                 # is digested locally and never sent.
                 _post(
-                    f"/agents/{agent_id}/sign",
+                    f"/agents/{quote(str(agent_id), safe='')}/sign",
                     _build_sign_body(
                         action_type=action_type,
                         context=context,
@@ -111,13 +130,12 @@ class LocalQueue:
                         agent_id=agent_id,
                     ),
                 )
-                # Success - remove from queue
-                filepath = self.queue_dir / f"{item_id}.json"
-                filepath.unlink(missing_ok=True)
+                claimed.unlink(missing_ok=True)
                 synced += 1
                 if on_progress:
                     on_progress(item_id, True, None)
             except Exception as exc:
+                self._release(claimed, item_id)
                 failed += 1
                 error_msg = str(exc)
                 errors.append({"id": item_id, "error": error_msg})
@@ -130,6 +148,31 @@ class LocalQueue:
             "total": synced + failed,
             "errors": errors,
         }
+
+    def _claim(self, item_id: str) -> Path | None:
+        """Atomically take one item; None when another sync() already has it."""
+        src = self.queue_dir / f"{item_id}.json"
+        dst = self.queue_dir / f"{item_id}{_INFLIGHT_SUFFIX}"
+        try:
+            os.utime(src)  # the claim's age is measured from now
+            os.rename(src, dst)
+        except FileNotFoundError:
+            return None
+        return dst
+
+    def _release(self, claimed: Path, item_id: str) -> None:
+        """Put a claimed item back in the queue after a failed send."""
+        with contextlib.suppress(FileNotFoundError):
+            os.replace(claimed, self.queue_dir / f"{item_id}.json")
+
+    def _reclaim_stale_claims(self) -> None:
+        """Requeue claims a crashed sync() left behind."""
+        cutoff = time.time() - _STALE_CLAIM_SECONDS
+        for claimed in self.queue_dir.glob(f"*{_INFLIGHT_SUFFIX}"):
+            with contextlib.suppress(OSError):
+                if claimed.stat().st_mtime < cutoff:
+                    item_id = claimed.name[: -len(_INFLIGHT_SUFFIX)]
+                    self._release(claimed, item_id)
 
         # Return number of pending items in the queue.
     def count(self) -> int:
