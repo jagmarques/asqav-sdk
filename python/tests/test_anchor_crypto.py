@@ -340,3 +340,25 @@ def test_unverified_anchor_never_upgrades_a_revoked_key() -> None:
     ks = next(a for a in result["axes"] if a["name"] == "key_status")
     assert ks["result"] == "SKIPPED", ks
     assert result["verdict"] != "verified"
+
+
+def test_generalized_time_keeps_fraction_and_rounds_up() -> None:
+    parse = v._parse_generalized_time
+    assert parse(b"20260701000000.75Z").microsecond == 750000
+    assert parse(b"20260701000000.0000001Z").microsecond == 1
+    assert parse(b"20260701000000.1234560Z").microsecond == 123456
+    assert parse(b"20260701000000Z").microsecond == 0
+
+
+@pytest.mark.parametrize(
+    ("gen_time", "expected"),
+    [("20260701000000.25Z", "PASS"), ("20260701000000.75Z", "SKIPPED")],
+)
+def test_same_second_anchor_is_judged_on_its_fraction(gen_time, expected) -> None:
+    """A TSA time in the revocation second counts only if at or before it."""
+    pytest.importorskip("dilithium_py")
+    env, jwks, tsa_pk = _signed_revoked_env(gen_time)
+    jwks["keys"][0]["revoked_at"] = "2026-07-01T00:00:00.5Z"
+    result = v.run_structured(env, jwks, None, trusted_tsa_keys=[tsa_pk])
+    ks = next(a for a in result["axes"] if a["name"] == "key_status")
+    assert ks["result"] == expected, ks

@@ -36,7 +36,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import namedtuple
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 API_BASE = "https://api.asqav.com/api/v1"
 JWKS_URL = "https://api.asqav.com/.well-known/jwks.json"
@@ -791,14 +791,18 @@ _ECDSA_SIG_OIDS = {
 
 def _parse_generalized_time(content: bytes):
     """GeneralizedTime -> aware datetime; RFC 3161 pins the Z (UTC) form."""
-    m = re.fullmatch(rb"(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(?:\.\d+)?Z", content)
+    m = re.fullmatch(rb"(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(?:\.(\d+))?Z", content)
     if m is None:
         raise _AnchorParseError("unparseable genTime")
+    *fields, frac = m.groups()
+    digits = (frac or b"").decode("ascii")
+    # Round sub-microsecond digits up so a trusted time never moves earlier
+    micros = int(digits[:6].ljust(6, "0")) + (1 if digits[6:].strip("0") else 0)
     try:
         return datetime(
-            *(int(g) for g in m.groups()), tzinfo=timezone.utc
-        )
-    except ValueError as exc:
+            *(int(g) for g in fields), tzinfo=timezone.utc
+        ) + timedelta(microseconds=micros)
+    except (ValueError, OverflowError) as exc:
         raise _AnchorParseError(f"genTime out of range: {exc}") from exc
 
 
