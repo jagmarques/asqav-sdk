@@ -44,6 +44,7 @@ from .client import (
     ApprovalResponse,
     AsqavConnectionError,
     AsqavError,
+    AsqavRefusedError,
     AsqavResponseError,
     AsqavValidationError,
     AuthenticationError,
@@ -316,6 +317,7 @@ __all__ = [
     "clear_hooks",
     # Exceptions
     "AsqavError",
+    "AsqavRefusedError",
     "AsqavConnectionError",
     "AsqavValidationError",
     "AsqavResponseError",

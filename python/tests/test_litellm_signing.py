@@ -208,6 +208,25 @@ class TestInitKeyResolution:
         logger._adapter._sign_action.assert_called_once()
 
 
+# === Refusal must propagate (SDK 781 F1) ===
+
+
+def test_signing_logger_refusal_raises(tmp_path):
+    import pytest
+
+    from asqav.client._errors import AsqavRefusedError
+
+    logger = _make_logger(tmp_path)
+    assert logger._adapter is not None
+    logger._adapter._sign_action = MagicMock(
+        side_effect=AsqavRefusedError("revoked", 403)
+    )
+    with pytest.raises(AsqavRefusedError):
+        logger.log_success_event(
+            {"model": "gpt-4", "messages": []}, _response_obj(), 0, 1
+        )
+
+
 # === Missing key -> warn + no-op ===
 
 

@@ -182,3 +182,32 @@ def test_guardrail_result_with_output():
     result = GuardrailResult(passed=False, output={"reason": "blocked"})
     assert result.passed is False
     assert result.output == {"reason": "blocked"}
+
+
+# === Refusal must propagate, not fail open (SDK 781 F1) ===
+
+
+def test_input_guardrail_refusal_raises():
+    import pytest
+
+    from asqav.client._errors import AsqavRefusedError
+
+    guardrail = _make_guardrail()
+    guardrail._sign_action = MagicMock(
+        side_effect=AsqavRefusedError("revoked", 403)
+    )
+    with pytest.raises(AsqavRefusedError):
+        asyncio.run(guardrail.run_input_guardrail(_mock_agent(), "data"))
+
+
+def test_output_guardrail_refusal_raises():
+    import pytest
+
+    from asqav.client._errors import AsqavRefusedError
+
+    guardrail = _make_guardrail()
+    guardrail._sign_action = MagicMock(
+        side_effect=AsqavRefusedError("revoked", 403)
+    )
+    with pytest.raises(AsqavRefusedError):
+        asyncio.run(guardrail.run_output_guardrail(_mock_agent(), "data"))

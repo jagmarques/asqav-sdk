@@ -14,6 +14,7 @@ except ImportError as err:
         "Install with: pip install asqav[smolagents]"
     ) from err
 
+from ..client import AsqavRefusedError
 from ._base import AsqavAdapter
 
 logger = logging.getLogger("asqav")
@@ -25,9 +26,11 @@ class AsqavSmolagentsHook(AsqavAdapter):
     """Hook that signs smolagents tool call events.
 
     Wraps smolagents Tool instances to sign ``tool:start``, ``tool:end``,
-    and ``tool:error`` governance events on every tool invocation. All
-    signing is fail-open - governance failures are logged but never
-    interrupt tool or agent execution.
+    and ``tool:error`` governance events on every tool invocation.
+    Signing failures are fail-open - governance failures are logged
+    but never interrupt tool or agent execution, except a cloud
+    refusal (``AsqavRefusedError``), which propagates and blocks the
+    tool call when raised at ``tool:start``.
 
     Args:
         api_key: Optional API key override (uses ``asqav.init()`` default).
@@ -68,6 +71,8 @@ class AsqavSmolagentsHook(AsqavAdapter):
                     "tool:start",
                     {"tool": tool_name, "input": input_preview},
                 )
+            except AsqavRefusedError:
+                raise
             except Exception as exc:
                 logger.warning("asqav tool:start signing failed (fail-open): %s", exc)
 
@@ -84,6 +89,8 @@ class AsqavSmolagentsHook(AsqavAdapter):
                         },
                         result=str(exc),
                     )
+                except AsqavRefusedError:
+                    raise
                 except Exception as sign_exc:
                     logger.warning(
                         "asqav tool:error signing failed (fail-open): %s", sign_exc
@@ -100,6 +107,8 @@ class AsqavSmolagentsHook(AsqavAdapter):
                     },
                     result=result,
                 )
+            except AsqavRefusedError:
+                raise
             except Exception as exc:
                 logger.warning("asqav tool:end signing failed (fail-open): %s", exc)
 
