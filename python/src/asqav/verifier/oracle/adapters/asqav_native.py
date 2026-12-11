@@ -250,6 +250,7 @@ class AsqavNativeAdapter(FormatAdapter):
         signed = {} if hash_mode else _payload(doc)
         now = resolve_evaluation_now(getattr(context, "evaluation_time", None))
         axes: list[tuple[str, str, str]] = [("expiry", *_vr.check_expiry(signed, now=now))]
+        tentative_nonces = _vr._unrecorded_nonce_keys(signed, self._seen_nonces)
         axes.append(("nonce", *_vr.check_nonce(signed, self._seen_nonces)))
         jwks = key_provider or {"keys": []}
         entry = self._signing_key_entry(doc, jwks)
@@ -271,6 +272,9 @@ class AsqavNativeAdapter(FormatAdapter):
         # Weigh the plain copies against the signed payload and the verified key
         msg = self.signing_input(doc)
         verifying = self._verifying_key(doc, bound_pk, msg)
+        # Only a receipt whose signature verifies may claim its nonce pair
+        if verifying is None:
+            self._seen_nonces.difference_update(tentative_nonces)
         kid = entry.get("kid") if verifying is not None and entry is not None else None
         axes.append(("outer_copies", *_vr.check_outer_copies(doc, msg, verifying, kid)))
         # Key axes weigh in only once a key resolves; with none, the

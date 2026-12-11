@@ -2912,6 +2912,35 @@ def check_controls_evaluated(payload: dict):
     return "PASS", "controls_evaluated block conforms to the closed key set"
 
 
+def _nonce_index_keys(payload: dict) -> tuple[str, str]:
+    """The (issuer, nonce) pair and its payload-specific entry in the index."""
+    try:
+        identity = hashlib.sha256(canonical_json(payload)).hexdigest()
+    except (ValueError, TypeError, RecursionError):
+        # Identity for the seen-nonce index only; never recomputed externally.
+        identity = hashlib.sha256(
+            json.dumps(payload, sort_keys=True, default=str).encode("utf-8")
+        ).hexdigest()
+    pair = f"{payload.get('issuer_id', '')}\x00{payload.get('nonce')}"
+    return pair, f"{pair}\x00{identity}"
+
+
+def _unrecorded_nonce_keys(payload: dict, seen_nonces: set | None) -> set:
+    """Index keys check_nonce would add for payload; discard them on failure."""
+    nonce = payload.get("nonce")
+    if seen_nonces is None or nonce is None or nonce == "":
+        return set()
+    return set(_nonce_index_keys(payload)) - seen_nonces
+
+
+def _release_unsigned_nonce(rows: list, seen_nonces: set | None, keys: set) -> None:
+    """Drop the nonce keys a receipt staged unless its signature verified."""
+    if seen_nonces is not None and not any(
+        row[0] == "signature" and row[1] == "PASS" for row in rows
+    ):
+        seen_nonces.difference_update(keys)
+
+
 def check_nonce(payload: dict, seen_nonces: set | None = None):
     """Replay-candidate axis over the draft 5.7 nonce: a DIFFERENT receipt
     reusing an (issuer_id, nonce) pair fails; an identical one does not."""
@@ -2925,15 +2954,7 @@ def check_nonce(payload: dict, seen_nonces: set | None = None):
             "duplicate_emission_candidate stays false (cloud passthrough axis, "
             "draft 10.4)"
         )
-    try:
-        identity = hashlib.sha256(canonical_json(payload)).hexdigest()
-    except (ValueError, TypeError, RecursionError):
-        # Identity for the seen-nonce index only; never recomputed externally.
-        identity = hashlib.sha256(
-            json.dumps(payload, sort_keys=True, default=str).encode("utf-8")
-        ).hexdigest()
-    pair = f"{issuer}\x00{nonce}"
-    entry = f"{pair}\x00{identity}"
+    pair, entry = _nonce_index_keys(payload)
     if entry in seen_nonces:
         return "PASS", "identical receipt re-verified; not a duplicate emission"
     if pair in seen_nonces:
@@ -3362,6 +3383,7 @@ def run(
 
     results = []
     results.append(("structure", *check_structure(payload)))
+    tentative_nonces = _unrecorded_nonce_keys(payload, seen_nonces)
     results.append(("nonce", *check_nonce(payload, seen_nonces)))
     # Evaluated once, up front: the anchors axis reports it, and the key_status
     # axis weighs its cryptographically-proven timing against any revoked_at.
@@ -3374,6 +3396,7 @@ def run(
         jwks, kid, alg, sig_obj, payload, envelope, msg, anchor_eval, acknowledging_kid,
         status_cutoff=status_cutoff,
     )
+    _release_unsigned_nonce(rows, seen_nonces, tentative_nonces)
     results.extend(rows)
 
     # Outside the else on purpose: a receipt binding no thumbprint still reports
@@ -3618,6 +3641,7 @@ def run_structured(
 
     axes: list[dict] = []
     axes.append(_struct_axis("structure", *check_structure(payload)))
+    tentative_nonces = _unrecorded_nonce_keys(payload, seen_nonces)
     axes.append(_struct_axis("nonce", *check_nonce(payload, seen_nonces)))
     # Evaluated once, up front: the anchors axis reports it, and the key_status
     # axis weighs its cryptographically-proven timing against any revoked_at.
@@ -3630,6 +3654,7 @@ def run_structured(
         jwks, kid, alg, sig_obj, payload, envelope, msg, anchor_eval, acknowledging_kid,
         prior_jwks=prior_jwks, status_cutoff=status_cutoff,
     )
+    _release_unsigned_nonce(rows, seen_nonces, tentative_nonces)
     axes.extend(_struct_axis(*row) for row in rows)
 
     # Outside the else on purpose: a receipt binding no thumbprint still reports

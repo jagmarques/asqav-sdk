@@ -6,13 +6,15 @@ through either documented surface gives the same axis list and a replay signal.
 
 from __future__ import annotations
 
+import base64
 import copy
 import json
 from pathlib import Path
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from asqav.verifier.verify_receipt import run_structured
+from asqav.verifier.verify_receipt import canonical_json, run, run_structured
 
 _VECTOR = (
     Path(__file__).parent.parent.parent
@@ -32,8 +34,30 @@ def jwks() -> dict:
     return json.loads((_VECTOR / "jwks.json").read_text())
 
 
+_SK = Ed25519PrivateKey.generate()
+
+
+@pytest.fixture
+def signing_jwks(jwks: dict) -> dict:
+    out = copy.deepcopy(jwks)
+    raw = _SK.public_key().public_bytes_raw()
+    out["keys"][0]["public_key"] = base64.b64encode(raw).decode()
+    out["keys"][0]["issuer_id"] = "iss-1"
+    return out
+
+
+def _signed(doc: dict) -> dict:
+    sig = _SK.sign(canonical_json(doc["payload"]))
+    doc["signature"]["sig"] = base64.b64encode(sig).decode()
+    return doc
+
+
+def _axis(report: dict, name: str) -> dict:
+    return next(a for a in report["axes"] if a["name"] == name)
+
+
 def _nonce_axis(report: dict) -> dict:
-    return next(a for a in report["axes"] if a["name"] == "nonce")
+    return _axis(report, "nonce")
 
 
 def _with_nonce(receipt: dict, nonce: str, issuer: str = "iss-1") -> dict:
@@ -62,15 +86,20 @@ class TestTheNonceAxisIsReported:
 
 
 class TestReplayIsActuallyDetected:
-    def test_a_different_receipt_reusing_the_pair_fails(self, receipt: dict, jwks: dict) -> None:
+    def test_a_different_receipt_reusing_the_pair_fails(
+        self, receipt: dict, signing_jwks: dict
+    ) -> None:
         """The axis is for a DIFFERENT receipt on the same (issuer, nonce)."""
         seen: set = set()
-        first = _with_nonce(receipt, "n-1")
+        first = _signed(_with_nonce(receipt, "n-1"))
         replay = copy.deepcopy(first)
         replay["payload"]["action_id"] = "act_DIFFERENT"
+        _signed(replay)
 
-        assert _nonce_axis(run_structured(first, jwks, None, seen_nonces=seen))["result"] == "PASS"
-        axis = _nonce_axis(run_structured(replay, jwks, None, seen_nonces=seen))
+        report = run_structured(first, signing_jwks, None, seen_nonces=seen)
+        assert _axis(report, "signature")["result"] == "PASS", report["axes"]
+        assert _nonce_axis(report)["result"] == "PASS"
+        axis = _nonce_axis(run_structured(replay, signing_jwks, None, seen_nonces=seen))
         assert axis["result"] == "FAIL", axis
         assert axis["failure_class"] == "invalid", axis
 
@@ -89,3 +118,37 @@ class TestReplayIsActuallyDetected:
         seen: set = set()
         axis = _nonce_axis(run_structured(receipt, jwks, None, seen_nonces=seen))
         assert axis["result"] == "PASS", axis
+
+
+class TestOnlySignedReceiptsClaimANonce:
+    def _pair(self, receipt: dict) -> tuple[dict, dict]:
+        genuine = _signed(_with_nonce(receipt, "n-3"))
+        forged = copy.deepcopy(genuine)
+        forged["payload"]["action_id"] = "act_FORGED"
+        return forged, genuine
+
+    def test_structured_failure_leaves_the_index_untouched(
+        self, receipt: dict, signing_jwks: dict
+    ) -> None:
+        """A forged receipt on the pair cannot make the genuine one a replay."""
+        seen: set = set()
+        forged, genuine = self._pair(receipt)
+        report = run_structured(forged, signing_jwks, None, seen_nonces=seen)
+        assert _axis(report, "signature")["result"] == "FAIL", report["axes"]
+        assert seen == set()
+        report = run_structured(genuine, signing_jwks, None, seen_nonces=seen)
+        assert _axis(report, "signature")["result"] == "PASS", report["axes"]
+        assert _nonce_axis(report)["result"] == "PASS", report["axes"]
+        assert len(seen) == 2
+
+    def test_run_failure_leaves_the_index_untouched(
+        self, receipt: dict, signing_jwks: dict, capsys: pytest.CaptureFixture
+    ) -> None:
+        """run() keeps the same boundary as run_structured()."""
+        seen: set = set()
+        forged, genuine = self._pair(receipt)
+        assert run(forged, signing_jwks, None, seen_nonces=seen) == 1
+        assert seen == set()
+        run(genuine, signing_jwks, None, seen_nonces=seen)
+        assert len(seen) == 2
+        assert "duplicate nonce" not in capsys.readouterr().out
