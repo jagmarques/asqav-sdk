@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import json as _json
 import os
 import time
+import uuid
 from collections.abc import Callable
 from http.client import HTTPException
 from typing import Any
@@ -190,6 +192,11 @@ def init(
     _org_salt = org_salt
     _timeout = float(timeout) if timeout else 30.0
 
+    # A re-init replaces the client; close the old one so its pool is freed.
+    old_client, _client = _client, None
+    if old_client is not None:
+        with contextlib.suppress(Exception):
+            old_client.close()
     if _HTTPX_AVAILABLE:
         _client = httpx.Client(
             base_url=_api_base,
@@ -198,12 +205,24 @@ def init(
         )
 
 
-@with_retry()
+def _idempotency_headers(method: str) -> dict[str, str] | None:
+    """One Idempotency-Key per logical POST, reused by every retry of it."""
+    return {"Idempotency-Key": uuid.uuid4().hex} if method.upper() == "POST" else None
+
+
 def _request(method: str, path: str, data: Any = _NO_BODY) -> dict[str, Any]:
+    return _send(method, path, data, _idempotency_headers(method))
+
+
+@with_retry()
+def _send(
+    method: str, path: str, data: Any, headers: dict[str, str] | None
+) -> dict[str, Any]:
     _ensure_initialized()
     if _HTTPX_AVAILABLE and _client:
-        return _httpx_call(method.lower(), path, data)
-    return _urllib_request(method, path, None if data is _NO_BODY else data)
+        return _httpx_call(method.lower(), path, data, headers)
+    body = None if data is _NO_BODY else data
+    return _urllib_request(method, path, body, extra_headers=headers)
 
 
 def _get(path: str) -> dict[str, Any]:
@@ -229,8 +248,12 @@ def _delete(path: str) -> dict[str, Any]:
     # Send one request on the shared httpx client; transport errors raise.
 
 
-def _httpx_call(verb: str, path: str, data: Any = _NO_BODY) -> dict[str, Any]:
-    kwargs = {} if data is _NO_BODY else {"json": data}
+def _httpx_call(
+    verb: str, path: str, data: Any = _NO_BODY, headers: dict[str, str] | None = None
+) -> dict[str, Any]:
+    kwargs: dict[str, Any] = {} if data is _NO_BODY else {"json": data}
+    if headers:
+        kwargs["headers"] = headers
     try:
         response = getattr(_client, verb)(path, **kwargs)
     except httpx.RequestError as exc:
@@ -269,6 +292,7 @@ def _urllib_request(
     method: str,
     path: str,
     data: dict[str, Any] | None = None,
+    extra_headers: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     import json
     import urllib.error
@@ -279,6 +303,7 @@ def _urllib_request(
         "X-API-Key": _api_key,
         "Content-Type": "application/json",
         "User-Agent": USER_AGENT,
+        **(extra_headers or {}),
     }
 
     body = json.dumps(data).encode("utf-8") if data else None

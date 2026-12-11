@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -83,9 +84,13 @@ async def _async_get(path: str) -> dict[str, Any]:
         return result
 
 
-    # Make an async POST request to the API.
-@with_async_retry()
+    # Make an async POST request; every retry reuses one Idempotency-Key.
 async def _async_post(path: str, data: dict[str, Any]) -> dict[str, Any]:
+    return await _async_post_once(path, data, uuid.uuid4().hex)
+
+
+@with_async_retry()
+async def _async_post_once(path: str, data: dict[str, Any], key: str) -> dict[str, Any]:
     _ensure_httpx()
     _ensure_initialized()
     api_base, api_key = _get_config()
@@ -95,7 +100,8 @@ async def _async_post(path: str, data: dict[str, Any]) -> dict[str, Any]:
         headers={"X-API-Key": api_key, "User-Agent": USER_AGENT},
         timeout=30.0,
     ) as client:
-        response = await _send(client, "post", api_base, path, json=data)
+        headers = {"Idempotency-Key": key}
+        response = await _send(client, "post", api_base, path, json=data, headers=headers)
         _handle_response(response)
         result: dict[str, Any] = _strict_response_json(response)
         return result
