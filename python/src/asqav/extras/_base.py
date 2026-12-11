@@ -12,7 +12,9 @@ import re
 import uuid
 
 from .. import client as _client
-from ..client import Agent, AsqavError, SignatureResponse
+from .._sdk_constants import REFUSAL_STATUS_CODES
+from ..client import APIError, Agent, AsqavError, SignatureResponse
+from ..client import AsqavRefusedError
 
 logger = logging.getLogger("asqav")
 
@@ -81,6 +83,11 @@ class AsqavAdapter:
             sig = self._agent.sign(action_type, context, **compliance_kwargs)
             self._signatures.append(sig)
             return sig
+        except APIError as exc:
+            if exc.status_code in REFUSAL_STATUS_CODES:
+                raise AsqavRefusedError(str(exc), exc.status_code) from exc
+            logger.warning("asqav signing failed (fail-open): %s", exc)
+            return None
         except AsqavError as exc:
             logger.warning("asqav signing failed (fail-open): %s", exc)
             return None

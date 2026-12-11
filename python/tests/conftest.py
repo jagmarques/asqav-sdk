@@ -15,6 +15,16 @@ def _isolate_asqav_credentials(tmp_path, monkeypatch):
 
 
 @pytest.fixture
+def home(tmp_path, monkeypatch):
+    monkeypatch.delenv("ASQAV_CREDENTIALS_PATH", raising=False)
+    monkeypatch.delenv("ASQAV_API_KEY", raising=False)
+    monkeypatch.delenv("ASQAV_API_BASE", raising=False)
+    monkeypatch.delenv("ASQAV_API_URL", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    return tmp_path
+
+
+@pytest.fixture
 def signing_transport():
     from asqav.client import _transport
 
