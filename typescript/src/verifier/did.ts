@@ -1,6 +1,7 @@
 /**
- * Shared DID resolver mapping a verificationMethod DID URL to a raw Ed25519 key, a port of the Python
- * oracle's `did.py`. did:key resolves inline; everything else comes from an injected map, never a fetch.
+ * Shared DID resolver mapping a verificationMethod DID URL to a raw Ed25519
+ * key, a port of the Python oracle's `did.py`. did:key resolves inline;
+ * everything else comes from an injected map, never a fetch
  */
 
 /** Bitcoin base58 alphabet - the base58btc encoding multibase 'z' uses. */
@@ -17,7 +18,9 @@ const B64URL = /^[A-Za-z0-9_-]+$/;
 /** Multicodec prefix for an Ed25519 public key (unsigned-varint 0xed01). */
 const ED25519_MULTICODEC = Uint8Array.from([0xed, 0x01]);
 
-/** Decode a base58btc string to bytes, preserving leading-zero bytes as '1's. */
+/**
+ * * Decode a base58btc string to bytes, preserving leading-zero bytes as '1's
+ */
 export function b58btcDecode(text: string): Uint8Array {
   if (text.length > B58_MAX_CHARS) {
     throw new Error(`base58btc text longer than ${B58_MAX_CHARS} chars`);
@@ -49,7 +52,10 @@ function startsWith(buf: Uint8Array, prefix: Uint8Array): boolean {
   return true;
 }
 
-/** Return the raw 32-byte Ed25519 key from a `did:key` 'z...' identifier, or null. */
+/**
+ * * Return the raw 32-byte Ed25519 key from a `did:key` 'z...' identifier, or
+ * null
+ */
 function decodeDidKey(identifier: string): Uint8Array | null {
   if (!identifier.startsWith("z")) return null;
   let decoded: Uint8Array;
@@ -74,7 +80,9 @@ function hexToBytes(hex: string): Uint8Array | null {
   return out;
 }
 
-/** Coerce injected key material (raw bytes or hex string) to raw 32-byte form. */
+/**
+ * * Coerce injected key material (raw bytes or hex string) to raw 32-byte form
+ */
 function coerceRaw(material: unknown): Uint8Array | null {
   let raw: Uint8Array | null;
   if (material instanceof Uint8Array) {
@@ -98,7 +106,10 @@ function b64urlDecode(value: string): Uint8Array {
   return new Uint8Array(raw);
 }
 
-/** OKP/Ed25519 JWK -> raw 32-byte key; null for any other curve or bad encoding. */
+/**
+ * * OKP/Ed25519 JWK -> raw 32-byte key; null for any other curve or bad
+ * encoding
+ */
 function rawFromJwk(jwk: unknown): Uint8Array | null {
   if (jwk === null || typeof jwk !== "object" || Array.isArray(jwk)) return null;
   const rec = jwk as Record<string, unknown>;
@@ -112,7 +123,9 @@ function rawFromJwk(jwk: unknown): Uint8Array | null {
   return raw.length === 32 ? raw : null;
 }
 
-/** Extract the raw Ed25519 key one DID-document verificationMethod publishes. */
+/**
+ * * Extract the raw Ed25519 key one DID-document verificationMethod publishes
+ */
 function rawFromVerificationMethod(vm: unknown): Uint8Array | null {
   if (vm === null || typeof vm !== "object" || Array.isArray(vm)) return null;
   const rec = vm as Record<string, unknown>;
@@ -179,8 +192,9 @@ function keyFromDidDocument(
 }
 
 /**
- * Resolve a verificationMethod DID URL to `[rawKeyOrNull, note]`. did:key resolves inline; others come
- * from `injected`, keyed by full DID URL then bare DID. No network.
+ * Resolve a verificationMethod DID URL to `[rawKeyOrNull, note]`. did:key
+ * resolves inline; others come from `injected`, keyed by full DID URL then bare
+ * DID. No network
  */
 export function resolveEd25519Key(
   didUrl: string,

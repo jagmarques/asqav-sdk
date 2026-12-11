@@ -6,7 +6,8 @@ import { signOrThrow, toJsonSafeResult } from "./_base.js";
 
 export { AsqavRefusedError as AsqavBlockedError } from "./_base.js";
 
-// Local copies of @opentelemetry/api 1.x types so users without OTel can still import this.
+// Local copies of @opentelemetry/api 1.x types so users without OTel can still
+// import this
 
 type AttributeValue =
   | string
@@ -58,13 +59,14 @@ export interface Tracer {
 // === Action-type mapping ===
 
 /**
- * Map a Vercel AI SDK span name (`ai.generateText`, `ai.toolCall`, ...) to an asqav action_type.
- * Full list: https://ai-sdk.dev/docs/ai-sdk-core/telemetry#collected-data.
+ * Map a Vercel AI SDK span name (`ai.generateText`, `ai.toolCall`, ...) to an
+ * asqav action_type. Full list:
+ * https://ai-sdk.dev/docs/ai-sdk-core/telemetry#collected-data
  */
 export function mapSpanNameToActionType(name: string): string {
   if (!name) return "ai:span";
-  // Tool calls. AI SDK uses `ai.toolCall` as the span name; tool name
-  // travels in attributes (`ai.toolCall.name`).
+  // Tool calls. AI SDK uses `ai.toolCall` as the span name; tool name travels
+  // in attributes (`ai.toolCall.name`)
   if (name === "ai.toolCall" || name.startsWith("ai.toolCall.")) {
     return "ai:tool_call";
   }
@@ -83,7 +85,7 @@ export function mapSpanNameToActionType(name: string): string {
   if (name === "ai.embed" || name === "ai.embedMany" || name.startsWith("ai.embed")) {
     return "ai:embed";
   }
-  // Fallback: replace `ai.foo.bar` -> `ai:foo_bar`.
+  // Fallback: replace `ai.foo.bar` -> `ai:foo_bar`
   if (name.startsWith("ai.")) {
     return `ai:${name.slice(3).replace(/\./g, "_")}`;
   }
@@ -177,8 +179,9 @@ function makeSpan(
 }
 
 /**
- * Build a `Tracer` for `generateText({ experimental_telemetry: { tracer } })`. Each span fires a
- * fire-and-forget `agent.sign` on end; network errors are swallowed so signing never breaks generation.
+ * Build a `Tracer` for `generateText({ experimental_telemetry: { tracer }
+ * })`. Each span fires a fire-and-forget `agent.sign` on end; network errors
+ * are swallowed so signing never breaks generation
  */
 export function createAsqavExporter(opts: CreateAsqavExporterOptions): Tracer {
   if (!opts.agent && !opts.agentId) {
@@ -188,14 +191,13 @@ export function createAsqavExporter(opts: CreateAsqavExporterOptions): Tracer {
   }
 
   const onError = opts.onError ?? ((err, span) => {
-    // Fail-open: never throw, just warn.
-    // eslint-disable-next-line no-console
+    // Fail-open: never throw, just warn. eslint-disable-next-line no-console
     console.warn(`[asqav/vercel-ai] sign failed for span ${span.name}:`, err);
   });
 
   const handleEnd = (state: SpanState): void => {
     if (!opts.agent) {
-      // Lazy attach not supported in v1: require pre-built agent.
+      // Lazy attach not supported in v1: require pre-built agent
       onError(
         new Error("createAsqavExporter requires a pre-built Agent"),
         { name: state.name, attributes: state.attributes },
@@ -221,8 +223,8 @@ export function createAsqavExporter(opts: CreateAsqavExporterOptions): Tracer {
       context.original_action_type = baseAction;
     }
 
-    // Fire-and-forget. No await, no throw.
-    // 787: span attributes carry the AI SDK outcome; bind them as result
+    // Fire-and-forget. No await, no throw. 787: span attributes carry the AI
+    // SDK outcome; bind them as result
     const outcome = isError && state.exception !== undefined
       ? { error: context.error }
       : { ...state.attributes };
@@ -261,7 +263,7 @@ export function createAsqavExporter(opts: CreateAsqavExporterOptions): Tracer {
       arg2?: F | unknown,
       arg3?: F,
     ): unknown {
-      // Resolve the (options, context, fn) overload set used by OTel.
+      // Resolve the (options, context, fn) overload set used by OTel
       let options: unknown;
       let fn: F | undefined;
       if (typeof arg1 === "function") {
@@ -284,7 +286,7 @@ export function createAsqavExporter(opts: CreateAsqavExporterOptions): Tracer {
             span.end();
             throw err;
           }).then((value) => {
-            // Only end if the user's fn didn't already call span.end().
+            // Only end if the user's fn didn't already call span.end()
             span.end();
             return value;
           });
@@ -361,5 +363,5 @@ export function wrapTools<T extends Record<string, AiToolLike>>(
   return out as T;
 }
 
-// Exported for tests.
+// Exported for tests
 export const _internal = { mapSpanNameToActionType, noop };

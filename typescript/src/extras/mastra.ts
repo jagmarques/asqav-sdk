@@ -74,7 +74,7 @@ export class AsqavMastraHook extends AsqavAdapter {
    */
   static async loadPeer(): Promise<unknown> {
     try {
-      // Optional peer; not declared in normal dependencies.
+      // Optional peer; not declared in normal dependencies
       // @ts-ignore optional peer dependency
       return (await import("@mastra/core")) as unknown;
     } catch (err) {

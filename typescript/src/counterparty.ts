@@ -1,6 +1,7 @@
 /**
- * Counterparty acknowledgment binding helpers for the IETF Compliance Receipts profile. The binding
- * travels on the signed payload of B's `protectmcp:acknowledgment` receipt and gates verification.
+ * Counterparty acknowledgment binding helpers for the IETF Compliance Receipts
+ * profile. The binding travels on the signed payload of B's
+ * `protectmcp:acknowledgment` receipt and gates verification
  */
 
 import { createHash } from "node:crypto";
@@ -32,8 +33,9 @@ export interface CounterpartyBinding {
 }
 
 /**
- * Per-axis outcome of the SDK-side counterparty-binding check; `label` is matches | mismatch |
- * unresolved | kid_mismatch, mirroring the cloud's `counterparty_binding_verified` axis.
+ * Per-axis outcome of the SDK-side counterparty-binding check; `label` is
+ * matches | mismatch | unresolved | kid_mismatch, mirroring the cloud's
+ * `counterparty_binding_verified` axis
  */
 export interface CounterpartyBindingVerification {
   valid: boolean | null;
@@ -205,8 +207,9 @@ export function computeCounterpartyBinding(
 }
 
 /**
- * Re-derive and compare the binding's `envelope_hash`, returning a label that separates a tampered
- * handoff from a missing originator. `kidMatches` is null when `expect_ack_from` was not declared.
+ * Re-derive and compare the binding's `envelope_hash`, returning a label that
+ * separates a tampered handoff from a missing originator. `kidMatches` is null
+ * when `expect_ack_from` was not declared
  */
 export function verifyCounterpartyBinding(
   acknowledgmentEnvelope: Record<string, unknown>,
