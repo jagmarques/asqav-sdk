@@ -142,8 +142,8 @@ export class AsqavAdapter {
     const onError = this.options.onError ?? defaultOnError;
 
     if (this.options.observe) {
-      // observe mode mirrors Python ``AsqavAdapter._observe``.
-      // eslint-disable-next-line no-console
+      // observe mode mirrors Python
+      // ``AsqavAdapter._observe`` eslint-disable-next-line no-console
       console.info(
         `[asqav] OBSERVE: would sign ${input.actionType}`,
         input.context ?? {},
@@ -151,8 +151,8 @@ export class AsqavAdapter {
       return;
     }
 
-    // Fire-and-forget; never await so callbacks stay synchronous for
-    // host frameworks that expect synchronous return values.
+    // Fire-and-forget; never await so callbacks stay synchronous for host
+    // frameworks that expect synchronous return values
     void (async () => {
       try {
         const agent = await this.resolveAgent();
@@ -165,7 +165,7 @@ export class AsqavAdapter {
         try {
           onError(err, { actionType: input.actionType });
         } catch {
-          // Swallow secondary errors from the user-supplied handler.
+          // Swallow secondary errors from the user-supplied handler
         }
       }
     })();
@@ -200,8 +200,9 @@ function defaultOnError(err: unknown, ctx: { actionType: string }): void {
 }
 
 /**
- * Throw the canonical missing-peer error, mirroring the Python ``ImportError`` contract. ``cause`` keeps
- * the underlying module-resolution error visible to the user.
+ * Throw the canonical missing-peer error, mirroring the Python ``ImportError``
+ * contract. ``cause`` keeps the underlying module-resolution error visible to
+ * the user
  */
 export function raiseMissingPeer(
   framework: string,

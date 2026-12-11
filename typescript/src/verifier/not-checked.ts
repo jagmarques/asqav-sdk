@@ -1,15 +1,19 @@
 /**
- * The non-coverage declaration every `verify()` result carries, a mirror of the Python
- * verifier's `NOT_CHECKED`. A verifier that reports only what it checked lets a reader
- * mistake silence for coverage.
+ * The non-coverage declaration every `verify()` result carries, a mirror of the
+ * Python verifier's `NOT_CHECKED`. A verifier that reports only what it checked
+ * lets a reader mistake silence for coverage.
  *
- * `condition` is null when the check is never performed at any invocation, and names the
- * input that would enable it when the gap is one this caller can close. This list is longer
- * than the Python one: this port runs no anchor cryptography at all, so the checks Python
- * performs partially are declared here as never performed.
+ * `condition` is null when the check is never performed at any invocation, and
+ * names the input that would enable it when the gap is one this caller can
+ * close. This list is longer than the Python one: this port runs no anchor
+ * cryptography at all, so the checks Python performs partially are declared
+ * here as never performed
  */
 
-/** One declared gap between what this verifier checks and what a receipt claims. */
+/**
+ * * One declared gap between what this verifier checks and what a receipt
+ * claims
+ */
 export interface NotCheckedEntry {
   /** The check not performed (snake_case, stable across languages). */
   check: string;
@@ -167,13 +171,18 @@ export const AXIS_ORDER = [
 export interface CoverageEntry {
   /** The check (a NOT_CHECKED row's `check`, or an axis name). */
   id: string;
-  /** not_implemented: declared and never evaluated; not_reached: evaluation stopped first. */
+  /**
+   * * not_implemented: declared and never evaluated; not_reached: evaluation
+   * stopped first
+   */
   reason: "not_implemented" | "not_reached";
   /** Whether the tool implements the check at all. */
   status: "not_implemented" | "implemented";
   /** The requirement family, on not_implemented entries. */
   requirement?: string;
-  /** The caller input that would enable the check, on not_implemented entries. */
+  /**
+   * * The caller input that would enable the check, on not_implemented entries
+   */
   condition?: string | null;
 }
 
@@ -182,9 +191,14 @@ export interface CoverageEntry {
  * mirrored from the reviewer's tool, so the keys stay snake_case deliberately.
  */
 export interface Coverage {
-  /** null when the full axis sequence ran; else the axis evaluation stopped at. */
+  /**
+   * * null when the full axis sequence ran; else the axis evaluation stopped at
+   */
   stopped_at: string | null;
-  /** not_implemented entries first (table order), then not_reached axes in axis order. */
+  /**
+   * * not_implemented entries first (table order), then not_reached axes in
+   * axis order
+   */
   checks_not_evaluated: CoverageEntry[];
 }
 

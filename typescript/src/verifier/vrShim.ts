@@ -1,6 +1,7 @@
 /**
- * A focused port of the `verify_receipt.py` helpers the Asqav-native and ACTA adapters reuse, so
- * the TS oracle reproduces the same bytes and the same structure verdict as the Python surface.
+ * A focused port of the `verify_receipt.py` helpers the Asqav-native and ACTA
+ * adapters reuse, so the TS oracle reproduces the same bytes and the same
+ * structure verdict as the Python surface
  */
 
 import { asqavJcs, exceedsDepth } from "./canonical.js";
@@ -75,7 +76,10 @@ export function isRecognisedMode(value: unknown): boolean {
   return typeof value === "string" && RECOGNISED_MODES.has(value);
 }
 
-/** Closed controls_evaluated key set; mirrors the client false-attestation guard. */
+/**
+ * * Closed controls_evaluated key set; mirrors the client false-attestation
+ * guard
+ */
 const ALLOWED_CONTROL_KEYS = new Set([
   "emergency_halt",
   "delegation_scope",
@@ -89,7 +93,9 @@ const ALLOWED_CONTROL_KEYS = new Set([
 /** Bare 64-hex (no prefix); the quorum attestation_hash form. */
 const BARE_SHA256_RE = /^[0-9a-f]{64}$/;
 
-/** Decode standard or url-safe base64, padding-tolerant (mirrors `_b64decode`). */
+/**
+ * * Decode standard or url-safe base64, padding-tolerant (mirrors `_b64decode`)
+ */
 export function b64decode(value: string): Uint8Array {
   let s = value.replace(/-/g, "+").replace(/_/g, "/");
   s += "=".repeat((-s.length % 4 + 4) % 4);
@@ -101,8 +107,9 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 }
 
 /**
- * Remap a hosted /verify response into the canonical 3-key envelope; already canonical or
- * non-hosted shapes pass through unchanged (mirrors `normalise_envelope`).
+ * Remap a hosted /verify response into the canonical 3-key envelope; already
+ * canonical or non-hosted shapes pass through unchanged (mirrors
+ * `normalise_envelope`)
  */
 export function normaliseEnvelope(raw: Record<string, unknown>): Record<string, unknown> {
   const sig = raw.signature;
@@ -132,7 +139,10 @@ export function normaliseEnvelope(raw: Record<string, unknown>): Record<string, 
   };
 }
 
-/** False-attestation rules for controls_evaluated (mirrors `check_controls_evaluated`). */
+/**
+ * * False-attestation rules for controls_evaluated (mirrors
+ * `check_controls_evaluated`)
+ */
 export function checkControlsEvaluated(
   payload: Record<string, unknown>,
 ): readonly ["PASS" | "FAIL", string] {
@@ -186,8 +196,10 @@ export function checkControlsEvaluated(
   return ["PASS", "controls_evaluated block conforms to the closed key set"];
 }
 
-/** Replay-candidate axis over the draft 5.7 nonce; a DIFFERENT receipt reusing an
- * (issuer_id, nonce) pair fails, re-verifying the identical receipt does not. */
+/**
+ * Replay-candidate axis over the draft 5.7 nonce; a DIFFERENT receipt reusing
+ * an
+ */
 export function checkNonce(
   payload: Record<string, unknown>,
   seenNonces?: Set<string>,
@@ -226,7 +238,10 @@ export function checkNonce(
   return ["PASS", "nonce recorded in the seen-nonce index; no duplicate observed"];
 }
 
-/** Asqav-native structure check; returns `[result, note]` (mirrors `check_structure`). */
+/**
+ * * Asqav-native structure check; returns `[result, note]` (mirrors
+ * `check_structure`)
+ */
 export function checkStructure(payload: Record<string, unknown>): readonly ["PASS" | "FAIL" | "SKIPPED", string] {
   const missing = REQUIRED_FIELDS.filter((f) => !(f in payload));
   if (missing.length > 0) {
@@ -304,7 +319,7 @@ function soleMatch(
 }
 
 // Exact key id (mirrors `_match_key_by_id`): a key id names one key, while the
-// issuer match above answers for a whole set.
+// issuer match above answers for a whole set
 function matchKeyById(
   jwks: Record<string, unknown> | null,
   kid: string,
@@ -321,8 +336,9 @@ function matchKeyById(
   return null;
 }
 
-// An agent key bound to the issuer the receipt claims (mirrors `_match_key_by_agent`).
-// agent_id is attacker-controlled, so the key's issuer must match the signed bytes.
+// An agent key bound to the issuer the receipt claims (mirrors
+// `_match_key_by_agent`). agent_id is attacker-controlled, so the key's issuer
+// must match the signed bytes
 function matchKeyByAgent(
   jwks: Record<string, unknown> | null,
   agentId: unknown,
@@ -344,8 +360,9 @@ function matchKeyByAgent(
   return null;
 }
 
-// The signed key_thumbprint names one key in one step (mirrors `_match_key_by_thumbprint`), so it
-// outranks every unsigned identifier; sibling rows sharing it are narrowed by agent_id, then kid.
+// The signed key_thumbprint names one key in one step (mirrors
+// `_match_key_by_thumbprint`), so it outranks every unsigned identifier;
+// sibling rows sharing it are narrowed by agent_id, then kid
 function matchKeyByThumbprint(
   jwks: Record<string, unknown> | null,
   thumbprint: unknown,
@@ -372,8 +389,9 @@ function matchKeyByThumbprint(
   return narrowed[0];
 }
 
-// The first of two identifiers that carries a value. Python falls back on falsy, so an empty
-// string is a missing identifier in both languages, not a value that suppresses the fallback.
+// The first of two identifiers that carries a value. Python falls back on
+// falsy, so an empty string is a missing identifier in both languages, not a
+// value that suppresses the fallback
 export function firstNonEmpty(primary: unknown, fallback: unknown): unknown {
   return primary === undefined || primary === null || primary === "" ? fallback : primary;
 }
@@ -403,8 +421,9 @@ export function resolveSigningKey(
 }
 
 /**
- * The one JWKS entry a receipt's signature is checked against (mirrors `match_signing_key`).
- * Order carries the security: signed key_thumbprint, exact key id, agent bind, bare-kid issuer.
+ * The one JWKS entry a receipt's signature is checked against (mirrors
+ * `match_signing_key`). Order carries the security: signed key_thumbprint,
+ * exact key id, agent bind, bare-kid issuer
  */
 export function matchSigningKey(
   jwks: Record<string, unknown> | null,
@@ -424,7 +443,8 @@ export function keyIssuerOf(entry: Record<string, unknown> | null): string | nul
 
 /** Return the org id a JWKS entry publishes (mirrors `key_org_of`). */
 export function keyOrgOf(entry: Record<string, unknown> | null): string | null {
-  // A value that is not an org id cannot serve as one, so it reads as unpublished.
+  // A value that is not an org id cannot serve as one, so it reads as
+  // unpublished
   return entry !== null && isOrgId(entry.org_id) ? (entry.org_id as string) : null;
 }
 
@@ -433,7 +453,10 @@ export function revokedAtOf(entry: Record<string, unknown> | null): string | nul
   return entry !== null && typeof entry.revoked_at === "string" ? entry.revoked_at : null;
 }
 
-/** Return `[publicKeyBytes, status, alg]` for `kid` from a JWKS dict (mirrors `resolve_key`). */
+/**
+ * * Return `[publicKeyBytes, status, alg]` for `kid` from a JWKS dict (mirrors
+ * `resolve_key`)
+ */
 export function resolveKey(
   jwks: Record<string, unknown> | null,
   kid: string,
@@ -443,14 +466,18 @@ export function resolveKey(
   return [b64decode(k.public_key as string), (k.status as string) ?? null, (k.alg as string) ?? null];
 }
 
-/** Return the issuer id the JWKS publishes for `kid` (mirrors `resolve_key_issuer`). */
+/**
+ * * Return the issuer id the JWKS publishes for `kid` (mirrors
+ * `resolve_key_issuer`)
+ */
 export function resolveKeyIssuer(jwks: Record<string, unknown> | null, kid: string): string | null {
   const k = soleMatch(jwks, kid);
   return k !== null && typeof k.issuer_id === "string" ? k.issuer_id : null;
 }
 
-/** PASS only when the JWKS publishes the verifying key under the claimed
- *  issuer, so a signature alone never proves authorship (`check_issuer_binding`). */
+/**
+ * PASS only when the JWKS publishes the verifying key under the claimed
+ */
 export function checkIssuerBinding(
   keyIssuerId: string | null,
   claimedIssuerId: unknown,
@@ -468,7 +495,10 @@ export function checkIssuerBinding(
   ];
 }
 
-/** Return the JWKS revoked_at for kid if published, else null (mirrors `resolve_revoked_at`). */
+/**
+ * * Return the JWKS revoked_at for kid if published, else null (mirrors
+ * `resolve_revoked_at`)
+ */
 export function resolveRevokedAt(jwks: Record<string, unknown> | null, kid: string): string | null {
   const k = soleMatch(jwks, kid);
   return k !== null && typeof k.revoked_at === "string" ? k.revoked_at : null;
@@ -479,29 +509,38 @@ export function resolveRevocationReason(jwks: Record<string, unknown> | null, ki
   const k = soleMatch(jwks, kid);
   return k !== null && typeof k.revocation_reason === "string" ? k.revocation_reason : null;
 }
-/** Return the org id the JWKS publishes for `kid` (mirrors `resolve_key_org`). */
+/**
+ * * Return the org id the JWKS publishes for `kid` (mirrors `resolve_key_org`)
+ */
 export function resolveKeyOrg(jwks: Record<string, unknown> | null, kid: string): string | null {
   const k = soleMatch(jwks, kid);
-  // A value that is not an org id cannot serve as one, so it reads as unpublished.
+  // A value that is not an org id cannot serve as one, so it reads as
+  // unpublished
   return k !== null && isOrgId(k.org_id) ? (k.org_id as string) : null;
 }
 
-// Same body text as the Python _ORG_ID_RE, which anchors with fullmatch instead,
-// since python's $ also matches before a trailing newline and this one does not.
+// Same body text as the Python _ORG_ID_RE, which anchors with fullmatch
+// instead, since python's $ also matches before a trailing newline and this one
+// does not
 const ORG_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** True for a canonical dashed UUID, the only form an org id takes on the wire. */
+/**
+ * * True for a canonical dashed UUID, the only form an org id takes on the wire
+ */
 function isOrgId(value: unknown): boolean {
   return typeof value === "string" && ORG_ID_RE.test(value);
 }
 
 // Hex case carries no meaning in a UUID, so two spellings name one org. Folding
-// is limited to org ids, which are ASCII, so both languages fold identically.
+// is limited to org ids, which are ASCII, so both languages fold identically
 function orgKey(value: unknown): unknown {
   return isOrgId(value) ? (value as string).toLowerCase() : value;
 }
 
-/** Bind a hash-mode receipt's org_id to the org the JWKS names (mirrors `check_org_binding`). */
+/**
+ * * Bind a hash-mode receipt's org_id to the org the JWKS names (mirrors
+ * `check_org_binding`)
+ */
 export function checkOrgBinding(
   keyIssuerId: string | null,
   keyOrgId: string | null,
@@ -526,7 +565,7 @@ export function checkOrgBinding(
   ];
 }
 
-// Python spells these three differently and the note text is read side by side.
+// Python spells these three differently and the note text is read side by side
 function pyStr(v: unknown): string {
   if (v === null || v === undefined) return "None";
   if (v === true) return "True";
@@ -534,17 +573,19 @@ function pyStr(v: unknown): string {
   return String(v);
 }
 
-// Python's repr, for notes read side by side with the Python half's output.
-// Strings carry single quotes there, so JSON.stringify would print a different note.
+// Python's repr, for notes read side by side with the Python half's
+// output. Strings carry single quotes there, so JSON.stringify would print a
+// different note
 function pyRepr(v: unknown): string {
   if (typeof v !== "string") return pyStr(v);
   const body = v.replace(/\\/g, "\\\\");
-  // Python switches to double quotes when the text holds a single quote and no double.
+  // Python switches to double quotes when the text holds a single quote and no
+  // double
   if (body.includes("'") && !body.includes('"')) return `"${body}"`;
   return `'${body.replace(/'/g, "\\'")}'`;
 }
 
-// Python names the type in the malformed-value notes, so mirror those names.
+// Python names the type in the malformed-value notes, so mirror those names
 function pyTypeName(v: unknown): string {
   if (v === null || v === undefined) return "NoneType";
   if (Array.isArray(v)) return "list";
@@ -554,7 +595,7 @@ function pyTypeName(v: unknown): string {
   return "dict";
 }
 
-// Python truthiness, which differs from JavaScript's for [] and {}.
+// Python truthiness, which differs from JavaScript's for [] and {}
 function pyTruthy(v: unknown): boolean {
   if (v === null || v === undefined || v === false) return false;
   if (typeof v === "number") return v !== 0 && !Number.isNaN(v);
@@ -564,12 +605,14 @@ function pyTruthy(v: unknown): boolean {
   return true;
 }
 
-// Mirrors base64.b64decode(validate=True): alphabet characters, then at most two pads
+// Mirrors base64.b64decode(validate=True): alphabet characters, then at most
+// two pads
 const B64_STRICT = /^[A-Za-z0-9+/]*={0,2}$/;
 
 /**
- * True when Python's `_safe_b64` accepts `value`. Strict on purpose: an out-of-alphabet character
- * is refused, not dropped, so a forged all-punctuation anchor cannot read as present.
+ * True when Python's `_safe_b64` accepts `value`. Strict on purpose: an
+ * out-of-alphabet character is refused, not dropped, so a forged
+ * all-punctuation anchor cannot read as present
  */
 function safeB64(value: unknown): boolean {
   if (typeof value !== "string") return false;
@@ -580,8 +623,9 @@ function safeB64(value: unknown): boolean {
   return padded.replace(/=+$/, "").length > 0;
 }
 
-// JCS bytes of the two-key {payload, signature} object, the bytes every anchor commits to
-// (mirrors `envelope_minus_anchors_jcs`). An export's other top-level members were never signed.
+// JCS bytes of the two-key {payload, signature} object, the bytes every anchor
+// commits to (mirrors `envelope_minus_anchors_jcs`). An export's other
+// top-level members were never signed
 export function envelopeMinusAnchorsJcs(env: Record<string, unknown>): Uint8Array {
   const committed: Record<string, unknown> = {};
   for (const k of ["payload", "signature"]) {
@@ -590,13 +634,15 @@ export function envelopeMinusAnchorsJcs(env: Record<string, unknown>): Uint8Arra
   return asqavJcs(committed);
 }
 
-// ISO 8601 shapes Python's fromisoformat accepts, spelled out so a lenient JS date
-// string Python rejects also FAILs. Only an uppercase Z is a zone designator.
+// ISO 8601 shapes Python's fromisoformat accepts, spelled out so a lenient JS
+// date string Python rejects also FAILs. Only an uppercase Z is a zone
+// designator
 const ISO_STAMP =
   /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?))?(Z|[+-]\d{2}(?::?\d{2})?)?$/;
 
-// Python treats a stamp with no zone as UTC, where JS would read it as local time.
-// Ranges are checked here because Date.parse accepts hour 24 and Python does not.
+// Python treats a stamp with no zone as UTC, where JS would read it as local
+// time. Ranges are checked here because Date.parse accepts hour 24 and Python
+// does not
 export function parseIsoMs(issuedAt: unknown): number | null {
   if (typeof issuedAt !== "string") return null;
   const m = ISO_STAMP.exec(issuedAt);
@@ -605,7 +651,8 @@ export function parseIsoMs(issuedAt: unknown): number | null {
   if (time !== undefined) {
     const [hh, mm, ss] = time.split(":");
     // Whole seconds only: Number("59.656") > 59 failed the 59th second closed,
-    // one second in sixty. Python range-checks a two-digit capture, so this agrees.
+    // one second in sixty. Python range-checks a two-digit capture, so this
+    // agrees
     const wholeSeconds = (ss ?? "0").split(".")[0];
     if (Number(hh) > 23 || Number(mm) > 59 || Number(wholeSeconds) > 59) return null;
   }
@@ -621,13 +668,17 @@ export function parseIsoMs(issuedAt: unknown): number | null {
   return Number.isNaN(ms) ? null : ms;
 }
 
-// The skew bound is one-sided: only a stamp too far ahead of the wall clock fails,
-// since a backdated issued_at harms nothing the wall clock can detect (mirrors Python)
+// The skew bound is one-sided: only a stamp too far ahead of the wall clock
+// fails, since a backdated issued_at harms nothing the wall clock can detect
+// (mirrors Python)
 function skewWithinBound(skewSeconds: number): boolean {
   return skewSeconds <= SKEW_BOUND_SECONDS;
 }
 
-/** `issued_at` within the wall-clock bound; returns `[result, note]` (mirrors `check_skew`). */
+/**
+ * * `issued_at` within the wall-clock bound; returns `[result, note]` (mirrors
+ * `check_skew`)
+ */
 export function checkSkew(issuedAt: unknown, nowMs: number = Date.now()): readonly [VerifyState, string] {
   const ms = parseIsoMs(issuedAt);
   if (ms === null) {
@@ -971,13 +1022,17 @@ export function checkOuterCopies(
   return outerCopyNote(outerCopyOutcomes(raw, payload, signature, msg, keyBytes), raw);
 }
 
-// True once the signed expiry sits in the past (mirrors signature_expired). A negative
-// delta from the wall clock, so the verdict never depends on which verifier runs.
+// True once the signed expiry sits in the past (mirrors signature_expired). A
+// negative delta from the wall clock, so the verdict never depends on which
+// verifier runs
 function expiryLapsed(deltaSeconds: number): boolean {
   return deltaSeconds < 0;
 }
 
-/** Axis-only expiry flag, mirrors the hosted signature_expired label; never folds the verdict (426). */
+/**
+ * * Axis-only expiry flag, mirrors the hosted signature_expired label; never
+ * folds the verdict (426)
+ */
 export function checkExpiry(payload: unknown, nowMs: number = Date.now()): readonly [VerifyState, string] {
   if (!isRecord(payload) || !("expires_at" in payload)) {
     return ["PASS", "receipt declares no expiry"];
@@ -995,8 +1050,9 @@ export function checkExpiry(payload: unknown, nowMs: number = Date.now()): reado
 }
 
 /**
- * Report which envelope each anchor binds (mirrors `check_anchors`). This shim runs no ASN.1/CMS or
- * ots evaluation, so it never returns PASS and never returns `invalid` - use Python for that.
+ * Report which envelope each anchor binds (mirrors `check_anchors`). This shim
+ * runs no ASN.1/CMS or ots evaluation, so it never returns PASS and never
+ * returns `invalid` - use Python for that
  */
 export function checkAnchors(envelope: Record<string, unknown>): readonly [VerifyState, string] {
   const anchors = envelope.anchors;
@@ -1013,7 +1069,7 @@ export function checkAnchors(envelope: Record<string, unknown>): readonly [Verif
   try {
     bound = sha256Hex(envelopeMinusAnchorsJcs(envelope));
   } catch {
-    // Defense in depth: core's depth gate should already have rejected this.
+    // Defense in depth: core's depth gate should already have rejected this
     return ["FAIL", "envelope too deeply nested to canonicalise for anchor binding"];
   }
   const lines = [`anchors bind envelope digest sha256:${bound.slice(0, 16)}..`];
@@ -1036,7 +1092,7 @@ export function checkAnchors(envelope: Record<string, unknown>): readonly [Verif
     }
     const status = entry.status;
     if (status === "pending" || status === "failed") {
-      // A declared non-anchored status is never a trusted anchor (draft rule).
+      // A declared non-anchored status is never a trusted anchor (draft rule)
       sawUnverifiable = true;
       lines.push(`    - ${pyStr(atype)}: value present, base64-ok; status ${status}, not an anchored proof`);
       continue;
@@ -1053,11 +1109,12 @@ export function checkAnchors(envelope: Record<string, unknown>): readonly [Verif
   if (sawInvalid) {
     return ["FAIL", lines.join("; ")];
   }
-  // No PASS branch: every shape-valid entry above is unverifiable here.
+  // No PASS branch: every shape-valid entry above is unverifiable here
   return ["SKIPPED", lines.join("; ")];
 }
 
-// Mirrors Python REVOKED_KEY_STATUSES; receipts from these keys must not PASS offline.
+// Mirrors Python REVOKED_KEY_STATUSES; receipts from these keys must not PASS
+// offline
 export const REVOKED_KEY_STATUSES: ReadonlySet<string> = new Set(["revoked", "suspended", "compromised"]);
 
 /** The effective key state; compromise wins over any other label. */
@@ -1067,8 +1124,8 @@ export function keyStatusKind(status: string | null, revocationReason: string | 
   return s === "compromised" || reason === "compromised" ? "compromised" : s;
 }
 
-// Gate on the key's JWKS status (mirrors `check_key_status`). Without a trusted anchor
-// issued_at is self-attested and backdateable, so downgrade to SKIPPED.
+// Gate on the key's JWKS status (mirrors `check_key_status`). Without a trusted
+// anchor issued_at is self-attested and backdateable, so downgrade to SKIPPED
 export function checkKeyStatus(
   status: string | null,
   issuedAt: string,
@@ -1116,17 +1173,22 @@ export function checkKeyStatus(
   ];
 }
 
-// RFC 7638 JWK Thumbprint over an ML-DSA (AKP) public key (criterion 458). A port of
-// `thumbprint_for_key`; the shared axis-parity vectors hold the two copies together.
+// RFC 7638 JWK Thumbprint over an ML-DSA (AKP) public key. A
+// port of `thumbprint_for_key`; the shared axis-parity vectors hold the two
+// copies together
 
 /** draft-ietf-cose-dilithium key type for ML-DSA key pairs. */
 export const AKP_KTY = "AKP";
 
-/** The only well-formed key_thumbprint shape; anything else is refused, not compared. */
+/**
+ * * The only well-formed key_thumbprint shape; anything else is refused, not
+ * compared
+ */
 const THUMBPRINT_RE = /^sha256:[0-9a-f]{64}$/;
 
-// FIPS 204 public-key widths in bytes, fixed by the standard. A KMS-backed agent
-// publishes a PEM where a raw key would sit, so width is what separates the two.
+// FIPS 204 public-key widths in bytes, fixed by the standard. A KMS-backed
+// agent publishes a PEM where a raw key would sit, so width is what separates
+// the two
 const ML_DSA_PUBLIC_KEY_BYTES: Record<string, number> = {
   "ML-DSA-44": 1312,
   "ML-DSA-65": 1952,
@@ -1138,7 +1200,9 @@ export function b64urlNoPad(data: Uint8Array): string {
   return Buffer.from(data).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-/** True when these bytes are a raw ML-DSA public key of the width `alg` fixes. */
+/**
+ * * True when these bytes are a raw ML-DSA public key of the width `alg` fixes
+ */
 export function isAkpPublicKey(alg: unknown, publicKey: Uint8Array | null): boolean {
   if (!publicKey || publicKey.length === 0 || typeof alg !== "string") return false;
   const expected = ML_DSA_PUBLIC_KEY_BYTES[alg];
@@ -1151,8 +1215,9 @@ export function isWellFormedThumbprint(value: unknown): boolean {
 }
 
 /**
- * Build the required-members-only AKP JWK the thumbprint is taken over. `pub` is base64url WITHOUT
- * padding; thumbprinting the directory's standard-base64 alphabet yields an irreproducible digest.
+ * Build the required-members-only AKP JWK the thumbprint is taken over. `pub`
+ * is base64url WITHOUT padding; thumbprinting the directory's standard-base64
+ * alphabet yields an irreproducible digest
  */
 export function akpJwk(alg: string, publicKey: Uint8Array): Record<string, string> {
   if (!alg) throw new Error("alg is required to build an AKP JWK");
@@ -1161,8 +1226,9 @@ export function akpJwk(alg: string, publicKey: Uint8Array): Record<string, strin
 }
 
 /**
- * Return `sha256:<hex>` for a JWK already reduced to its required members. Sorting is what RFC 7638
- * section 3 calls for, so member order cannot change the digest.
+ * Return `sha256:<hex>` for a JWK already reduced to its required
+ * members. Sorting is what RFC 7638 section 3 calls for, so member order cannot
+ * change the digest
  */
 export function jwkThumbprint(jwk: Record<string, string>): string {
   const canonical = `{${Object.keys(jwk)
@@ -1178,8 +1244,9 @@ export function thumbprintForKey(alg: string, publicKey: Uint8Array): string {
 }
 
 /**
- * Recompute the signed key_thumbprint from the resolved key and compare; a mismatch is a proven
- * binding break. Absence PASSes as the legacy case, but an unrecomputable binding SKIPs and blocks.
+ * Recompute the signed key_thumbprint from the resolved key and compare; a
+ * mismatch is a proven binding break. Absence PASSes as the legacy case, but an
+ * unrecomputable binding SKIPs and blocks
  */
 export function checkKeyBinding(
   payload: unknown,
@@ -1212,14 +1279,16 @@ export function checkKeyBinding(
   return ["FAIL", `key_substituted: receipt binds ${claimed}, resolved key computes ${actual}`];
 }
 
-// Receipt-internal integrity: payload_digest vs the carried context, and a claimed
-// counterparty binding. Ports of check_payload_digest / check_counterparty_binding.
+// Receipt-internal integrity: payload_digest vs the carried context, and a
+// claimed counterparty binding. Ports of check_payload_digest /
+// check_counterparty_binding
 
 const LOWER_HEX_64 = /^[0-9a-f]{64}$/;
 
 /**
- * Recompute payload_digest from the context carried in the same receipt; the two disagreeing means
- * one is a lie. Absence PASSes: hash mode carries no context and redaction may drop it.
+ * Recompute payload_digest from the context carried in the same receipt; the
+ * two disagreeing means one is a lie. Absence PASSes: hash mode carries no
+ * context and redaction may drop it
  */
 export function checkPayloadDigest(payload: unknown): readonly [VerifyState, string, string] {
   if (!isRecord(payload)) return ["PASS", "no signed payload; no digest to recompute", "evaluated"];
@@ -1288,8 +1357,9 @@ export function checkPayloadDigest(payload: unknown): readonly [VerifyState, str
 }
 
 /**
- * Weigh a claimed cross-agent binding instead of letting it ride unchecked. Absence PASSes, an
- * unresolvable claim SKIPs and blocks, and malformed or mismatched FAILs.
+ * Weigh a claimed cross-agent binding instead of letting it ride
+ * unchecked. Absence PASSes, an unresolvable claim SKIPs and blocks, and
+ * malformed or mismatched FAILs
  */
 export function counterpartyEnvelopeHash(originator: unknown): string {
   if (!isRecord(originator)) throw new Error("originating envelope is unavailable");

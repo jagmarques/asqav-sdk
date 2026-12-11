@@ -1,6 +1,7 @@
 /**
- * Client-side spend budget tracking mirroring the Python BudgetTracker; each spend is signed so the trail
- * is tamper-evident. Enforcement is the caller's: `check()` is arithmetic, the SDK blocks nothing.
+ * Client-side spend budget tracking mirroring the Python BudgetTracker; each
+ * spend is signed so the trail is tamper-evident. Enforcement is the caller's:
+ * `check()` is arithmetic, the SDK blocks nothing
  */
 
 import type { Agent, SignatureResponse } from "./index.js";

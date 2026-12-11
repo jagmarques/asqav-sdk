@@ -1,6 +1,7 @@
 /**
- * SDK half of the un-bypassable code-authorship path: the client digest is ADVISORY and the server
- * re-fetches the commit and signs its own. Only `github_sha_pull` is an authoritative capture layer.
+ * SDK half of the un-bypassable code-authorship path: the client digest is
+ * ADVISORY and the server re-fetches the commit and signs its own. Only
+ * `github_sha_pull` is an authoritative capture layer
  */
 
 import { createHash } from "node:crypto";
@@ -30,8 +31,8 @@ export const CODE_AUTHORSHIP_ASSET_CLASS = "code";
 export const AUTHORITATIVE_CAPTURE_LAYER = "github_sha_pull";
 
 /**
- * Capture layers that are client self-reports. A code-authorship receipt carrying one is observation
- * only, never an authoritative decision receipt.
+ * Capture layers that are client self-reports. A code-authorship receipt
+ * carrying one is observation only, never an authoritative decision receipt
  */
 export const OBSERVATION_ONLY_CAPTURE_LAYERS = [
   "in_process_sdk",
@@ -43,8 +44,9 @@ export const VERDICT_PASS = "PASS";
 export const VERDICT_REJECT = "REJECT";
 
 /**
- * Compute the ADVISORY change digest `sha256:<hex>` over `git diff base..head`, or over the bare head
- * sha when no diff is supplied. The server recomputes and signs its own; this only feeds `digest_match`.
+ * Compute the ADVISORY change digest `sha256:<hex>` over `git diff base..head`,
+ * or over the bare head sha when no diff is supplied. The server recomputes and
+ * signs its own; this only feeds `digest_match`
  */
 export function computeAdvisoryDigest(
   headSha: string,
@@ -142,8 +144,9 @@ export interface CodeAuthorshipOptions {
 }
 
 /**
- * POST an advisory code-authorship record to /v1/code-authorship; the server recomputes the
- * authoritative digest and signs it. Needs an apiKey holding the `code_authorship:write` scope.
+ * POST an advisory code-authorship record to /v1/code-authorship; the server
+ * recomputes the authoritative digest and signs it. Needs an apiKey holding the
+ * `code_authorship:write` scope
  */
 export async function submitCodeAuthorship(
   options: CodeAuthorshipOptions,
@@ -179,8 +182,9 @@ export interface CodeAuthorshipVerification {
 }
 
 /**
- * Verify the in-toto Statement shape and the capture-layer invariant. The DSSE signature is verified by
- * the standalone verifier or the hosted /verify; this helper is a convenience, not the authority.
+ * Verify the in-toto Statement shape and the capture-layer invariant. The DSSE
+ * signature is verified by the standalone verifier or the hosted /verify; this
+ * helper is a convenience, not the authority
  */
 export function verifyCodeAuthorshipEnvelope(
   envelope: unknown,

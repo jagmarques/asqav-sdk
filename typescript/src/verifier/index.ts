@@ -1,6 +1,7 @@
 /**
- * Universal neutral verifier (TypeScript), a port of the Python oracle at `verifier/oracle/`. It proves
- * only what the bytes prove: signature, chain link and structural presence, never behaviour.
+ * Universal neutral verifier (TypeScript), a port of the Python oracle at
+ * `verifier/oracle/`. It proves only what the bytes prove: signature, chain
+ * link and structural presence, never behaviour
  */
 
 import { FormatAdapter } from "./adapter.js";
@@ -12,7 +13,10 @@ import { AuthproofAdapter } from "./adapters/authproof.js";
 import { PipelockEvidenceAdapter } from "./adapters/pipelock.js";
 import { W3cVcAdapter } from "./adapters/w3cVc.js";
 
-/** Detection fingerprints are mutually exclusive, so registration order is not load-bearing. */
+/**
+ * * Detection fingerprints are mutually exclusive, so registration order is not
+ * load-bearing
+ */
 export const ADAPTERS: FormatAdapter[] = [
   new AsqavNativeAdapter(),
   new AerfAdapter(),
@@ -55,7 +59,8 @@ export type { AxisResult, FailureClass, Verdict, VerifyResult } from "./core.js"
 export { AXIS_ORDER, coverageDeclaration, NOT_CHECKED, notCheckedDeclaration } from "./not-checked.js";
 export type { Coverage, CoverageEntry, NotCheckedEntry } from "./not-checked.js";
 // The axes the oracle leaves out by design, so a TypeScript caller runs what a
-// Python caller runs. normaliseEnvelope ships too: skip it and you digest other bytes.
+// Python caller runs. normaliseEnvelope ships too: skip it and you digest other
+// bytes
 export {
   checkAnchors,
   checkExpiry,
