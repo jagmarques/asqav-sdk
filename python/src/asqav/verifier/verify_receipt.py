@@ -547,13 +547,17 @@ def _parse_object(text: str, source: str) -> dict:
 
 
 class _SameHostRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Refuse cross-host redirects; a hop elsewhere is not the issuer."""
+    """Refuse hops off the https host and port; elsewhere is not the issuer."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if urllib.parse.urlsplit(newurl).hostname != urllib.parse.urlsplit(
-            req.full_url
-        ).hostname:
+        here = urllib.parse.urlsplit(req.full_url)
+        there = urllib.parse.urlsplit(newurl)
+        if there.hostname != here.hostname:
             raise VerifierInputError(f"{req.full_url}: refusing cross-host redirect")
+        if there.scheme != "https":
+            raise VerifierInputError(f"{req.full_url}: refusing non-https redirect")
+        if (there.port or 443) != (here.port or 443):
+            raise VerifierInputError(f"{req.full_url}: refusing cross-port redirect")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
