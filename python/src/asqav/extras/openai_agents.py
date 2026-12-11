@@ -64,9 +64,7 @@ class AsqavGuardrail(AsqavAdapter):
         """Sign an agent:input governance event.
 
         Called by the OpenAI Agents SDK before an agent processes input.
-        Signing failures are swallowed (fail-open) so the agent run
-        is never interrupted by governance issues, except a cloud
-        refusal (``AsqavRefusedError``), which propagates.
+        Signing failures fail open; a cloud refusal propagates.
         """
         try:
             agent_name = self._resolve_agent_name(agent)
@@ -95,9 +93,7 @@ class AsqavGuardrail(AsqavAdapter):
         """Sign an agent:output governance event.
 
         Called by the OpenAI Agents SDK after an agent produces output.
-        Signing failures are swallowed (fail-open) so the agent run
-        is never interrupted by governance issues, except a cloud
-        refusal (``AsqavRefusedError``), which propagates.
+        Signing failures fail open; a cloud refusal propagates.
         """
         try:
             agent_name = self._resolve_agent_name(agent)
