@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 import pytest
 
+from asqav._sdk_constants import REFUSAL_STATUS_CODES
 from asqav.client import APIError, AsqavConnectionError
 from asqav.client._errors import AsqavRefusedError
 from asqav.extras._base import AsqavAdapter
@@ -31,7 +32,11 @@ def _make_adapter(side_effect, **kw):
         return _Adapter(agent_name="test", **kw), agent
 
 
-@pytest.mark.parametrize("status", [400, 403, 412])
+def test_refusal_status_codes_pinned_to_spec():
+    assert set(REFUSAL_STATUS_CODES) == {400, 403, 412}
+
+
+@pytest.mark.parametrize("status", sorted(REFUSAL_STATUS_CODES))
 def test_refusal_is_not_treated_as_an_outage(status):
     adapter, _ = _make_adapter(APIError("refused", status))
     with pytest.raises(AsqavRefusedError):
@@ -52,6 +57,9 @@ def test_outage_returns_none_and_warns(exc, caplog):
     adapter, _ = _make_adapter(exc)
     with caplog.at_level(logging.WARNING):
         assert adapter._sign_action("llm:call") is None
+    assert any(
+        "fail-open" in record.getMessage() for record in caplog.records
+    ), caplog.records
 
 
 def test_observe_mode_never_raises():

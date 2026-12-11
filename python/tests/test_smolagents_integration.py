@@ -281,6 +281,30 @@ def test_tool_name_falls_back_to_class_name(hook: AsqavSmolagentsHook) -> None:
     assert start_ctx["tool"] == "MyCustomTool"
 
 
+# === Refusal must propagate and block the tool (SDK 781 F1) ===
+
+
+def test_tool_start_refusal_never_invokes_original_forward(hook) -> None:
+    from asqav.client._errors import AsqavRefusedError
+
+    calls = []
+
+    def _forward(text):
+        calls.append(text)
+        return "ok"
+
+    hook._sign_action = MagicMock(
+        side_effect=AsqavRefusedError("halted", 412)
+    )
+    tool = MagicMock()
+    tool.name = "calc"
+    tool.forward = _forward
+    hook.wrap_tool(tool)
+    with pytest.raises(AsqavRefusedError):
+        tool.forward("1+1")
+    assert calls == []
+
+
 # === Cleanup ===
 
 
