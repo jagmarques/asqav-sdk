@@ -317,6 +317,7 @@ __all__ = [
     "clear_hooks",
     # Exceptions
     "AsqavError",
+    "AsqavRefusedError",
     "AsqavConnectionError",
     "AsqavValidationError",
     "AsqavResponseError",
