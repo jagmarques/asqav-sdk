@@ -3,10 +3,18 @@ did:key resolves inline; any other method reads the caller's map. No network."""
 from __future__ import annotations
 
 import base64
+import re
 
 #: Bitcoin base58 alphabet - the base58btc encoding multibase 'z' uses.
 _B58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 _B58_INDEX = {ch: i for i, ch in enumerate(_B58_ALPHABET)}
+
+#: Longest base58btc text decoded. An Ed25519 multikey is 48 chars; the cap
+#: bounds the quadratic big-int decode an oversized DID would trigger.
+_B58_MAX_CHARS = 256
+
+#: Unpadded base64url, the only JWK coordinate form accepted.
+_B64URL = re.compile(r"[A-Za-z0-9_-]+")
 
 #: Multicodec prefix for an Ed25519 public key (unsigned-varint 0xed01).
 _ED25519_MULTICODEC = b"\xed\x01"
@@ -15,6 +23,8 @@ _ED25519_MULTICODEC = b"\xed\x01"
     # Base58 is encoding, not crypto: the decoder keeps leading-zero bytes as
     # '1's, pinned by a unit test against the upstream did:key vectors.
 def b58btc_decode(text: str) -> bytes:
+    if len(text) > _B58_MAX_CHARS:
+        raise ValueError(f"base58btc text longer than {_B58_MAX_CHARS} chars")
     num = 0
     for ch in text:
         if ch not in _B58_INDEX:
@@ -60,9 +70,14 @@ def _raw_from_jwk(jwk: object) -> bytes | None:
     x = jwk.get("x")
     if not isinstance(x, str):
         return None
+    if not _B64URL.fullmatch(x):
+        return None
     try:
         raw = base64.urlsafe_b64decode(x + "=" * (-len(x) % 4))
     except (ValueError, base64.binascii.Error):
+        return None
+    # Canonical form only: nonzero pad bits let two strings share one key.
+    if base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii") != x:
         return None
     return raw if len(raw) == 32 else None
 
@@ -90,8 +105,8 @@ def _raw_from_verification_method(vm: object) -> bytes | None:
     return None
 
 
-    # Walk an injected DID document like the fetched one: exact fragment match,
-    # else assertionMethod-authorized Ed25519 methods, then any other method.
+    # Walk an injected DID document: exact fragment match, else (bare DID) only
+    # assertionMethod-authorized methods; keyAgreement keys never sign.
 def _key_from_did_document(did_doc: dict, did_url: str) -> tuple[bytes | None, str]:
     methods = did_doc.get("verificationMethod")
     methods = [vm for vm in methods if isinstance(vm, dict)] if isinstance(methods, list) else []
@@ -104,7 +119,8 @@ def _key_from_did_document(did_doc: dict, did_url: str) -> tuple[bytes | None, s
             return None, f"no verificationMethod {did_url!r} in injected DID document"
     else:
         refs = {vm for vm in assertion if isinstance(vm, str)}
-        pool.sort(key=lambda vm: 0 if vm.get("id") in refs else 1)
+        pool = [vm for vm in methods if vm.get("id") in refs]
+        pool += [vm for vm in assertion if isinstance(vm, dict)]
     for vm in pool:
         key = _raw_from_verification_method(vm)
         if key is not None:

@@ -81,7 +81,7 @@ names | tests: test files named after the module.
 - `_sign_checks.py` - Validation of signing inputs: risk, code authorship and digests | symbols: RiskSnapshot AuthoredBy
 - `_signing_groups.py` - Signing groups, entities and threshold keypairs | symbols: create_signing_group get_signing_group update_signing_group add_entity list_entities remove_entity generate_keypair get_keypair group_sign refresh_keypair recover_share
 - `_spans.py` - Tracing spans and their OpenTelemetry export | symbols: Span span get_current_span configure_otel span_to_otel export_spans flush_spans
-- `_transport.py` - API configuration, retries and the HTTP calls every client function makes | symbols: health_check init
+- `_transport.py` - API configuration, retries and the HTTP calls every client function makes | symbols: health_check init | tests: python/tests/test_transport_local_hardening.py
 - `_verify.py` - Signature verification against the API | symbols: verify_signature verify | tests: python/tests/test_verify_classify_separation.py python/tests/test_verify_compliance_receipt.py python/tests/test_verify_litellm_log_cli.py
 - `_vocabulary.py` - Receipt namespaces, decision maps and payload field lookups
 
@@ -124,7 +124,7 @@ names | tests: test files named after the module.
 - `canonical.py` - Canonicalization shared across adapters; the three signers disagree on JCS | symbols: jcs asqav_jcs jcs_rfc8785
 - `core.py` - The shared verification core: format detection, dispatch, and the verdict | symbols: AxisResult VerifyResult first_failing_edge detect verify sha256_hex
 - `crypto.py` - Signature-verify dispatch shared across format adapters | symbols: verify_ml_dsa_65 verify_ed25519 verify_es256 verify_signature
-- `did.py` - Shared DID resolver: verificationMethod DID URL to a raw Ed25519 key | symbols: b58btc_decode resolve_ed25519_key
+- `did.py` - Shared DID resolver: verificationMethod DID URL to a raw Ed25519 key | symbols: b58btc_decode resolve_ed25519_key | tests: python/tests/test_did_resolver_bounds.py
 - `disagreement.py` - Disagreement classification over normalized comparanda (488 C13, C2 core) | symbols: Disagreement classify attributed_to_trust_time conflict_kind mark_legacy_gap SpecCase spec_case | tests: python/tests/test_disagreement.py typescript/tests/disagreement.test.ts
 - `live_compare.py` - Compare two live VerifyResults, then classify. Both results map to | symbols: compare_live compare_live_strict attribute_split attribute_live_split classify_and_attribute | tests: python/tests/test_live_compare.py python/tests/test_live_compare_binding.py python/tests/test_live_compare_default_bind.py
 - `retain.py` - Retain live oracle assessments (488 C16): VerifyResult -> store | symbols: context_dict axes_dict record_verify_result reassess_verify_result reassess_and_classify | tests: python/tests/test_retain_live.py typescript/tests/retain-live.test.ts
@@ -191,7 +191,7 @@ names | tests: test files named after the module.
 - `canonical.ts` - Canonicalization shared across format adapters, a byte-for-byte port of the Python oracle's | symbols: RawFloat isRawFloatLeaf exceedsDepth UnsafeIntegerError ProfileIntegerError DuplicateMemberError pythonFloatRepr writesAsFloat isPreservedContainer parseJsonPreservingFloats unwrapPreservedFloats parseJsonStrict profileRangeNote parsedNegativeZeroPath assertProfileIntegers (+7 more)
 - `core.ts` - Shared core: detection, dispatch and the verdict | symbols: axisFailureClass firstFailingEdge foldVerdict detect refuseInput verify
 - `crypto.ts` - Signature-verify dispatch shared across format adapters, a port of the Python oracle's `crypto.py` | symbols: verifySignature sha256Hex
-- `did.ts` - Shared DID resolver mapping a verificationMethod DID URL to a raw Ed25519 key, a port of the Python | symbols: b58btcDecode resolveEd25519Key
+- `did.ts` - Shared DID resolver mapping a verificationMethod DID URL to a raw Ed25519 key, a port of the Python | symbols: b58btcDecode resolveEd25519Key | tests: python/tests/test_did_resolver_bounds.py
 - `disagreement.ts` - Disagreement classification over normalized comparanda (488 C13) | symbols: classify attributedToTrustTime conflictKind specCase | tests: python/tests/test_disagreement.py typescript/tests/disagreement.test.ts
 - `dsse.ts` - Offline DSSE attestation verifier: signing stays remote, verification is air-gapped. Signed bytes are | symbols: buildPae extractSubjectDigest verifyAttestation | tests: typescript/tests/dsse-attestation.test.ts
 - `index.ts` - Universal neutral verifier (TypeScript), a port of the Python oracle at `verifier/oracle/`. It proves
