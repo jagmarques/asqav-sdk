@@ -1,7 +1,7 @@
 /**
- * The format-adapter seam, a port of the Python oracle's
- * `adapter.py`. Everything format-specific lives behind it; the canonicaliser,
- * verify, chain walk and vector runner are shared infrastructure
+ * The format-adapter seam, a port of the Python oracle's `adapter.py`.
+ * Everything format-specific lives behind it; the canonicaliser, verify, chain
+ * walk and vector runner are shared infrastructure
  */
 
 import type { VerifyState } from "./crypto.js";
@@ -27,7 +27,7 @@ export interface ChainStep {
   /** True when this receipt declares itself first on its chain. */
   isGenesis: boolean;
   /**
-   * * Recompute the predecessor's chain digest (encodes which bytes the format
+   * Recompute the predecessor's chain digest (encodes which bytes the format
    * hashes)
    */
   recompute: (predecessor: Record<string, unknown>) => string;
@@ -40,7 +40,7 @@ export type AxisCheck = readonly [VerifyState, string];
 export type ExtraAxis = readonly [string, VerifyState, string];
 
 /**
- * * Format-shaped key material the runner injects (a JWKS dict, a key map, or
+ * Format-shaped key material the runner injects (a JWKS dict, a key map, or
  * null)
  */
 export type KeyProvider = Record<string, unknown> | null;

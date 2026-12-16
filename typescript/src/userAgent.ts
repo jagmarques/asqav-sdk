@@ -9,7 +9,7 @@ export const SDK_VERSION = "0.10.15";
 export const USER_AGENT = `asqav-js/${SDK_VERSION} (+https://www.asqav.com)`;
 
 /**
- * * Headers to merge into fetch calls: `{ "User-Agent": ... }` in Node, `{}` in
+ * Headers to merge into fetch calls: `{ "User-Agent": ... }` in Node, `{}` in
  * browsers
  */
 export function userAgentHeaders(): Record<string, string> {

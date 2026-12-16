@@ -561,7 +561,7 @@ export function hasSupplementaryMemberName(obj: unknown): boolean {
 }
 
 /**
- * * Strict RFC 8785 JCS bytes (UTF-16 code-unit key sort, ECMAScript numbers)
+ * Strict RFC 8785 JCS bytes (UTF-16 code-unit key sort, ECMAScript numbers)
  * with NFC
  */
 export function jcsRfc8785(obj: unknown): Uint8Array {

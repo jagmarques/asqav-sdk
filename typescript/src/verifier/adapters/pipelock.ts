@@ -86,7 +86,7 @@ function signablePreimage(doc: Record<string, unknown>): Uint8Array {
 }
 
 /**
- * * SHA-256 of the full receipt (signature included) - the chain hash primitive
+ * SHA-256 of the full receipt (signature included) - the chain hash primitive
  */
 function fullReceiptHash(doc: Record<string, unknown>): string {
   return sha256Hex(jcsRfc8785(doc));

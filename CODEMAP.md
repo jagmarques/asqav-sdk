@@ -160,16 +160,16 @@ names | tests: test files named after the module.
 - `cli.ts` - asqav CLI for TypeScript / Node, mirroring the Python `asqav` CLI surface. Every command works on the | symbols: positional promptHidden verifyOfflineInitDemo runOfflineInitDemo runCli | tests: python/tests/test_cli.py python/tests/test_cli_archive_page_verify_761.py python/tests/test_cli_archive_sync_761.py
 - `codeAuthorship.ts` - SDK half of the un-bypassable code-authorship path: the client digest is | symbols: computeAdvisoryDigest parseCodeAuthorshipResponse subjectMatchesServer submitCodeAuthorship verifyCodeAuthorshipEnvelope | tests: typescript/tests/codeAuthorship.test.ts
 - `counterparty.ts` - Counterparty acknowledgment binding helpers for the IETF Compliance Receipts | symbols: termsDigestOf computeEnvelopeHash computeCounterpartyBinding verifyCounterpartyBinding | tests: python/tests/test_counterparty_binding.py python/tests/test_counterparty_float_parity.py python/tests/test_counterparty_scope_outcomes.py
-- `credentials.ts` - File-backed credential layer storing an API key in | symbols: validatedPath credentialsPath loadCredentials saveCredentials resolveApiKey resolveApiBase | tests: python/tests/test_credentials.py typescript/tests/credentials.test.ts
-- `detectors.ts` - Pluggable detector framework: detectors run inside | symbols: DetectorBlockedError registerDetector clearDetectors runDetectors
+- `credentials.ts` - File-backed credential layer storing an API key in ~/.asqav/credentials | symbols: validatedPath credentialsPath loadCredentials saveCredentials resolveApiKey resolveApiBase | tests: python/tests/test_credentials.py typescript/tests/credentials.test.ts
+- `detectors.ts` - Pluggable detector framework: detectors run inside Agent.sign() after | symbols: DetectorBlockedError registerDetector clearDetectors runDetectors
 - `doors.ts` - Standards-interop doors: one Asqav receipt, N native envelopes, inner receipt | symbols: canonicalReceiptBytes receiptDigest toW3cVc toCloudEvent toOtelGenaiAttributes toC2paAssertion toErc8004ValidationRequest wrapAll receiptFromVc receiptFromCloudEvent receiptFromOtelGenaiAttributes receiptFromC2paAssertion receiptFromErc8004ValidationRequest extractReceipt | tests: python/tests/test_doors.py typescript/tests/doors.test.ts
 - `hooks.ts` - Hooks / middleware system mirroring the Python sibling: registerBefore, | symbols: registerBefore registerAfter clearHooks | tests: python/tests/test_hooks.py typescript/tests/hooks.test.ts
 - `ietfProjection.ts` - Compliance Receipts wire-shape projection helpers: pure offline extraction of | symbols: signatureEnvelopeFromResponse anchorsFromResponse encodeAnchorValue
 - `index.ts` - asqav - AI agent governance. Thin TypeScript SDK for asqav.com; all ML-DSA | symbols: mapPolicyDecisionToDecision signatureEnvelope receiptOf anchors AsqavError AuthenticationError RateLimitError APIError AsqavConnectionError AsqavResponseError init govern request computeToolFingerprint computeConfigManifestDigest (+13 more)
-- `jcs.ts` - JCS bytes the cloud signs and the chain hashes over; canonicalize.ts | symbols: canonicalJson toJsonSafeResult safeStringify | tests: python/tests/test_jcs.py typescript/tests/jcs.test.ts
+- `jcs.ts` - JCS bytes the cloud signs and the chain hashes over; canonicalize.ts writes | symbols: canonicalJson toJsonSafeResult safeStringify | tests: python/tests/test_jcs.py typescript/tests/jcs.test.ts
 - `mode.ts` - Mode resolver for hash-only vs full-payload signing, mirroring | symbols: isAsqavCloudHost resolveMode | tests: python/tests/test_mode_resolver.py typescript/tests/mode.test.ts
 - `replay.ts` - Offline replay / chain verification for the IETF Compliance Receipts profile: | symbols: verifyChain deriveChainHash | tests: python/tests/test_replay.py python/tests/test_replay_ietf_chain.py typescript/tests/replay.test.ts
-- `schema.ts` - * Opt-in context-schema validator for agent.sign() | symbols: validateContextSchema normalizeContext ValidationError
+- `schema.ts` - Opt-in context-schema validator for agent.sign() | symbols: validateContextSchema normalizeContext ValidationError
 - `userAgent.ts` - Shared User-Agent for outbound SDK calls: the api.asqav.com edge 403s | symbols: userAgentHeaders | tests: typescript/tests/userAgent.test.ts
 
 ## typescript/src/extras/
@@ -185,7 +185,7 @@ names | tests: test files named after the module.
 
 ## typescript/src/verifier/
 
-- `adapter.ts` - The format-adapter seam, a port of the Python oracle's | tests: python/tests/test_adapter_base.py
+- `adapter.ts` - The format-adapter seam, a port of the Python oracle's `adapter.py` | tests: python/tests/test_adapter_base.py
 - `agreement.ts` - Agreement comparanda (488 C12, C29: ref carries bytes-derived envelope) | symbols: agreementOfTerms envelopeOf bindEnvelope normAgreementValue compareAssessments | tests: python/tests/test_agreement_compare.py typescript/tests/agreement-compare.test.ts
 - `assessmentStore.ts` - Retained assessment inputs with reassessment labelling (488 C10) | symbols: AssessmentStore
 - `canonical.ts` - Canonicalization shared across format adapters, a byte-for-byte port of the | symbols: RawFloat isRawFloatLeaf exceedsDepth UnsafeIntegerError ProfileIntegerError DuplicateMemberError pythonFloatRepr writesAsFloat isPreservedContainer parseJsonPreservingFloats unwrapPreservedFloats parseJsonStrict profileRangeNote parsedNegativeZeroPath assertProfileIntegers (+7 more)

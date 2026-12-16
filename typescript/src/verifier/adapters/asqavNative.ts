@@ -50,7 +50,7 @@ import {
 } from "../vrShim.js";
 
 /**
- * * Field set the cloud's hash-mode signer canonicalises (for the structure
+ * Field set the cloud's hash-mode signer canonicalises (for the structure
  * check)
  */
 const HASH_MODE_FIELDS = [
@@ -72,7 +72,7 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 }
 
 /**
- * * True for a flat hash-mode signature receipt (mode=hash, null payload, a
+ * True for a flat hash-mode signature receipt (mode=hash, null payload, a
  * sig)
  */
 // Claims belonging to the signed payload; hash mode signs the flat fields only,
@@ -161,7 +161,7 @@ function hasOwn(obj: Record<string, unknown>, key: string): boolean {
 }
 
 /**
- * * Decode signature material; empty on malformed input so verify FAILs, never
+ * Decode signature material; empty on malformed input so verify FAILs, never
  * crashes
  */
 function safeB64(value: unknown): Uint8Array {
@@ -187,7 +187,7 @@ export class AsqavNativeAdapter extends FormatAdapter {
   readonly name = "asqav-native";
 
   /**
-   * * Shared per instance, so a duplicate (issuer_id, nonce) pair is flagged
+   * Shared per instance, so a duplicate (issuer_id, nonce) pair is flagged
    * (draft 5.7)
    */
   private readonly seenNonces = new Set<string>();

@@ -27,7 +27,7 @@ function asRecord(v: unknown): Record<string, unknown> {
 }
 
 /**
- * * The doc's proof member when it is a single object; {} for absent/list
+ * The doc's proof member when it is a single object; {} for absent/list
  * proofs
  */
 function proofOf(doc: Record<string, unknown>): Record<string, unknown> {
@@ -62,7 +62,7 @@ function parseDatetime(value: unknown): number | null {
 }
 
 /**
- * * proof minus proofValue - the exact object the spec canonicalises for hash
+ * proof minus proofValue - the exact object the spec canonicalises for hash
  * one
  */
 function proofOptions(doc: Record<string, unknown>): Record<string, unknown> {
@@ -74,7 +74,7 @@ function proofOptions(doc: Record<string, unknown>): Record<string, unknown> {
 }
 
 /**
- * * Document minus proof; the proof's @context substitutes the document's when
+ * Document minus proof; the proof's @context substitutes the document's when
  * present
  */
 function unsecured(doc: Record<string, unknown>): Record<string, unknown> {
@@ -88,7 +88,7 @@ function unsecured(doc: Record<string, unknown>): Record<string, unknown> {
 }
 
 /**
- * * True when the proof's @context is absent or prefixes the document @context
+ * True when the proof's @context is absent or prefixes the document @context
  * in order
  */
 function contextPrefixOk(doc: Record<string, unknown>): boolean {
@@ -113,7 +113,7 @@ function sha256(data: Uint8Array): Uint8Array {
 }
 
 /**
- * * W3C VC 2.0 - DataIntegrityProof eddsa-jcs-2022, Ed25519 over RFC 8785 JCS
+ * W3C VC 2.0 - DataIntegrityProof eddsa-jcs-2022, Ed25519 over RFC 8785 JCS
  */
 export class W3cVcAdapter extends FormatAdapter {
   readonly name = "w3c-vc";
@@ -227,7 +227,7 @@ export class W3cVcAdapter extends FormatAdapter {
   }
 
   /**
-   * * validFrom/validUntil bound validity; the expiry axis never folds the
+   * validFrom/validUntil bound validity; the expiry axis never folds the
    * verdict (426)
    */
   extraAxes(doc: Record<string, unknown>, _keyProvider: KeyProvider): ExtraAxis[] {

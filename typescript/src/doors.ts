@@ -34,7 +34,7 @@ export function canonicalReceiptBytes(receipt: Receipt): Uint8Array {
 }
 
 /**
- * * `sha256:<hex>` over the raw canonical receipt bytes (the C2PA raw-bytes
+ * `sha256:<hex>` over the raw canonical receipt bytes (the C2PA raw-bytes
  * rule)
  */
 export function receiptDigest(receipt: Receipt): string {
@@ -84,14 +84,14 @@ const issuerId = (r: Receipt) => field(r, "issuer_id", "org_id");
 const timestamp = (r: Receipt) => field(r, "issued_at", "server_timestamp");
 
 /**
- * * Deterministic offline pointer to the receipt by digest. Not a live endpoint
+ * Deterministic offline pointer to the receipt by digest. Not a live endpoint
  */
 function verifyUrn(receipt: Receipt): string {
   return "urn:asqav:receipt:" + sha256Hex(receipt);
 }
 
 /**
- * * Wrap the receipt as a W3C VC 2.0 with the whole receipt as
+ * Wrap the receipt as a W3C VC 2.0 with the whole receipt as
  * `credentialSubject`
  */
 export function toW3cVc(receipt: Receipt, opts: { issuer?: string } = {}): Receipt {
@@ -161,7 +161,7 @@ export function toOtelGenaiAttributes(receipt: Receipt): Receipt {
 }
 
 /**
- * * Wrap the receipt as a C2PA third-party assertion using the raw-bytes rule
+ * Wrap the receipt as a C2PA third-party assertion using the raw-bytes rule
  */
 export function toC2paAssertion(receipt: Receipt): Receipt {
   requireObject(receipt);

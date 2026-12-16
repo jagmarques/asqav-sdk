@@ -16,7 +16,7 @@ import { jcs } from "../canonical.js";
 import { FAIL, PASS, SKIPPED, sha256Hex, verifySignature } from "../crypto.js";
 
 /**
- * * Fields removed before canonicalising for both the signature and the chain
+ * Fields removed before canonicalising for both the signature and the chain
  * hash
  */
 const STRIP = new Set([

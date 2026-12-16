@@ -41,7 +41,8 @@ function truncate(s: string, max = MAX_PREVIEW): string {
 // error when the optional peer is missing
 async function loadBase(): Promise<BaseCallbackHandlerCtor> {
   try {
-    // Dynamic specifier: optional peer (package.json peerDependenciesMeta)
+    // Dynamic specifier: the peer is optional (package.json
+    // peerDependenciesMeta)
     // @ts-ignore optional peer dependency
     const mod = (await import("@langchain/core/callbacks/base")) as unknown;
     const ctor = (mod as { BaseCallbackHandler?: BaseCallbackHandlerCtor })

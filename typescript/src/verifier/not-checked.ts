@@ -11,7 +11,7 @@
  */
 
 /**
- * * One declared gap between what this verifier checks and what a receipt
+ * One declared gap between what this verifier checks and what a receipt
  * claims
  */
 export interface NotCheckedEntry {
@@ -172,7 +172,7 @@ export interface CoverageEntry {
   /** The check (a NOT_CHECKED row's `check`, or an axis name). */
   id: string;
   /**
-   * * not_implemented: declared and never evaluated; not_reached: evaluation
+   * not_implemented: declared and never evaluated; not_reached: evaluation
    * stopped first
    */
   reason: "not_implemented" | "not_reached";
@@ -181,7 +181,7 @@ export interface CoverageEntry {
   /** The requirement family, on not_implemented entries. */
   requirement?: string;
   /**
-   * * The caller input that would enable the check, on not_implemented entries
+   * The caller input that would enable the check, on not_implemented entries
    */
   condition?: string | null;
 }
@@ -192,11 +192,11 @@ export interface CoverageEntry {
  */
 export interface Coverage {
   /**
-   * * null when the full axis sequence ran; else the axis evaluation stopped at
+   * null when the full axis sequence ran; else the axis evaluation stopped at
    */
   stopped_at: string | null;
   /**
-   * * not_implemented entries first (table order), then not_reached axes in
+   * not_implemented entries first (table order), then not_reached axes in
    * axis order
    */
   checks_not_evaluated: CoverageEntry[];

@@ -71,7 +71,7 @@ export function extractSubjectDigest(statement: unknown): string | null {
 }
 
 /**
- * * One axis of an attestation verdict; attestations are PASS/FAIL only, never
+ * One axis of an attestation verdict; attestations are PASS/FAIL only, never
  * skip
  */
 export interface AttestationAxis {
@@ -106,7 +106,7 @@ interface KeyEvaluation {
 }
 
 /**
- * * Fail-closed gate on the JWKS key: present, not revoked, status outside the
+ * Fail-closed gate on the JWKS key: present, not revoked, status outside the
  * revoked set
  */
 function evaluateKeyStatus(jwks: Record<string, unknown> | null, kid: string): KeyEvaluation {

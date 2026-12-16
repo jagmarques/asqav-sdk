@@ -16,7 +16,7 @@ import { sha256Hex } from "../crypto.js";
 import { b64decode } from "../vrShim.js";
 
 /**
- * * True for a non-empty even-length lowercase-hex string (an ACTA signature)
+ * True for a non-empty even-length lowercase-hex string (an ACTA signature)
  */
 export function isLowerHex(s: unknown): boolean {
   return (

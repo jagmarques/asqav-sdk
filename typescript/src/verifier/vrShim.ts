@@ -77,7 +77,7 @@ export function isRecognisedMode(value: unknown): boolean {
 }
 
 /**
- * * Closed controls_evaluated key set; mirrors the client false-attestation
+ * Closed controls_evaluated key set; mirrors the client false-attestation
  * guard
  */
 const ALLOWED_CONTROL_KEYS = new Set([
@@ -94,7 +94,7 @@ const ALLOWED_CONTROL_KEYS = new Set([
 const BARE_SHA256_RE = /^[0-9a-f]{64}$/;
 
 /**
- * * Decode standard or url-safe base64, padding-tolerant (mirrors `_b64decode`)
+ * Decode standard or url-safe base64, padding-tolerant (mirrors `_b64decode`)
  */
 export function b64decode(value: string): Uint8Array {
   let s = value.replace(/-/g, "+").replace(/_/g, "/");
@@ -140,7 +140,7 @@ export function normaliseEnvelope(raw: Record<string, unknown>): Record<string, 
 }
 
 /**
- * * False-attestation rules for controls_evaluated (mirrors
+ * False-attestation rules for controls_evaluated (mirrors
  * `check_controls_evaluated`)
  */
 export function checkControlsEvaluated(
@@ -198,7 +198,7 @@ export function checkControlsEvaluated(
 
 /**
  * Replay-candidate axis over the draft 5.7 nonce; a DIFFERENT receipt reusing
- * an
+ * an (issuer_id, nonce) pair fails, re-verifying the identical receipt does not
  */
 export function checkNonce(
   payload: Record<string, unknown>,
@@ -239,7 +239,7 @@ export function checkNonce(
 }
 
 /**
- * * Asqav-native structure check; returns `[result, note]` (mirrors
+ * Asqav-native structure check; returns `[result, note]` (mirrors
  * `check_structure`)
  */
 export function checkStructure(payload: Record<string, unknown>): readonly ["PASS" | "FAIL" | "SKIPPED", string] {
@@ -454,7 +454,7 @@ export function revokedAtOf(entry: Record<string, unknown> | null): string | nul
 }
 
 /**
- * * Return `[publicKeyBytes, status, alg]` for `kid` from a JWKS dict (mirrors
+ * Return `[publicKeyBytes, status, alg]` for `kid` from a JWKS dict (mirrors
  * `resolve_key`)
  */
 export function resolveKey(
@@ -467,7 +467,7 @@ export function resolveKey(
 }
 
 /**
- * * Return the issuer id the JWKS publishes for `kid` (mirrors
+ * Return the issuer id the JWKS publishes for `kid` (mirrors
  * `resolve_key_issuer`)
  */
 export function resolveKeyIssuer(jwks: Record<string, unknown> | null, kid: string): string | null {
@@ -476,7 +476,8 @@ export function resolveKeyIssuer(jwks: Record<string, unknown> | null, kid: stri
 }
 
 /**
- * PASS only when the JWKS publishes the verifying key under the claimed
+ * PASS only when the JWKS publishes the verifying key under the claimed issuer,
+ * so a signature alone never proves authorship (`check_issuer_binding`)
  */
 export function checkIssuerBinding(
   keyIssuerId: string | null,
@@ -496,7 +497,7 @@ export function checkIssuerBinding(
 }
 
 /**
- * * Return the JWKS revoked_at for kid if published, else null (mirrors
+ * Return the JWKS revoked_at for kid if published, else null (mirrors
  * `resolve_revoked_at`)
  */
 export function resolveRevokedAt(jwks: Record<string, unknown> | null, kid: string): string | null {
@@ -510,7 +511,7 @@ export function resolveRevocationReason(jwks: Record<string, unknown> | null, ki
   return k !== null && typeof k.revocation_reason === "string" ? k.revocation_reason : null;
 }
 /**
- * * Return the org id the JWKS publishes for `kid` (mirrors `resolve_key_org`)
+ * Return the org id the JWKS publishes for `kid` (mirrors `resolve_key_org`)
  */
 export function resolveKeyOrg(jwks: Record<string, unknown> | null, kid: string): string | null {
   const k = soleMatch(jwks, kid);
@@ -525,7 +526,7 @@ export function resolveKeyOrg(jwks: Record<string, unknown> | null, kid: string)
 const ORG_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * * True for a canonical dashed UUID, the only form an org id takes on the wire
+ * True for a canonical dashed UUID, the only form an org id takes on the wire
  */
 function isOrgId(value: unknown): boolean {
   return typeof value === "string" && ORG_ID_RE.test(value);
@@ -538,7 +539,7 @@ function orgKey(value: unknown): unknown {
 }
 
 /**
- * * Bind a hash-mode receipt's org_id to the org the JWKS names (mirrors
+ * Bind a hash-mode receipt's org_id to the org the JWKS names (mirrors
  * `check_org_binding`)
  */
 export function checkOrgBinding(
@@ -676,7 +677,7 @@ function skewWithinBound(skewSeconds: number): boolean {
 }
 
 /**
- * * `issued_at` within the wall-clock bound; returns `[result, note]` (mirrors
+ * `issued_at` within the wall-clock bound; returns `[result, note]` (mirrors
  * `check_skew`)
  */
 export function checkSkew(issuedAt: unknown, nowMs: number = Date.now()): readonly [VerifyState, string] {
@@ -1030,7 +1031,7 @@ function expiryLapsed(deltaSeconds: number): boolean {
 }
 
 /**
- * * Axis-only expiry flag, mirrors the hosted signature_expired label; never
+ * Axis-only expiry flag, mirrors the hosted signature_expired label; never
  * folds the verdict (426)
  */
 export function checkExpiry(payload: unknown, nowMs: number = Date.now()): readonly [VerifyState, string] {
@@ -1181,7 +1182,7 @@ export function checkKeyStatus(
 export const AKP_KTY = "AKP";
 
 /**
- * * The only well-formed key_thumbprint shape; anything else is refused, not
+ * The only well-formed key_thumbprint shape; anything else is refused, not
  * compared
  */
 const THUMBPRINT_RE = /^sha256:[0-9a-f]{64}$/;
@@ -1201,7 +1202,7 @@ export function b64urlNoPad(data: Uint8Array): string {
 }
 
 /**
- * * True when these bytes are a raw ML-DSA public key of the width `alg` fixes
+ * True when these bytes are a raw ML-DSA public key of the width `alg` fixes
  */
 export function isAkpPublicKey(alg: unknown, publicKey: Uint8Array | null): boolean {
   if (!publicKey || publicKey.length === 0 || typeof alg !== "string") return false;

@@ -1,5 +1,5 @@
 /**
- * * Opt-in context-schema validator for agent.sign()
+ * Opt-in context-schema validator for agent.sign()
  */
 
 /** Valid type names for built-in field descriptors. */
@@ -19,7 +19,7 @@ export interface ContextSchemaField {
 }
 
 /**
- * * Built-in schema: a record of field names to ContextSchemaField descriptors
+ * Built-in schema: a record of field names to ContextSchemaField descriptors
  */
 export type ContextSchema = Record<string, ContextSchemaField>;
 
@@ -28,7 +28,7 @@ const SCHEMA_DOCS_URL = "https://asqav.com/docs/structured-receipts";
 
 /**
  * Validate context against the schema; throws ValidationError on first bad
- * field
+ * field. null/undefined context treated as empty ({})
  */
 export function validateContextSchema(
   context: Record<string, unknown> | null | undefined,
@@ -115,7 +115,7 @@ export function validateContextSchema(
 }
 
 /**
- * * Return a new object with keys sorted. Stable order makes sign()
+ * Return a new object with keys sorted. Stable order makes sign()
  * deterministic
  */
 export function normalizeContext(

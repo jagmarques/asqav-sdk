@@ -138,7 +138,7 @@ export function runCorpus(corpusRoot: string): VectorOutcome[] {
 }
 
 /**
- * * Accept the stronger verified only for the optional-dep ML-DSA skip vector
+ * Accept the stronger verified only for the optional-dep ML-DSA skip vector
  */
 export function tolerated(outcome: VectorOutcome): boolean {
   return (

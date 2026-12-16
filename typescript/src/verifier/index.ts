@@ -14,7 +14,7 @@ import { PipelockEvidenceAdapter } from "./adapters/pipelock.js";
 import { W3cVcAdapter } from "./adapters/w3cVc.js";
 
 /**
- * * Detection fingerprints are mutually exclusive, so registration order is not
+ * Detection fingerprints are mutually exclusive, so registration order is not
  * load-bearing
  */
 export const ADAPTERS: FormatAdapter[] = [

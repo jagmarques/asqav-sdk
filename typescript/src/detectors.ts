@@ -1,7 +1,6 @@
 /**
- * Pluggable detector framework: detectors run inside
- * Agent.sign() after normalization; a deny throws DetectorBlockedError. See
- * docs/detector-plugins
+ * Pluggable detector framework: detectors run inside Agent.sign() after
+ * normalization; a deny throws DetectorBlockedError. See docs/detector-plugins
  */
 
 /** Verdict returned by a DetectorPlugin's inspect() call. */
@@ -23,7 +22,7 @@ export interface DetectorPlugin {
   /** Stable identifier; appears in the signed receipt _detectors record. */
   name: string;
   /**
-   * * Inspect a pending sign action; return a DetectorResult (sync or Promise)
+   * Inspect a pending sign action; return a DetectorResult (sync or Promise)
    */
   inspect(
     actionType: string,
@@ -32,7 +31,7 @@ export interface DetectorPlugin {
 }
 
 /**
- * * Thrown when a detector returns allow=false or raises with fail_open=false
+ * Thrown when a detector returns allow=false or raises with fail_open=false
  */
 export class DetectorBlockedError extends Error {
   /** Name of the detector that blocked the sign call. */

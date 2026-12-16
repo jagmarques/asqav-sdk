@@ -1,7 +1,7 @@
 /**
- * File-backed credential layer storing an API key in
- * ~/.asqav/credentials. Resolution mirrors the Python half: explicit argument,
- * then environment, then file
+ * File-backed credential layer storing an API key in ~/.asqav/credentials.
+ * Resolution mirrors the Python half: explicit argument, then environment, then
+ * file
  */
 
 import fs from "node:fs";
@@ -48,7 +48,7 @@ export function credentialsPath(): string {
 }
 
 /**
- * * Read the credentials file. Missing or corrupt file returns {} (never
+ * Read the credentials file. Missing or corrupt file returns {} (never
  * throws)
  */
 export function loadCredentials(): Record<string, unknown> {
@@ -79,7 +79,7 @@ export function saveCredentials(apiKey: string, apiBase?: string): string {
 }
 
 /**
- * * Resolve an API key: explicit arg, then ASQAV_API_KEY env, then credentials
+ * Resolve an API key: explicit arg, then ASQAV_API_KEY env, then credentials
  * file
  */
 export function resolveApiKey(explicit?: string): string | null {

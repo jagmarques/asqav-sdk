@@ -79,7 +79,7 @@ export interface VerifyResult {
   registryEdition: string;
   registryVersion: string;
   /**
-   * * The coverage block, mirrored from the reviewer's tool: snake_case keys
+   * The coverage block, mirrored from the reviewer's tool: snake_case keys
    * are deliberate
    */
   coverage: Coverage;
@@ -247,7 +247,7 @@ function isCounter(v: unknown): v is number {
 }
 
 /**
- * * Max nesting the recursive JCS encoder tolerates, mirrors the Python core
+ * Max nesting the recursive JCS encoder tolerates, mirrors the Python core
  * cap
  */
 export const MAX_NESTING_DEPTH = 200;

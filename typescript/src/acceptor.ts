@@ -16,7 +16,7 @@ import type { KeyProvider } from "./verifier/adapter.js";
 import { parseIsoMs } from "./verifier/vrShim.js";
 
 /**
- * * Which acceptor rule refused, or `"verifier"` when the receipt did not
+ * Which acceptor rule refused, or `"verifier"` when the receipt did not
  * verify
  */
 export type AcceptorRule = "verifier" | "expiry" | "seq_downgrade" | "challenge";
@@ -28,7 +28,7 @@ export interface AcceptorDecision {
   verdict: string;
   failureClass: FailureClass | null;
   /**
-   * * The earliest check that stopped the receipt, so a refusal points at one
+   * The earliest check that stopped the receipt, so a refusal points at one
    * edge
    */
   firstFailingEdge: string | null;

@@ -19,7 +19,7 @@ const B64URL = /^[A-Za-z0-9_-]+$/;
 const ED25519_MULTICODEC = Uint8Array.from([0xed, 0x01]);
 
 /**
- * * Decode a base58btc string to bytes, preserving leading-zero bytes as '1's
+ * Decode a base58btc string to bytes, preserving leading-zero bytes as '1's
  */
 export function b58btcDecode(text: string): Uint8Array {
   if (text.length > B58_MAX_CHARS) {
@@ -53,7 +53,7 @@ function startsWith(buf: Uint8Array, prefix: Uint8Array): boolean {
 }
 
 /**
- * * Return the raw 32-byte Ed25519 key from a `did:key` 'z...' identifier, or
+ * Return the raw 32-byte Ed25519 key from a `did:key` 'z...' identifier, or
  * null
  */
 function decodeDidKey(identifier: string): Uint8Array | null {
@@ -81,7 +81,7 @@ function hexToBytes(hex: string): Uint8Array | null {
 }
 
 /**
- * * Coerce injected key material (raw bytes or hex string) to raw 32-byte form
+ * Coerce injected key material (raw bytes or hex string) to raw 32-byte form
  */
 function coerceRaw(material: unknown): Uint8Array | null {
   let raw: Uint8Array | null;
@@ -107,7 +107,7 @@ function b64urlDecode(value: string): Uint8Array {
 }
 
 /**
- * * OKP/Ed25519 JWK -> raw 32-byte key; null for any other curve or bad
+ * OKP/Ed25519 JWK -> raw 32-byte key; null for any other curve or bad
  * encoding
  */
 function rawFromJwk(jwk: unknown): Uint8Array | null {
@@ -124,7 +124,7 @@ function rawFromJwk(jwk: unknown): Uint8Array | null {
 }
 
 /**
- * * Extract the raw Ed25519 key one DID-document verificationMethod publishes
+ * Extract the raw Ed25519 key one DID-document verificationMethod publishes
  */
 function rawFromVerificationMethod(vm: unknown): Uint8Array | null {
   if (vm === null || typeof vm !== "object" || Array.isArray(vm)) return null;
