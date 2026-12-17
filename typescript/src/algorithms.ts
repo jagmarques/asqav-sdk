@@ -1,7 +1,8 @@
 // Algorithm agility for receipt signing.
 
-// Client-side validation set (all five). The cloud signs only ml-dsa-{44,65,87};
-// ed25519/es256 pass locally but the cloud returns HTTP 400, so they are local-only.
+// Client-side validation set (all five). The cloud signs only
+// ml-dsa-{44,65,87}; ed25519/es256 pass locally but the cloud returns HTTP 400,
+// so they are local-only
 
 import {
   createPrivateKey,
@@ -45,8 +46,8 @@ export interface LocalKeypair {
   publicKeySpkiB64: string;
 }
 
-// Generate a fresh keypair for a local-signing algorithm.
-// ML-DSA is rejected here because it is server-side only.
+// Generate a fresh keypair for a local-signing algorithm. ML-DSA is rejected
+// here because it is server-side only
 export function generateKeypair(algorithm: LocalSigningAlgorithm): LocalKeypair {
   if (algorithm === "ed25519") {
     const { publicKey, privateKey } = generateKeyPairSync("ed25519");

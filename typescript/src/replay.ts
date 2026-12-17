@@ -1,6 +1,7 @@
 /**
- * Offline replay / chain verification for the IETF Compliance Receipts profile: walk ordered envelopes
- * for one agent, re-derive each `previousReceiptHash`, report mismatches. Network-free by design.
+ * Offline replay / chain verification for the IETF Compliance Receipts profile:
+ * walk ordered envelopes for one agent, re-derive each `previousReceiptHash`,
+ * report mismatches. Network-free by design
  */
 
 import { createHash } from "node:crypto";
@@ -13,8 +14,9 @@ export const FIRST_RECEIPT_SEED = "0".repeat(64);
 /** A single record in the chain to verify. */
 export interface ChainRecord {
   /**
-   * The full signed envelope as a JSON object; must include `previousReceiptHash`. Other fields pass
-   * through as-is into the JCS canonical bytes.
+   * The full signed envelope as a JSON object; must include
+   * `previousReceiptHash`. Other fields pass through as-is into the JCS
+   * canonical bytes
    */
   signedEnvelope: Record<string, unknown>;
   /** Optional pre-computed chain hash for this record. When omitted,
@@ -35,8 +37,8 @@ export interface ChainStepResult {
   /** This record's derived chain hash. */
   derivedChainHash: string;
   /**
-   * When `chainHash` was supplied on the input, true if it matches the derived value, catching
-   * storage-side mutation. Undefined when not supplied.
+   * When `chainHash` was supplied on the input, true if it matches the derived
+   * value, catching storage-side mutation. Undefined when not supplied
    */
   storedChainHashMatches?: boolean;
 }
@@ -48,14 +50,15 @@ export interface ChainVerificationResult {
 }
 
 /**
- * Reserved for future verifier knobs. No keys are accepted today; any unrecognized key throws so
- * silent-fallback bugs surface immediately.
+ * Reserved for future verifier knobs. No keys are accepted today; any
+ * unrecognized key throws so silent-fallback bugs surface immediately
  */
 export type VerifyChainOptions = Record<string, never>;
 
 /**
- * Re-derive the chain over an ordered list of signed envelopes for one agent (oldest first) and return
- * per-step plus aggregate validity. Throws TypeError on any unrecognized `options` key.
+ * Re-derive the chain over an ordered list of signed envelopes for one agent
+ * (oldest first) and return per-step plus aggregate validity. Throws TypeError
+ * on any unrecognized `options` key
  */
 export function verifyChain(
   records: ChainRecord[],
@@ -118,8 +121,9 @@ export function deriveChainHash(envelope: Record<string, unknown>): string {
 }
 
 /**
- * Return the inner compliance payload the cloud hashes for the chain link, unwrapping the bundle-shaped
- * `{payload, signature, anchors}` wrapper when present.
+ * Return the inner compliance payload the cloud hashes for the chain link,
+ * unwrapping the bundle-shaped `{payload, signature, anchors}` wrapper when
+ * present
  */
 function payloadForChain(
   envelope: Record<string, unknown>,

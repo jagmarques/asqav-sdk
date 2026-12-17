@@ -151,8 +151,8 @@ export class AsqavAdapter {
       return;
     }
 
-    // Fire-and-forget; never await so callbacks stay synchronous for
-    // host frameworks that expect synchronous return values.
+    // Fire-and-forget; never await so callbacks stay synchronous for host
+    // frameworks that expect synchronous return values
     void (async () => {
       try {
         const agent = await this.resolveAgent();
@@ -200,8 +200,9 @@ function defaultOnError(err: unknown, ctx: { actionType: string }): void {
 }
 
 /**
- * Throw the canonical missing-peer error, mirroring the Python ``ImportError`` contract. ``cause`` keeps
- * the underlying module-resolution error visible to the user.
+ * Throw the canonical missing-peer error, mirroring the Python ``ImportError``
+ * contract. ``cause`` keeps the underlying module-resolution error visible to
+ * the user
  */
 export function raiseMissingPeer(
   framework: string,
