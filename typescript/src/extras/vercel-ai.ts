@@ -85,7 +85,7 @@ export function mapSpanNameToActionType(name: string): string {
   if (name === "ai.embed" || name === "ai.embedMany" || name.startsWith("ai.embed")) {
     return "ai:embed";
   }
-  // Fallback: replace `ai.foo.bar` -> `ai:foo_bar`
+  // Fallback: replace `ai.foo.bar` -> `ai:foo_bar`.
   if (name.startsWith("ai.")) {
     return `ai:${name.slice(3).replace(/\./g, "_")}`;
   }
@@ -197,7 +197,7 @@ export function createAsqavExporter(opts: CreateAsqavExporterOptions): Tracer {
 
   const handleEnd = (state: SpanState): void => {
     if (!opts.agent) {
-      // Lazy attach not supported in v1: require pre-built agent
+      // Lazy attach not supported in v1: require pre-built agent.
       onError(
         new Error("createAsqavExporter requires a pre-built Agent"),
         { name: state.name, attributes: state.attributes },
@@ -263,7 +263,7 @@ export function createAsqavExporter(opts: CreateAsqavExporterOptions): Tracer {
       arg2?: F | unknown,
       arg3?: F,
     ): unknown {
-      // Resolve the (options, context, fn) overload set used by OTel
+      // Resolve the (options, context, fn) overload set used by OTel.
       let options: unknown;
       let fn: F | undefined;
       if (typeof arg1 === "function") {
@@ -286,7 +286,7 @@ export function createAsqavExporter(opts: CreateAsqavExporterOptions): Tracer {
             span.end();
             throw err;
           }).then((value) => {
-            // Only end if the user's fn didn't already call span.end()
+            // Only end if the user's fn didn't already call span.end().
             span.end();
             return value;
           });
@@ -363,5 +363,5 @@ export function wrapTools<T extends Record<string, AiToolLike>>(
   return out as T;
 }
 
-// Exported for tests
+// Exported for tests.
 export const _internal = { mapSpanNameToActionType, noop };

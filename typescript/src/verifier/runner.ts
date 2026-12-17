@@ -60,7 +60,7 @@ function parseFailureOutcome(
   reasonCode: string,
   exc: unknown,
 ): VectorOutcome {
-  // A terminal ingest failure: nothing was hashed, checked, or verified (419)
+  // A terminal ingest failure: nothing was hashed, checked, or verified (419).
   const detail = `ingest=FAIL(terminal parse failure before any hashing: ${(exc as Error).message})`;
   const ok = expectedOutcome === VERDICT_UNVERIFIED && (expectedFailureClass === "" || expectedFailureClass === FAILURE_UNVERIFIABLE);
   return {
@@ -95,7 +95,7 @@ export function runOne(
     keyProvider = keyProviderFor(vecDir, fmt);
   } catch (exc) {
     if (exc instanceof SyntaxError) {
-      // Terminal ingest failure (419): never hash, check, or verify the bytes
+      // Terminal ingest failure (419): never hash, check, or verify the bytes.
       return parseFailureOutcome(name, expectedOutcome, expectedFailureClass, reasonCode, exc);
     }
     throw exc;
@@ -122,7 +122,7 @@ export function runOne(
 
 /** Run every vector named in `corpusRoot/manifest.json`. */
 export function runCorpus(corpusRoot: string): VectorOutcome[] {
-  // The manifest rides the same strict parser (419): duplicates fail the run
+  // The manifest rides the same strict parser (419): duplicates fail the run.
   const manifest = parseJsonStrict(
     readFileSync(join(corpusRoot, "manifest.json"), "utf-8"),
   ) as ManifestEntry[];

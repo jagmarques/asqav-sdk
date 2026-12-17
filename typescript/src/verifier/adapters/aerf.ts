@@ -90,7 +90,7 @@ export class AerfAdapter extends FormatAdapter {
   }
 
   signingInput(doc: Record<string, unknown>): Uint8Array {
-    // AERF signs the JCS canonical bytes of the stripped payload directly
+    // AERF signs the JCS canonical bytes of the stripped payload directly.
     return jcs(signable(doc));
   }
 

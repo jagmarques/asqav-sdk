@@ -96,7 +96,7 @@ export async function runDetectors(
         });
         continue;
       }
-      // Fail-closed: block sign()
+      // Fail-closed: block sign().
       const msg = err instanceof Error ? err.message : String(err);
       const blockResult: DetectorResult = {
         allow: false,
@@ -112,7 +112,7 @@ export async function runDetectors(
       );
     }
 
-    // Back-fill detector name if the result omitted it
+    // Back-fill detector name if the result omitted it.
     if (!result.detector) result = { ...result, detector: detector.name };
     records.push(result);
 

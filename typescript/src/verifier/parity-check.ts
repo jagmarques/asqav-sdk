@@ -38,14 +38,14 @@ export function runParity(corpusRoot = defaultCorpusRoot()): ParityReport {
 }
 
 function main(): number {
-  // Corpus root from arg / env, else the in-tree default
+  // Corpus root from arg / env, else the in-tree default.
   const root = process.argv[2] || process.env.ASQAV_CORPUS_ROOT || defaultCorpusRoot();
   const report = runParity(root);
   for (const line of report.lines) console.log(line);
   return report.passed === report.total ? 0 : 1;
 }
 
-// Run when invoked as a script (not when imported by the test)
+// Run when invoked as a script (not when imported by the test).
 if (typeof require !== "undefined" && require.main === module) {
   process.exit(main());
 }

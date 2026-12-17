@@ -18,7 +18,7 @@ export function userAgentHeaders(): Record<string, string> {
       return { "User-Agent": USER_AGENT };
     }
   } catch {
-    // Some sandboxes throw on `process` access; treat as browser
+    // Some sandboxes throw on `process` access; treat as browser.
   }
   return {};
 }

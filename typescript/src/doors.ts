@@ -1,5 +1,5 @@
 // Standards-interop doors: one Asqav receipt, N native envelopes, inner receipt
-// byte-identical across every door. Pure and offline. See doors.py
+// byte-identical across every door. Pure and offline. See doors.py.
 import { createHash } from "node:crypto";
 
 import { canonicalJson } from "./jcs.js";
@@ -223,7 +223,7 @@ export function receiptFromCloudEvent(event: Receipt): Receipt {
 }
 
 export function receiptFromOtelGenaiAttributes(attrs: Receipt): Receipt {
-  // Strict ingest (419): a duplicated member name never reaches the caller
+  // Strict ingest (419): a duplicated member name never reaches the caller.
   return parseJsonStrict(attrs[OTEL_RECEIPT_ATTR] as string) as Receipt;
 }
 

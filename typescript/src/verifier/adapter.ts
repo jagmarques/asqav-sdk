@@ -112,7 +112,7 @@ export abstract class FormatAdapter {
   }
 
   // Raw so the axis can report a malformed counter; extraAxes never sees the
-  // predecessor continuity needs, so the counter is read here instead
+  // predecessor continuity needs, so the counter is read here instead.
   seqOf(_doc: Record<string, unknown>): unknown {
     return null;
   }

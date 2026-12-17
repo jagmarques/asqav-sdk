@@ -117,7 +117,7 @@ export function checkPeerReceipt(
   }
 
   // A peer that carried a counter and stopped is the one case where absence is
-  // not the legacy case: it is the transition that makes a gap uncheckable
+  // not the legacy case: it is the transition that makes a gap uncheckable.
   if (predecessor !== null && predecessor !== undefined) {
     const prevSeq = payloadOf(predecessor).seq;
     if (Number.isInteger(prevSeq) && !Number.isInteger(payload.seq)) {
@@ -135,7 +135,7 @@ export function checkPeerReceipt(
   }
 
   // A challenge that goes unanswered proved nothing, so requiring it is the
-  // whole point of having issued one
+  // whole point of having issued one.
   if (challenge !== null && challenge !== undefined) {
     const answered = payload.challenge_nonce;
     if (answered === undefined || answered === null) {

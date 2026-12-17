@@ -46,7 +46,7 @@ export const RECEIPT_TYPE_NAMESPACE = [
   "protectmcp:restraint",
   "protectmcp:lifecycle",
   "protectmcp:lifecycle:configuration_change",
-  // risk-acceptance / exception receipt; no-policy lifecycle opt-out
+  // risk-acceptance / exception receipt; no-policy lifecycle opt-out.
   "protectmcp:lifecycle:risk_acceptance",
   // code-authorship receipt; producer-asserted record of who authored a code
   // change
@@ -215,7 +215,7 @@ export {
 } from "./algorithms.js";
 export { resolveMode, isAsqavCloudHost, type Mode } from "./mode.js";
 export { BudgetTracker, type BudgetCheckResult, type BudgetTrackerOptions } from "./budget.js";
-// Authoritative code-authorship path (POST /v1/code-authorship)
+// Authoritative code-authorship path (POST /v1/code-authorship).
 export {
   AUTHORITATIVE_CAPTURE_LAYER,
   CODE_AUTHORSHIP_ASSET_CLASS,
@@ -255,7 +255,7 @@ export {
   type DetectorResult,
 } from "./detectors.js";
 
-// Compliance Receipts wire-shape projection helpers
+// Compliance Receipts wire-shape projection helpers.
 export {
   signatureEnvelopeFromResponse,
   anchorsFromResponse,
@@ -265,7 +265,7 @@ export {
   type ProjectableResponse,
 } from "./ietfProjection.js";
 
-// Counterparty acknowledgment binding (IETF -04 counterparty_binding extension)
+// Counterparty acknowledgment binding (IETF -04 counterparty_binding extension).
 export {
   BINDING_SCOPE,
   PROFILE_VERSION,
@@ -1384,7 +1384,7 @@ function validateSignExtensions(options: SignOptions): void {
         "rfc3161_timestamp_not_base64: must be a non-empty base64-encoded TimeStampResp.",
       );
     }
-    // Tight base64 shape check; reject any non-base64 char or bad padding
+    // Tight base64 shape check; reject any non-base64 char or bad padding.
     if (!/^[A-Za-z0-9+/]+={0,2}$/.test(t) || (t.length % 4) !== 0) {
       throw new AsqavError(
         "rfc3161_timestamp_not_base64: must be valid base64.",
@@ -1395,7 +1395,7 @@ function validateSignExtensions(options: SignOptions): void {
       // bundle
       const decoded = Buffer.from(t, "base64");
       const reencoded = decoded.toString("base64");
-      // Reject when re-encoded form differs (catches non-canonical padding)
+      // Reject when re-encoded form differs (catches non-canonical padding).
       if (reencoded !== t) {
         throw new AsqavError(
           "rfc3161_timestamp_not_base64: must be valid base64.",
@@ -1483,10 +1483,10 @@ function validateSignOptions(options: SignOptions, complianceMode: boolean): voi
   validateWitnessPolicy(options.witnessPolicy);
   validateIncidentClass(options.incidentClass);
   // Risk-acceptance receipt: shape + namespace fence + no-policy opt-out +
-  // compliance_mode requirement, lockstep with the cloud SignRequest validator
+  // compliance_mode requirement, lockstep with the cloud SignRequest validator.
   validateRiskAcceptance(options, complianceMode);
   // Code-authorship receipt: shape + namespace fence + no-policy opt-out +
-  // compliance_mode requirement, lockstep with the cloud SignRequest validator
+  // compliance_mode requirement, lockstep with the cloud SignRequest validator.
   validateCodeAuthorship(options, complianceMode);
   // Binding fenced to the acknowledgment receipt, as in the cloud's
   // admit_counterparty_binding
@@ -1924,7 +1924,7 @@ const IETF_OPTIONAL_FIELD_MAP: ReadonlyArray<{
   { wire: "payload_digest", read: (o) => o.payloadDigest },
   { wire: "receipt_type", read: (o) => o.receiptType },
   { wire: "reason", read: (o) => o.reason },
-  // NSA CSI U/OO/6030316-26 alignment (cloud 0.5.0)
+  // NSA CSI U/OO/6030316-26 alignment (cloud 0.5.0).
   { wire: "result_digest", read: (o) => o.resultDigest },
   { wire: "config_manifest_digest", read: (o) => o.configManifestDigest },
   { wire: "cve_inventory_digest", read: (o) => o.cveInventoryDigest },
@@ -1932,7 +1932,7 @@ const IETF_OPTIONAL_FIELD_MAP: ReadonlyArray<{
   { wire: "sbom_digest", read: (o) => o.sbomDigest },
   { wire: "slsa_provenance_pointer", read: (o) => o.slsaProvenancePointer },
   { wire: "supply_chain_pointer", read: (o) => o.supplyChainPointer },
-  // Threat-framework taxonomy mappings (cloud 0.5.1+)
+  // Threat-framework taxonomy mappings (cloud 0.5.1+).
   { wire: "mitre_techniques", read: (o) => o.mitreTechniques },
   { wire: "mitre_atlas", read: (o) => o.mitreAtlas },
   { wire: "owasp_llm_top10", read: (o) => o.owaspLlmTop10 },
@@ -1941,9 +1941,9 @@ const IETF_OPTIONAL_FIELD_MAP: ReadonlyArray<{
   { wire: "iso_42001", read: (o) => o.iso42001 },
   { wire: "eu_ai_act_articles", read: (o) => o.euAiActArticles },
   { wire: "rfc3161_timestamp", read: (o) => o.rfc3161Timestamp },
-  // Durable-anchoring quorum (cloud witness_policy extension)
+  // Durable-anchoring quorum (cloud witness_policy extension).
   { wire: "witness_policy", read: (o) => o.witnessPolicy },
-  // Risk-acceptance receipt extension fields (fenced to the receipt type)
+  // Risk-acceptance receipt extension fields (fenced to the receipt type).
   { wire: "approver_id", read: (o) => o.approverId },
   { wire: "initiator_id", read: (o) => o.initiatorId },
   { wire: "acceptance_reason", read: (o) => o.acceptanceReason },
@@ -1955,7 +1955,7 @@ const IETF_OPTIONAL_FIELD_MAP: ReadonlyArray<{
   { wire: "risk_snapshot", read: (o) => riskSnapshotToWire(o.riskSnapshot) },
   // Unfenced invocation pointer (see SignOptions comment)
   { wire: "invocation_ref", read: (o) => o.invocationRef },
-  // Code-authorship receipt extension fields (fenced to the receipt type)
+  // Code-authorship receipt extension fields (fenced to the receipt type).
   { wire: "repo_ref", read: (o) => o.repoRef },
   { wire: "commit_sha", read: (o) => o.commitSha },
   { wire: "base_sha", read: (o) => o.baseSha },
@@ -2132,7 +2132,7 @@ async function buildSignBody(connection: Config, args: BuildSignBodyArgs): Promi
       action_type: args.actionType,
     };
     if (args.sessionId !== null) metadata.session_id = args.sessionId;
-    // Opt-in via underscored sentinel keys; nothing else from context travels
+    // Opt-in via underscored sentinel keys; nothing else from context travels.
     const ctx = args.context as Record<string, unknown>;
     if (typeof ctx._model_name === "string") metadata.model_name = ctx._model_name;
     if (typeof ctx._tool_name === "string") metadata.tool_name = ctx._tool_name;
@@ -2183,7 +2183,7 @@ function _actionCandidates(actionType: string): string[] {
   return [normalized];
 }
 
-// Case-insensitive end to end: pattern and candidates are both lowercased
+// Case-insensitive end to end: pattern and candidates are both lowercased.
 function _matchesPattern(pattern: string, actionType: string): boolean {
   const normPattern = pattern.trim().toLowerCase();
   const prefix = normPattern.replace(/\*+$/, "");
@@ -2349,7 +2349,7 @@ export class Agent {
     // DetectorBlockedError is thrown on deny
     const _detectorRecords = await runDetectors(options.actionType, finalContext);
     if (_detectorRecords.length > 0) {
-      // Stamp verdicts into context so they travel inside the signed body
+      // Stamp verdicts into context so they travel inside the signed body.
       finalContext = { ...(finalContext ?? {}), _detectors: _detectorRecords };
     }
 

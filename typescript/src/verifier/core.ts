@@ -19,7 +19,7 @@ export type Verdict = "verified" | "verified_keyed" | "unverified";
 
 /**
  * Failure classes carried by every unverified verdict; the two
- * are never collapsed - a proven binding failure is not an incomplete check
+ * are never collapsed - a proven binding failure is not an incomplete check.
  */
 export const FAILURE_INVALID = "invalid";
 export const FAILURE_UNVERIFIABLE = "unverifiable";
@@ -222,7 +222,7 @@ function seqAxis(
   }
   if (!isCounter(seq)) return axis("seq", FAIL, `malformed seq: ${JSON.stringify(seq)}`);
   if (predecessor === null) return axis("seq", PASS, `seq ${seq}; no predecessor supplied`);
-  // A counter only means anything within one format's own series
+  // A counter only means anything within one format's own series.
   const predAd = detect(predecessor, adapters);
   if (predAd === null || predAd.name !== ad.name) {
     return axis("seq", PASS, `seq ${seq}; predecessor is a different receipt format`);
@@ -241,7 +241,7 @@ function seqAxis(
   return axis("seq", FAIL, `seq gap: ${seq - prev - 1} receipt(s) withheld between ${prev} and ${seq}`);
 }
 
-// A counter is a positive whole number; booleans and 1.5 are not counters
+// A counter is a positive whole number; booleans and 1.5 are not counters.
 function isCounter(v: unknown): v is number {
   return typeof v === "number" && Number.isInteger(v) && v >= 1;
 }

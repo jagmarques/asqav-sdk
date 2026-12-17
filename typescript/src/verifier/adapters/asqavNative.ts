@@ -76,7 +76,7 @@ function isRecord(v: unknown): v is Record<string, unknown> {
  * sig)
  */
 // Claims belonging to the signed payload; hash mode signs the flat fields only,
-// so a thumbprint or seq pasted onto one binds nothing
+// so a thumbprint or seq pasted onto one binds nothing.
 const UNSIGNED_CLAIM_FIELDS = ["issuer_id", "previousReceiptHash", "key_thumbprint", "seq"];
 
 /**
@@ -97,7 +97,7 @@ function resolvedKeyMaterial(
 
 function isHashMode(doc: Record<string, unknown>): boolean {
   // Routing reads the shape of the signed unit only: a record payload is the
-  // compliance signed unit, any other shape routes here (mirrors _is_hash_mode)
+  // compliance signed unit, any other shape routes here (mirrors _is_hash_mode).
   if (doc.mode !== "hash" || isRecord(doc.payload)) return false;
   return Boolean(doc.signature_b64 || doc.signature);
 }
@@ -200,7 +200,7 @@ export class AsqavNativeAdapter extends FormatAdapter {
     if (isRecord(sig) && isLowerHex(sig.sig)) return false;
     const payload = doc.payload;
     if (isRecord(payload) && "previousReceiptHash" in payload) return true;
-    // A bare payload (the conformance-vector shape) is also Asqav-native
+    // A bare payload (the conformance-vector shape) is also Asqav-native.
     return "previousReceiptHash" in doc && "issuer_id" in doc;
   }
 
@@ -299,7 +299,7 @@ export class AsqavNativeAdapter extends FormatAdapter {
     if (isHashMode(doc)) {
       return this.hashModeSigningInput(doc);
     }
-    // Asqav signs the canonical bytes of the payload directly, no pre-hash
+    // Asqav signs the canonical bytes of the payload directly, no pre-hash.
     return asqavJcs(payloadOf(doc));
   }
 
@@ -321,7 +321,7 @@ export class AsqavNativeAdapter extends FormatAdapter {
 
   chainStep(doc: Record<string, unknown>): ChainStep {
     if (isHashMode(doc)) {
-      // A hash-mode signature receipt carries no in-band chain link of its own
+      // A hash-mode signature receipt carries no in-band chain link of its own.
       return { prevField: null, isGenesis: true, recompute: () => "" };
     }
     const prev = payloadOf(doc).previousReceiptHash;
@@ -388,7 +388,7 @@ export class AsqavNativeAdapter extends FormatAdapter {
     const jwks = (keyProvider ?? { keys: [] }) as Record<string, unknown>;
     const entry = this.signingKeyEntry(doc, jwks);
     // Reported before the no-entry return, so a receipt binding no thumbprint
-    // still says so rather than dropping the axis when nothing resolved
+    // still says so rather than dropping the axis when nothing resolved.
     const [boundAlg, boundPk] = resolvedKeyMaterial(entry);
     const signedUnit = hashMode ? {} : payloadOf(doc);
     axes.push(["key_binding", ...checkKeyBinding(signedUnit, boundAlg, boundPk)]);
@@ -408,7 +408,7 @@ export class AsqavNativeAdapter extends FormatAdapter {
     axes.push(["outer_copies", ...this.outerCopies(doc, boundPk, entry)]);
     if (entry === null) return axes;
     // Both wire shapes name their issuer inside the signed bytes: issuer_id in
-    // compliance mode, org_id in hash mode
+    // compliance mode, org_id in hash mode.
     const issuedAt = hashMode
       ? String(doc.server_timestamp ?? "")
       : String(payloadOf(doc).issued_at ?? "");
@@ -417,7 +417,7 @@ export class AsqavNativeAdapter extends FormatAdapter {
     const status = (entry.status as string) ?? null;
     const [res, note] = checkKeyStatus(status, issuedAt, revokedAtOf(entry), false,
       typeof entry.revocation_reason === "string" ? entry.revocation_reason : null);
-    // The key that verified is bound back to the issuer the signed bytes name
+    // The key that verified is bound back to the issuer the signed bytes name.
     const keyIssuer = keyIssuerOf(entry);
     const [bindRes, bindNote] = hashMode
       ? checkOrgBinding(keyIssuer, keyOrgOf(entry), doc.org_id)

@@ -108,7 +108,7 @@ export class AuthproofAdapter extends FormatAdapter {
   }
 
   chainStep(): ChainStep {
-    // The base Authproof receipt carries no in-band chain link of its own
+    // The base Authproof receipt carries no in-band chain link of its own.
     return { prevField: null, isGenesis: true, recompute: () => "" };
   }
 

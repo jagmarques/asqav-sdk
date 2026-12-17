@@ -54,7 +54,7 @@ function canonicalString(value: unknown): string {
 }
 
 function numberToCanonical(n: number): string {
-  // For integers within safe range, plain toString matches Python's repr
+  // For integers within safe range, plain toString matches Python's repr.
   if (Number.isInteger(n) && Number.isSafeInteger(n)) {
     return n.toString();
   }

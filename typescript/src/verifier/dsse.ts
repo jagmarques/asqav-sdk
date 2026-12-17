@@ -166,7 +166,7 @@ function checkAttestationStructure(envelope: unknown, expectedType: string): Str
   }
   let statement: unknown;
   try {
-    // Strict ingest (419): a duplicated member name is a terminal parse failure
+    // Strict ingest (419): a duplicated member name is a terminal parse failure.
     statement = parseJsonStrict(new TextDecoder().decode(payloadBytes));
   } catch (exc) {
     if (exc instanceof DuplicateMemberError) return bad(`payload rejected: ${exc.message}`);

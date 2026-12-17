@@ -72,7 +72,7 @@ export class AsqavCallbackHandler extends AsqavAdapter {
   /** Friendly name surfaced to LangChain's tracing UI. */
   public readonly name: string = "asqav-callback-handler";
 
-  // Async factory: loads BaseCallbackHandler from the optional peer at runtime
+  // Async factory: loads BaseCallbackHandler from the optional peer at runtime.
   static async create(
     opts: AsqavCallbackHandlerOptions,
   ): Promise<AsqavCallbackHandler & BaseCallbackHandlerLike> {
@@ -191,7 +191,7 @@ export class AsqavCallbackHandler extends AsqavAdapter {
       wrapper,
       opts.name ?? "asqav-callback-handler",
     );
-    // Make the underlying signAction reachable through the wrapper
+    // Make the underlying signAction reachable through the wrapper.
     return impl as unknown as AsqavCallbackHandler & BaseCallbackHandlerLike;
   }
 
@@ -233,14 +233,14 @@ const ASQAV_LC_CONTEXT_VAR = "asqav_langchain_handler";
 let hookRegistered = false;
 
 // Enable default-on governance: register a configure hook once and bind the
-// handler to a context variable so every run signs (fail-open). Returns it
+// handler to a context variable so every run signs (fail-open). Returns it.
 export async function enableLangchainGovernance(
   opts: AsqavCallbackHandlerOptions,
 ): Promise<AsqavCallbackHandler & BaseCallbackHandlerLike> {
   const handler = await AsqavCallbackHandler.create(opts);
   const { registerConfigureHook, setContextVariable } = await loadContext();
   // Register the hook once so a second call cannot add a duplicate entry to
-  // langchain-core's hook list and double-sign every action
+  // langchain-core's hook list and double-sign every action.
   if (!hookRegistered) {
     registerConfigureHook({ contextVar: ASQAV_LC_CONTEXT_VAR, inheritable: true });
     hookRegistered = true;

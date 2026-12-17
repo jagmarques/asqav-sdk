@@ -1,4 +1,4 @@
-// Algorithm agility for receipt signing
+// Algorithm agility for receipt signing.
 
 // Client-side validation set (all five). The cloud signs only
 // ml-dsa-{44,65,87}; ed25519/es256 pass locally but the cloud returns HTTP 400,
@@ -75,13 +75,13 @@ export function generateKeypair(algorithm: LocalSigningAlgorithm): LocalKeypair 
         .toString("base64"),
     };
   }
-  // Exhaustiveness guard
+  // Exhaustiveness guard.
   const exhaustive: never = algorithm;
   throw new Error(`Unsupported local algorithm: ${exhaustive as string}`);
 }
 
 // Sign canonical bytes with a local keypair. es256 emits IEEE P1363 (raw r||s)
-// to match the cloud verifier; Node defaults ECDSA to DER, so we convert
+// to match the cloud verifier; Node defaults ECDSA to DER, so we convert.
 export function signMessage(
   algorithm: LocalSigningAlgorithm,
   privateKeyPkcs8B64: string,

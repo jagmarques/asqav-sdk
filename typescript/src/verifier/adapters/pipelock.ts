@@ -146,7 +146,7 @@ export class PipelockEvidenceAdapter extends FormatAdapter {
   chainStep(doc: Record<string, unknown>): ChainStep {
     const prev = doc["chain_prev_hash"] ?? null;
     // A non-string chain_prev_hash is a value the producer set, not an absent
-    // link, so it is carried through and never laundered into a genesis PASS
+    // link, so it is carried through and never laundered into a genesis PASS.
     const isGenesis = prev === null || (typeof prev === "string" && GENESIS_SENTINELS.has(prev));
     return {
       prevField: prev,

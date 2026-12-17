@@ -319,7 +319,7 @@ function soleMatch(
 }
 
 // Exact key id (mirrors `_match_key_by_id`): a key id names one key, while the
-// issuer match above answers for a whole set
+// issuer match above answers for a whole set.
 function matchKeyById(
   jwks: Record<string, unknown> | null,
   kid: string,
@@ -533,7 +533,7 @@ function isOrgId(value: unknown): boolean {
 }
 
 // Hex case carries no meaning in a UUID, so two spellings name one org. Folding
-// is limited to org ids, which are ASCII, so both languages fold identically
+// is limited to org ids, which are ASCII, so both languages fold identically.
 function orgKey(value: unknown): unknown {
   return isOrgId(value) ? (value as string).toLowerCase() : value;
 }
@@ -566,7 +566,7 @@ export function checkOrgBinding(
   ];
 }
 
-// Python spells these three differently and the note text is read side by side
+// Python spells these three differently and the note text is read side by side.
 function pyStr(v: unknown): string {
   if (v === null || v === undefined) return "None";
   if (v === true) return "True";
@@ -586,7 +586,7 @@ function pyRepr(v: unknown): string {
   return `'${body.replace(/'/g, "\\'")}'`;
 }
 
-// Python names the type in the malformed-value notes, so mirror those names
+// Python names the type in the malformed-value notes, so mirror those names.
 function pyTypeName(v: unknown): string {
   if (v === null || v === undefined) return "NoneType";
   if (Array.isArray(v)) return "list";
@@ -596,7 +596,7 @@ function pyTypeName(v: unknown): string {
   return "dict";
 }
 
-// Python truthiness, which differs from JavaScript's for [] and {}
+// Python truthiness, which differs from JavaScript's for [] and {}.
 function pyTruthy(v: unknown): boolean {
   if (v === null || v === undefined || v === false) return false;
   if (typeof v === "number") return v !== 0 && !Number.isNaN(v);
@@ -1070,7 +1070,7 @@ export function checkAnchors(envelope: Record<string, unknown>): readonly [Verif
   try {
     bound = sha256Hex(envelopeMinusAnchorsJcs(envelope));
   } catch {
-    // Defense in depth: core's depth gate should already have rejected this
+    // Defense in depth: core's depth gate should already have rejected this.
     return ["FAIL", "envelope too deeply nested to canonicalise for anchor binding"];
   }
   const lines = [`anchors bind envelope digest sha256:${bound.slice(0, 16)}..`];
@@ -1093,7 +1093,7 @@ export function checkAnchors(envelope: Record<string, unknown>): readonly [Verif
     }
     const status = entry.status;
     if (status === "pending" || status === "failed") {
-      // A declared non-anchored status is never a trusted anchor (draft rule)
+      // A declared non-anchored status is never a trusted anchor (draft rule).
       sawUnverifiable = true;
       lines.push(`    - ${pyStr(atype)}: value present, base64-ok; status ${status}, not an anchored proof`);
       continue;
@@ -1110,7 +1110,7 @@ export function checkAnchors(envelope: Record<string, unknown>): readonly [Verif
   if (sawInvalid) {
     return ["FAIL", lines.join("; ")];
   }
-  // No PASS branch: every shape-valid entry above is unverifiable here
+  // No PASS branch: every shape-valid entry above is unverifiable here.
   return ["SKIPPED", lines.join("; ")];
 }
 

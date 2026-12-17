@@ -21,7 +21,7 @@ type JsonValue =
 export class RawFloat {
   constructor(public readonly value: number, public readonly lexeme?: string) {}
 
-  // JSON.stringify re-emits the number itself, never the wrapper shape
+  // JSON.stringify re-emits the number itself, never the wrapper shape.
   toJSON(): number {
     return this.value;
   }
@@ -195,7 +195,7 @@ export function parseJsonPreservingFloats(text: string): unknown {
   };
   const object = (): Record<string, unknown> => {
     const out: Record<string, unknown> = {};
-    // Strict ingest (419): a repeated member name at any depth is terminal
+    // Strict ingest (419): a repeated member name at any depth is terminal.
     const seen = new Set<string>();
     i++; // {
     ws();
@@ -472,10 +472,10 @@ function numberToString(n: number): string {
   if (!Number.isFinite(n)) {
     throw new Error(`non-finite number not allowed in JCS: ${n}`);
   }
-  // Map -0 to "0", as both Python json.dumps and ECMAScript do for the corpus
+  // Map -0 to "0", as both Python json.dumps and ECMAScript do for the corpus.
   if (n === 0) return "0";
   // V8's Number.toString is already the ECMAScript shortest round-trip form,
-  // which is exactly the RFC 8785 number serialisation (verified byte-equal)
+  // which is exactly the RFC 8785 number serialisation (verified byte-equal).
   return n.toString();
 }
 

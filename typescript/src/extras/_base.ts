@@ -165,7 +165,7 @@ export class AsqavAdapter {
         try {
           onError(err, { actionType: input.actionType });
         } catch {
-          // Swallow secondary errors from the user-supplied handler
+          // Swallow secondary errors from the user-supplied handler.
         }
       }
     })();

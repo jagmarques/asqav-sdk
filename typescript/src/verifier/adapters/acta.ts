@@ -94,7 +94,7 @@ export class ActaAdapter extends FormatAdapter {
     // Chain hash covers the full predecessor receipt, signature included. The
     // carried value selects the recomputed form: ACTA -03 §6.7 carries
     // "sha256:" + hex, -02 the bare hex. An unknown prefix never normalises
-    // into a pass - the comparison just fails, as a wrong digest does
+    // into a pass - the comparison just fails, as a wrong digest does.
     return {
       prevField: (prev as string | null) ?? null,
       isGenesis,
@@ -131,7 +131,7 @@ export class ActaAdapter extends FormatAdapter {
       return ["FAIL", "genesis must omit previousReceiptHash, not set it null"];
     }
     // False-attestation guard: when the Asqav-profile `issuer_id` is present it
-    // MUST match the signing kid. Absent it, there is nothing to contradict
+    // MUST match the signing kid. Absent it, there is nothing to contradict.
     if ("issuer_id" in p && p.issuer_id !== s.kid) {
       return ["FAIL", "issuer_id must match signature.kid"];
     }

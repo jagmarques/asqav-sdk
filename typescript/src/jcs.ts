@@ -78,7 +78,7 @@ function canonicalString(value: unknown): string {
 export const MAX_PROFILE_INTEGER = 9007199254740991;
 
 function numberToCanonical(n: number): string {
-  // Map -0 to 0 so equal mathematical values produce identical bytes
+  // Map -0 to 0 so equal mathematical values produce identical bytes.
   if (n === 0) return "0";
   assertProfileRange(n);
   // A fraction came from a float: write Python repr (1e-07, not 1e-7)
