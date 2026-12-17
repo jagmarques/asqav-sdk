@@ -48,7 +48,7 @@ export class ActaAdapter extends FormatAdapter {
     const payloadIsObj = payload !== null && typeof payload === "object" && !Array.isArray(payload);
     const sigIsObj = sig !== null && typeof sig === "object" && !Array.isArray(sig);
     if (!payloadIsObj || !sigIsObj) return false;
-    if ("anchors" in doc) return false; // Asqav-native envelope marker; never ACTA
+    if ("anchors" in doc) return false; // Asqav-native envelope marker; never ACTA.
     return isLowerHex((sig as Record<string, unknown>).sig);
   }
 

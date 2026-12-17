@@ -142,8 +142,8 @@ export class AsqavAdapter {
     const onError = this.options.onError ?? defaultOnError;
 
     if (this.options.observe) {
-      // observe mode mirrors Python
-      // ``AsqavAdapter._observe`` eslint-disable-next-line no-console
+      // observe mode mirrors Python ``AsqavAdapter._observe``.
+      // eslint-disable-next-line no-console
       console.info(
         `[asqav] OBSERVE: would sign ${input.actionType}`,
         input.context ?? {},

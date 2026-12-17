@@ -191,7 +191,8 @@ export function createAsqavExporter(opts: CreateAsqavExporterOptions): Tracer {
   }
 
   const onError = opts.onError ?? ((err, span) => {
-    // Fail-open: never throw, just warn. eslint-disable-next-line no-console
+    // Fail-open: never throw, just warn.
+    // eslint-disable-next-line no-console
     console.warn(`[asqav/vercel-ai] sign failed for span ${span.name}:`, err);
   });
 
