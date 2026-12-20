@@ -475,11 +475,19 @@ def test_docs_surface_local_demo_and_init_local(doc: str) -> None:
 
 @pytest.mark.parametrize("doc", ["README.md", "python/README.md"])
 def test_docs_init_local_install_supplies_cli_and_cryptography_extras(doc: str) -> None:
+    import ast
     import re
-    import tomllib
 
-    pyproject = tomllib.loads((REPO_ROOT / "python/pyproject.toml").read_text(encoding="utf-8"))
-    opt_deps = pyproject["project"]["optional-dependencies"]
+    pyproject_text = (REPO_ROOT / "python/pyproject.toml").read_text(encoding="utf-8")
+    section_match = re.search(
+        r"(?ms)^\[project\.optional-dependencies\]\s*\n(.*?)(?:^\[|\Z)", pyproject_text
+    )
+    assert section_match is not None, "missing [project.optional-dependencies] in pyproject.toml"
+    opt_deps: dict[str, list[str]] = {}
+    for line in section_match.group(1).splitlines():
+        m = re.match(r"^([a-zA-Z0-9_-]+)\s*=\s*(\[.*\])\s*$", line.strip())
+        if m:
+            opt_deps[m.group(1)] = ast.literal_eval(m.group(2))
     text = (REPO_ROOT / doc).read_text(encoding="utf-8")
     match = re.search(r'pip install "asqav\[([^\]]+)\]"[^\n]*\nasqav init --local', text)
     assert match is not None, f"missing pip install extra before asqav init --local in {doc}"
