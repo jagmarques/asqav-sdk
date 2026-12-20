@@ -1,6 +1,7 @@
 /**
- * Reproducible equivalence gate: run every corpus vector through the TS verifier and compare each verdict
- * to the manifest, as Python's `runner.main()` does. ML-DSA vectors tolerate the no-dilithium skip.
+ * Reproducible equivalence gate: run every corpus vector through the TS
+ * verifier and compare each verdict to the manifest, as Python's
+ * `runner.main()` does. ML-DSA vectors tolerate the no-dilithium skip
  */
 
 import { resolve } from "node:path";

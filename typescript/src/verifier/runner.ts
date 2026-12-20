@@ -1,6 +1,7 @@
 /**
- * Conformance-vector runner driving the oracle over the corpus, a port of the Python `runner.py`.
- * `outcome` speaks the public verdict vocabulary, and an `unverified` entry pins its failure_class.
+ * Conformance-vector runner driving the oracle over the corpus, a port of the
+ * Python `runner.py`. `outcome` speaks the public verdict vocabulary, and an
+ * `unverified` entry pins its failure_class
  */
 
 import { readFileSync, existsSync } from "node:fs";
@@ -33,8 +34,8 @@ interface ManifestEntry {
 }
 
 export function loadJson(path: string): Record<string, unknown> | null {
-  // Float-preserving parse so a `500.0` literal reaches the canonicaliser intact;
-  // the same parser rejects a duplicated member name at any depth (419).
+  // Float-preserving parse so a `500.0` literal reaches the canonicaliser
+  // intact; the same parser rejects a duplicated member name at any depth (419)
   return existsSync(path)
     ? (parseJsonPreservingFloats(readFileSync(path, "utf-8")) as Record<string, unknown>)
     : null;
@@ -45,7 +46,8 @@ export function keyProviderFor(vecDir: string, fmt: string): KeyProvider {
   if (fmt === "aerf") return loadJson(join(vecDir, "keys.json"));
   if (fmt === "acta") return loadJson(join(vecDir, "acta-keys.json"));
   if (fmt === "agentreceipts") return loadJson(join(vecDir, "did_map.json"));
-  // did:web resolves from an injected DID-document map; the oracle never fetches
+  // did:web resolves from an injected DID-document map; the oracle never
+  // fetches
   if (fmt === "w3c-vc") return loadJson(join(vecDir, "did_map.json"));
   if (fmt === "pipelock-evidence-v2") return loadJson(join(vecDir, "keys.json"));
   return null;
@@ -135,7 +137,9 @@ export function runCorpus(corpusRoot: string): VectorOutcome[] {
   );
 }
 
-/** Accept the stronger verified only for the optional-dep ML-DSA skip vector. */
+/**
+ * Accept the stronger verified only for the optional-dep ML-DSA skip vector
+ */
 export function tolerated(outcome: VectorOutcome): boolean {
   return (
     outcome.ok ||

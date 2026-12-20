@@ -200,8 +200,9 @@ function defaultOnError(err: unknown, ctx: { actionType: string }): void {
 }
 
 /**
- * Throw the canonical missing-peer error, mirroring the Python ``ImportError`` contract. ``cause`` keeps
- * the underlying module-resolution error visible to the user.
+ * Throw the canonical missing-peer error, mirroring the Python ``ImportError``
+ * contract. ``cause`` keeps the underlying module-resolution error visible to
+ * the user
  */
 export function raiseMissingPeer(
   framework: string,

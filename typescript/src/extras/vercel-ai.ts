@@ -6,7 +6,8 @@ import { signOrThrow, toJsonSafeResult } from "./_base.js";
 
 export { AsqavRefusedError as AsqavBlockedError } from "./_base.js";
 
-// Local copies of @opentelemetry/api 1.x types so users without OTel can still import this.
+// Local copies of @opentelemetry/api 1.x types so users without OTel can still
+// import this
 
 type AttributeValue =
   | string
@@ -58,8 +59,9 @@ export interface Tracer {
 // === Action-type mapping ===
 
 /**
- * Map a Vercel AI SDK span name (`ai.generateText`, `ai.toolCall`, ...) to an asqav action_type.
- * Full list: https://ai-sdk.dev/docs/ai-sdk-core/telemetry#collected-data.
+ * Map a Vercel AI SDK span name (`ai.generateText`, `ai.toolCall`, ...) to an
+ * asqav action_type. Full list:
+ * https://ai-sdk.dev/docs/ai-sdk-core/telemetry#collected-data
  */
 export function mapSpanNameToActionType(name: string): string {
   if (!name) return "ai:span";
@@ -177,8 +179,9 @@ function makeSpan(
 }
 
 /**
- * Build a `Tracer` for `generateText({ experimental_telemetry: { tracer } })`. Each span fires a
- * fire-and-forget `agent.sign` on end; network errors are swallowed so signing never breaks generation.
+ * Build a `Tracer` for `generateText({ experimental_telemetry: { tracer }
+ * })`. Each span fires a fire-and-forget `agent.sign` on end; network errors
+ * are swallowed so signing never breaks generation
  */
 export function createAsqavExporter(opts: CreateAsqavExporterOptions): Tracer {
   if (!opts.agent && !opts.agentId) {

@@ -1,5 +1,6 @@
 // LangChain.js integration. Install @langchain/core, then either
-// enableLangchainGovernance({ agentName }) or AsqavCallbackHandler.create({...}).
+// enableLangchainGovernance({ agentName }) or
+// AsqavCallbackHandler.create({...})
 
 import { AsqavAdapter, raiseMissingPeer, safeStringify, type AsqavAdapterOptions } from "./_base.js";
 
@@ -40,7 +41,8 @@ function truncate(s: string, max = MAX_PREVIEW): string {
 // Re-throws a clear error when the optional peer is missing.
 async function loadBase(): Promise<BaseCallbackHandlerCtor> {
   try {
-    // Dynamic specifier: the peer is optional (package.json peerDependenciesMeta).
+    // Dynamic specifier: the peer is optional (package.json
+    // peerDependenciesMeta)
     // @ts-ignore optional peer dependency
     const mod = (await import("@langchain/core/callbacks/base")) as unknown;
     const ctor = (mod as { BaseCallbackHandler?: BaseCallbackHandlerCtor })
@@ -90,8 +92,9 @@ export class AsqavCallbackHandler extends AsqavAdapter {
         serialized: LCSerialized | null | undefined,
         inputs: Record<string, unknown>,
       ): void {
-        // Guard: LCEL/RunnableLambda passes non-object inputs (str/arr/num).
-        // Object.keys on a string yields index keys ["0","1",...], so guard first.
+        // Guard: LCEL/RunnableLambda passes non-object inputs
+        // (str/arr/num) Object.keys on a string yields index keys
+        // ["0","1",...], so guard first
         const input_keys =
           inputs !== null &&
           typeof inputs === "object" &&
@@ -205,7 +208,8 @@ interface LangchainContextModule {
   setContextVariable: (name: string, value: unknown) => void;
 }
 
-// Lazily import registerConfigureHook/setContextVariable from @langchain/core/context.
+// Lazily import registerConfigureHook/setContextVariable from
+// @langchain/core/context
 async function loadContext(): Promise<LangchainContextModule> {
   try {
     // @ts-ignore optional peer dependency

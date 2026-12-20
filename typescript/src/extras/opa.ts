@@ -1,6 +1,7 @@
 /**
- * OpaDetector: POST {opaUrl}/v1/data/{policyPath} with {input:{action_type,context}};
- * {"result": true|false} maps to allow, missing result is deny. See docs/detector-plugins.
+ * OpaDetector: POST {opaUrl}/v1/data/{policyPath} with
+ * {input:{action_type,context}}; {"result": true|false} maps to allow, missing
+ * result is deny. See docs/detector-plugins
  */
 
 import type { DetectorPlugin, DetectorResult } from "../detectors.js";
