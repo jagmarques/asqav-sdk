@@ -354,3 +354,128 @@ def test_local_sign_persists_key_with_env_path_and_rejects_traversal(
     monkeypatch.setenv("ASQAV_LOCAL_KEY_PATH", str(tmp_path / ".." / "evil.pem"))
     with pytest.raises(ValueError, match="path traversal"):
         local_sign("a3", "act:3", queue_dir=str(q1))
+
+
+# NEGCTL: symlink key paths must be refused and never read or overwritten.
+def test_negctl_local_sign_refuses_symlink_key_path(tmp_path, monkeypatch) -> None:
+    target = tmp_path / "real.pem"
+    target.write_text("do-not-touch")
+    link = tmp_path / "link.pem"
+    link.symlink_to(target)
+    monkeypatch.setenv("ASQAV_LOCAL_KEY_PATH", str(link))
+    with pytest.raises(ValueError, match="symlink"):
+        local_sign("a_sym", "act:sym", queue_dir=str(tmp_path / "q"))
+    assert target.read_text() == "do-not-touch"
+
+    dangling = tmp_path / "dangling.pem"
+    dangling.symlink_to(tmp_path / "missing.pem")
+    monkeypatch.setenv("ASQAV_LOCAL_KEY_PATH", str(dangling))
+    with pytest.raises(ValueError, match="symlink"):
+        local_sign("a_sym2", "act:sym2", queue_dir=str(tmp_path / "q"))
+    assert not (tmp_path / "missing.pem").exists()
+
+
+def test_local_sign_exclusive_key_create_does_not_clobber_winner(tmp_path, monkeypatch) -> None:
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    import asqav
+
+    key_file = tmp_path / "keys" / "local-ed25519.pem"
+    monkeypatch.setenv("ASQAV_LOCAL_KEY_PATH", str(key_file))
+    winner = Ed25519PrivateKey.generate()
+    winner_pem = winner.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+
+    real_link = os.link
+
+    def raced_link(src, dst):
+        if Path(dst) == key_file and not key_file.exists():
+            key_file.write_bytes(winner_pem)
+            raise FileExistsError(dst)
+        return real_link(src, dst)
+
+    monkeypatch.setattr(os, "link", raced_link)
+    r = local_sign("a_race", "act:race", {"step": 1}, queue_dir=str(tmp_path / "q"))
+    assert key_file.read_bytes() == winner_pem
+    assert r.receipt is not None and r.jwks is not None
+    assert asqav.verify_receipt_offline(r.receipt, r.jwks)["verdict"] == "verified"
+    assert not list(key_file.parent.glob("*.tmp"))
+
+
+def test_local_sign_importerror_and_non_ed25519_and_skip_unsigned_chain(
+    tmp_path, monkeypatch
+) -> None:
+    import builtins
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    import asqav
+
+    real_import = builtins.__import__
+
+    def block_crypto(name, *args, **kwargs):
+        if name == "cryptography" or name.startswith("cryptography."):
+            raise ImportError("simulated missing cryptography")
+        return real_import(name, *args, **kwargs)
+
+    # Signed A, real ImportError unsigned B, then signed C chains to A.
+    r1 = local_sign("a_mix", "step:1", {"n": 1}, queue_dir=str(tmp_path / "q"))
+    monkeypatch.setattr(builtins, "__import__", block_crypto)
+    r_unsigned = local_sign("a_mix", "step:u", {"n": 2}, queue_dir=str(tmp_path / "q"))
+    monkeypatch.setattr(builtins, "__import__", real_import)
+    assert r_unsigned.signed is False and r_unsigned.receipt is None
+
+    r3 = local_sign("a_mix", "step:3", {"n": 3}, queue_dir=str(tmp_path / "q"))
+    assert r1.receipt is not None and r3.receipt is not None and r3.jwks is not None
+    res = asqav.verify_receipt_offline(r3.receipt, r3.jwks, predecessor=r1.receipt)
+    assert res["verdict"] == "verified", res["axes"]
+
+    # 2. Non-Ed25519 PEM raises ValueError.
+    ec_key = ec.generate_private_key(ec.SECP256R1())
+    ec_pem = ec_key.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+    bad_key = tmp_path / "ec.pem"
+    bad_key.write_bytes(ec_pem)
+    monkeypatch.setenv("ASQAV_LOCAL_KEY_PATH", str(bad_key))
+    with pytest.raises(ValueError, match="not Ed25519"):
+        local_sign("a_bad", "step:bad", queue_dir=str(tmp_path / "q"))
+
+
+def test_local_sign_burst_chain_sync_and_ephemeral_key_cap(tmp_path) -> None:
+    import asqav
+    from asqav import local as local_mod
+
+    q_dir = tmp_path / "burst"
+    r1 = local_sign("a_burst", "step:1", {"n": 1}, queue_dir=str(q_dir))
+    r2 = local_sign("a_burst", "step:2", {"n": 2}, queue_dir=str(q_dir))
+    r3 = local_sign("a_burst", "step:3", {"n": 3}, queue_dir=str(q_dir))
+    assert r1.receipt and r2.receipt and r3.receipt and r3.jwks
+    assert asqav.verify_receipt_offline(r2.receipt, r2.jwks, predecessor=r1.receipt)["verdict"] == "verified"
+    assert asqav.verify_receipt_offline(r3.receipt, r3.jwks, predecessor=r2.receipt)["verdict"] == "verified"
+
+    posted: list[tuple[str, dict]] = []
+
+    def fake_post(path, body):
+        posted.append((path, body))
+        return {"ok": True}
+
+    q = LocalQueue(queue_dir=str(q_dir))
+    with patch("asqav.client._transport._post", side_effect=fake_post):
+        summary = q.sync()
+    assert summary == {"synced": 3, "failed": 0, "total": 3, "errors": []}
+    assert q.count() == 0
+    assert len(posted) == 3
+    for _path, body in posted:
+        assert "receipt" not in body and "jwks" not in body
+
+    for i in range(local_mod._EPHEMERAL_KEYS_MAX + 5):
+        local_mod._load_or_create_local_ed25519(tmp_path / f"ephem_{i}", use_default_key=False)
+    assert len(local_mod._EPHEMERAL_KEYS) <= local_mod._EPHEMERAL_KEYS_MAX

@@ -91,7 +91,9 @@ Guide: [offline and air-gapped verification](https://asqav.com/docs/offline-air-
 ## No account? Sign locally and verify offline
 
 Install `asqav[verify]` for local Ed25519 self-signed receipts that verify offline with zero
-API key or network call. Without `cryptography`, `local_sign` queues unsigned (`signed=False`)
+API key or network call. Consecutive local receipts for the same agent hash-chain across
+pending items in the queue (`previousReceiptHash` resets to `0*64` once `sync()` drains the
+queue). Without `cryptography`, `local_sign` queues unsigned (`signed=False`)
 until you run `LocalQueue().sync()` with an API key.
 
 ```python

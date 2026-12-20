@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import errno
 import hashlib
 import json
 import os
 import time
+from collections import OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -25,7 +27,8 @@ _UNSIGNED_NOTE = (
     "not signed yet; install asqav[verify] for local Ed25519 signing "
     "or run LocalQueue().sync()"
 )
-_EPHEMERAL_KEYS: dict[Path, Any] = {}
+_EPHEMERAL_KEYS_MAX = 64
+_EPHEMERAL_KEYS: OrderedDict[Path, Any] = OrderedDict()
 
 #: sync() claims an item by renaming it to this suffix; a crashed sync's claim
 #: older than _STALE_CLAIM_SECONDS goes back to the queue on the next sync().
@@ -58,6 +61,25 @@ class LocalReceiptId(str):
         return obj
 
 
+def _load_ed25519_pem(key_path: Path, serialization: Any, key_cls: Any) -> Any:
+    """Load an Ed25519 private key from disk without following symlinks."""
+    if key_path.is_symlink():
+        raise ValueError(f"local key path must not be a symlink: {key_path}")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(key_path, flags)
+    except OSError as exc:
+        if exc.errno in (errno.ELOOP, getattr(errno, "EMLINK", -1)):
+            raise ValueError(f"local key path must not be a symlink: {key_path}") from exc
+        raise
+    with os.fdopen(fd, "rb") as fh:
+        raw = fh.read()
+    loaded = serialization.load_pem_private_key(raw, password=None)
+    if not isinstance(loaded, key_cls):
+        raise ValueError(f"local key at {key_path} is not Ed25519")
+    return loaded
+
+
 def _load_or_create_local_ed25519(queue_dir: Path, use_default_key: bool) -> Any:
     """Return an Ed25519PrivateKey, or None if cryptography is missing."""
     try:
@@ -75,16 +97,19 @@ def _load_or_create_local_ed25519(queue_dir: Path, use_default_key: bool) -> Any
 
     if key_path is None:
         key = _EPHEMERAL_KEYS.get(queue_dir)
-        if key is None:
-            key = Ed25519PrivateKey.generate()
-            _EPHEMERAL_KEYS[queue_dir] = key
+        if key is not None:
+            _EPHEMERAL_KEYS.move_to_end(queue_dir)
+            return key
+        key = Ed25519PrivateKey.generate()
+        _EPHEMERAL_KEYS[queue_dir] = key
+        while len(_EPHEMERAL_KEYS) > _EPHEMERAL_KEYS_MAX:
+            _EPHEMERAL_KEYS.popitem(last=False)
         return key
 
+    if key_path.is_symlink():
+        raise ValueError(f"local key path must not be a symlink: {key_path}")
     if key_path.exists():
-        loaded = serialization.load_pem_private_key(key_path.read_bytes(), password=None)
-        if not isinstance(loaded, Ed25519PrivateKey):
-            raise ValueError(f"local key at {key_path} is not Ed25519")
-        return loaded
+        return _load_ed25519_pem(key_path, serialization, Ed25519PrivateKey)
 
     key = Ed25519PrivateKey.generate()
     key_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -97,9 +122,15 @@ def _load_or_create_local_ed25519(queue_dir: Path, use_default_key: bool) -> Any
     )
     tmp = key_path.parent / f".{key_path.name}.{uuid4().hex[:8]}.tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "wb") as fh:
-        fh.write(pem)
-    os.replace(tmp, key_path)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(pem)
+        os.link(tmp, key_path)
+    except FileExistsError:
+        return _load_ed25519_pem(key_path, serialization, Ed25519PrivateKey)
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
     return key
 
 
