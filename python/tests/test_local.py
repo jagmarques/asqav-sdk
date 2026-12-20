@@ -356,16 +356,23 @@ def test_local_sign_persists_key_with_env_path_and_rejects_traversal(
         local_sign("a3", "act:3", queue_dir=str(q1))
 
 
-# NEGCTL: symlink key paths must be refused and never read or overwritten.
-def test_negctl_local_sign_refuses_symlink_key_path(tmp_path, monkeypatch) -> None:
+def test_local_sign_refuses_symlink_key_path(tmp_path, monkeypatch) -> None:
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    pem = Ed25519PrivateKey.generate().private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
     target = tmp_path / "real.pem"
-    target.write_text("do-not-touch")
+    target.write_bytes(pem)
     link = tmp_path / "link.pem"
     link.symlink_to(target)
     monkeypatch.setenv("ASQAV_LOCAL_KEY_PATH", str(link))
     with pytest.raises(ValueError, match="symlink"):
         local_sign("a_sym", "act:sym", queue_dir=str(tmp_path / "q"))
-    assert target.read_text() == "do-not-touch"
+    assert target.read_bytes() == pem
 
     dangling = tmp_path / "dangling.pem"
     dangling.symlink_to(tmp_path / "missing.pem")
