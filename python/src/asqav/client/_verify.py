@@ -163,16 +163,33 @@ def _signature_valid(resp: Any) -> bool:
     return bool(detail.signature_valid) and detail.validation_label in _ANCHOR_WAIT_LABELS
 
 
+#: Anchor status strings that mean an external timestamp proof confirmed.
+_CONFIRMED_ANCHOR_STATUSES = frozenset({"valid", "confirmed", "verified"})
+
+
+def _detail_str(detail: Any, attr: str) -> str | None:
+    val = getattr(detail, attr, None)
+    return val if isinstance(val, str) and val else None
+
+
     # Anchor state: confirmed, invalid, pending, none or unknown.
 def _anchor_state(detail: Any) -> str:
-    if not isinstance(detail, VerificationDetail):
+    if detail is None:
         return "unknown"
-    statuses = (detail.anchor_status_ots, detail.anchor_status_rfc3161)
-    if "invalid" in statuses or detail.validation_label == "anchor_invalid":
+    is_model = isinstance(detail, VerificationDetail)
+    ots = _detail_str(detail, "anchor_status_ots")
+    rfc = _detail_str(detail, "anchor_status_rfc3161")
+    label = _detail_str(detail, "validation_label") or ""
+    valid_ots = getattr(detail, "anchor_valid_ots", None) is True
+    valid_rfc = getattr(detail, "anchor_valid_rfc3161", None) is True
+    if not is_model and not any((ots, rfc, label, valid_ots, valid_rfc)):
+        return "unknown"
+    statuses = (ots, rfc)
+    if "invalid" in statuses or label == "anchor_invalid":
         return "invalid"
-    if detail.anchor_valid_ots is True or detail.anchor_valid_rfc3161 is True:
+    if valid_ots or valid_rfc or any(s in _CONFIRMED_ANCHOR_STATUSES for s in statuses):
         return "confirmed"
-    if any(statuses) or detail.validation_label.startswith("anchor_pending"):
+    if any(statuses) or label.startswith("anchor_pending"):
         return "pending"
     return "none"
 

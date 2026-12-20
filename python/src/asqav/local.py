@@ -1,11 +1,15 @@
-"""Asqav local mode: queue actions offline as JSON files and sync to the API later."""
+"""Asqav local mode: sign Ed25519 receipts offline and queue for API sync."""
 
 from __future__ import annotations
 
+import base64
 import contextlib
+import errno
+import hashlib
 import json
 import os
 import time
+from collections import OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -15,11 +19,177 @@ from uuid import uuid4
 __all__ = ["LocalQueue", "local_sign"]
 
 _DEFAULT_QUEUE_DIR = os.path.join(os.path.expanduser("~"), ".asqav", "queue")
+_DEFAULT_KEY_PATH = os.path.join(os.path.expanduser("~"), ".asqav", "local-ed25519.pem")
+_SELF_SIGNED_ISSUER = "self-signed:local"
+_LOCAL_POLICY_DIGEST = f"sha256:{hashlib.sha256(_SELF_SIGNED_ISSUER.encode('ascii')).hexdigest()}"
+_FIRST_RECEIPT_SEED = "0" * 64
+_UNSIGNED_NOTE = (
+    "not signed yet; install asqav[verify] for local Ed25519 signing "
+    "or run LocalQueue().sync()"
+)
+_EPHEMERAL_KEYS_MAX = 64
+_EPHEMERAL_KEYS: OrderedDict[Path, Any] = OrderedDict()
 
 #: sync() claims an item by renaming it to this suffix; a crashed sync's claim
 #: older than _STALE_CLAIM_SECONDS goes back to the queue on the next sync().
 _INFLIGHT_SUFFIX = ".json.inflight"
 _STALE_CLAIM_SECONDS = 600
+
+
+class LocalReceiptId(str):
+    """Queue item ID carrying its self-signed Ed25519 receipt when available."""
+
+    receipt: dict[str, Any] | None
+    jwks: dict[str, Any] | None
+    signed: bool
+    self_signed: bool
+
+    def __new__(
+        cls,
+        value: str,
+        *,
+        receipt: dict[str, Any] | None = None,
+        jwks: dict[str, Any] | None = None,
+        signed: bool = False,
+        self_signed: bool = False,
+    ) -> LocalReceiptId:
+        obj = super().__new__(cls, value)
+        obj.receipt = receipt
+        obj.jwks = jwks
+        obj.signed = signed
+        obj.self_signed = self_signed
+        return obj
+
+
+def _load_ed25519_pem(key_path: Path, serialization: Any, key_cls: Any) -> Any:
+    """Load an Ed25519 private key from disk without following symlinks."""
+    if key_path.is_symlink():
+        raise ValueError(f"local key path must not be a symlink: {key_path}")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(key_path, flags)
+    except OSError as exc:
+        if exc.errno in (errno.ELOOP, getattr(errno, "EMLINK", -1)):
+            raise ValueError(f"local key path must not be a symlink: {key_path}") from exc
+        raise
+    with os.fdopen(fd, "rb") as fh:
+        raw = fh.read()
+    loaded = serialization.load_pem_private_key(raw, password=None)
+    if not isinstance(loaded, key_cls):
+        raise ValueError(f"local key at {key_path} is not Ed25519")
+    return loaded
+
+
+def _load_or_create_local_ed25519(queue_dir: Path, use_default_key: bool) -> Any:
+    """Return an Ed25519PrivateKey, or None if cryptography is missing."""
+    try:
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    except ImportError:
+        return None
+
+    env_key = os.environ.get("ASQAV_LOCAL_KEY_PATH")
+    key_path: Path | None = None
+    if env_key:
+        key_path = _validated_queue_dir(env_key)
+    elif use_default_key:
+        key_path = _validated_queue_dir(_DEFAULT_KEY_PATH)
+
+    if key_path is None:
+        key = _EPHEMERAL_KEYS.get(queue_dir)
+        if key is not None:
+            _EPHEMERAL_KEYS.move_to_end(queue_dir)
+            return key
+        key = Ed25519PrivateKey.generate()
+        _EPHEMERAL_KEYS[queue_dir] = key
+        while len(_EPHEMERAL_KEYS) > _EPHEMERAL_KEYS_MAX:
+            _EPHEMERAL_KEYS.popitem(last=False)
+        return key
+
+    if key_path.is_symlink():
+        raise ValueError(f"local key path must not be a symlink: {key_path}")
+    if key_path.exists():
+        return _load_ed25519_pem(key_path, serialization, Ed25519PrivateKey)
+
+    key = Ed25519PrivateKey.generate()
+    key_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with contextlib.suppress(OSError):
+        key_path.parent.chmod(0o700)
+    pem = key.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+    tmp = key_path.parent / f".{key_path.name}.{uuid4().hex[:8]}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(pem)
+        os.link(tmp, key_path)
+    except FileExistsError:
+        return _load_ed25519_pem(key_path, serialization, Ed25519PrivateKey)
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+    return key
+
+
+def _sign_local_receipt(
+    agent_id: str,
+    action_type: str,
+    context: dict[str, Any],
+    now: datetime,
+    prev_hash: str,
+    priv: Any,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Build an Ed25519 self-signed asqav-native receipt and matching JWKS."""
+    from cryptography.hazmat.primitives import serialization
+
+    from .verifier.oracle.canonical import asqav_jcs
+
+    raw_pub = priv.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    pub_b64 = base64.b64encode(raw_pub).decode("ascii")
+    kid = f"local-ed25519-{hashlib.sha256(raw_pub).hexdigest()[:16]}"
+
+    ctx_bytes = asqav_jcs(context)
+    ctx_hash = hashlib.sha256(ctx_bytes).hexdigest()
+    payload: dict[str, Any] = {
+        "type": "protectmcp:decision",
+        "v": 1,
+        "issued_at": now.isoformat(),
+        "issuer_id": _SELF_SIGNED_ISSUER,
+        "agent_id": agent_id,
+        "action_ref": f"sha256:{ctx_hash}",
+        "context": context,
+        "payload_digest": {"hash": ctx_hash, "size": len(ctx_bytes)},
+        "policy_digest": _LOCAL_POLICY_DIGEST,
+        "previousReceiptHash": prev_hash,
+        "decision": "allow",
+        "mode": "payload",
+        "tool_name": action_type,
+        "self_signed": True,
+    }
+    sig_b64 = base64.b64encode(priv.sign(asqav_jcs(payload))).decode("ascii")
+    receipt: dict[str, Any] = {
+        "payload": payload,
+        "signature": {"alg": "Ed25519", "kid": kid, "sig": sig_b64},
+        "anchors": [],
+    }
+    jwks: dict[str, Any] = {
+        "keys": [
+            {
+                "kid": kid,
+                "issuer_id": _SELF_SIGNED_ISSUER,
+                "alg": "Ed25519",
+                "status": "active",
+                "public_key": pub_b64,
+            }
+        ]
+    }
+    return receipt, jwks
 
 
 def _validated_queue_dir(raw: str) -> Path:
@@ -41,6 +211,7 @@ def _validated_queue_dir(raw: str) -> Path:
 class LocalQueue:
 
     def __init__(self, queue_dir: str | None = None) -> None:
+        self._use_default_key = queue_dir is None and not os.environ.get("ASQAV_QUEUE_DIR")
         resolved = (
             queue_dir
             or os.environ.get("ASQAV_QUEUE_DIR")
@@ -52,7 +223,18 @@ class LocalQueue:
         with contextlib.suppress(OSError):
             self.queue_dir.chmod(0o700)
 
-        # Queue an action for later sync. Returns the queue item ID.
+    def _latest_receipt_hash(self, agent_id: str) -> str:
+        from .verifier.oracle.canonical import asqav_jcs
+
+        for item in reversed(self.list_pending()):
+            if item.get("agent_id") != agent_id:
+                continue
+            rcpt = item.get("receipt")
+            if isinstance(rcpt, dict) and isinstance(rcpt.get("payload"), dict):
+                return hashlib.sha256(asqav_jcs(rcpt["payload"])).hexdigest()
+        return _FIRST_RECEIPT_SEED
+
+        # Queue an action for later sync and self-sign offline when possible.
     def enqueue(
         self,
         agent_id: str,
@@ -65,14 +247,30 @@ class LocalQueue:
         timestamp = now.strftime("%Y%m%d%H%M%S")
         short_id = uuid4().hex[:8]
         item_id = f"{timestamp}_{short_id}"
+        ctx = context or {}
 
-        payload = {
+        priv = _load_or_create_local_ed25519(self.queue_dir, self._use_default_key)
+        receipt: dict[str, Any] | None = None
+        jwks: dict[str, Any] | None = None
+        if priv is not None:
+            receipt, jwks = _sign_local_receipt(
+                agent_id, action_type, ctx, now, self._latest_receipt_hash(agent_id), priv
+            )
+
+        payload: dict[str, Any] = {
             "agent_id": agent_id,
             "action_type": action_type,
-            "context": context or {},
+            "context": ctx,
             "queued_at": now.isoformat(),
             "status": "pending",
+            "signed": receipt is not None,
+            "self_signed": receipt is not None,
         }
+        if receipt is not None and jwks is not None:
+            payload["receipt"] = receipt
+            payload["jwks"] = jwks
+        else:
+            payload["note"] = _UNSIGNED_NOTE
 
         # Write-then-rename: a crash never leaves a truncated .json behind.
         filepath = self.queue_dir / f"{item_id}.json"
@@ -81,7 +279,13 @@ class LocalQueue:
         with os.fdopen(fd, "w") as fh:
             fh.write(json.dumps(payload, indent=2))
         os.replace(tmp_path, filepath)
-        return item_id
+        return LocalReceiptId(
+            item_id,
+            receipt=receipt,
+            jwks=jwks,
+            signed=receipt is not None,
+            self_signed=receipt is not None,
+        )
 
         # List all pending queue items, sorted oldest first.
     def list_pending(self) -> list[dict[str, Any]]:
@@ -192,9 +396,6 @@ def local_sign(
     context: dict[str, Any] | None = None,
     queue_dir: str | None = None,
 ) -> str:
-    """Convenience function to queue a single action locally.
-
-    Returns the queue item ID.
-    """
+    """Self-sign an action locally with Ed25519 and queue for cloud sync."""
     queue = LocalQueue(queue_dir=queue_dir)
     return queue.enqueue(agent_id, action_type, context)

@@ -49,7 +49,7 @@ names | tests: test files named after the module.
 - `hooks.py` - Generic before/after hooks around ``Agent.sign(...)`` | symbols: register_before register_after clear_hooks | tests: python/tests/test_hooks.py typescript/tests/hooks.test.ts
 - `ietf_projection.py` - Compliance Receipts wire-shape projection helpers for offline receipt analysis | symbols: signature_envelope_from_response anchors_from_response encode_anchor_value
 - `keys.py` - Algorithm-agility helpers for offline keypair generation (Ed25519, ES256) | symbols: LocalKeypair generate_local_keypair | tests: python/tests/test_keys_alg_agility.py
-- `local.py` - Asqav local mode: queue actions offline as JSON files and sync to the API later | symbols: LocalQueue local_sign | tests: python/tests/test_local.py
+- `local.py` - Asqav local mode: sign Ed25519 receipts offline and queue for API sync | symbols: LocalReceiptId LocalQueue local_sign | tests: python/tests/test_local.py
 - `patterns.py` - Semantic action patterns mapping human-friendly names to glob action-type strings | symbols: resolve_pattern list_patterns | tests: python/tests/test_patterns.py
 - `phases.py` - Three-phase signing: intent, decision, execution | symbols: PhaseChain sign_with_phases | tests: python/tests/test_phases.py
 - `pytest_plugin.py` - Pytest plugin that signs each test outcome and emits a ComplianceBundle | symbols: CapturedOutcome pytest_addoption pytest_configure pytest_runtest_makereport pytest_sessionfinish make_bundle_from_report | tests: python/tests/test_pytest_plugin.py python/tests/test_pytest_plugin_default.py
