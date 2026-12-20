@@ -467,8 +467,10 @@ def test_local_sign_burst_chain_sync_and_ephemeral_key_cap(tmp_path) -> None:
     r2 = local_sign("a_burst", "step:2", {"n": 2}, queue_dir=str(q_dir))
     r3 = local_sign("a_burst", "step:3", {"n": 3}, queue_dir=str(q_dir))
     assert r1.receipt and r2.receipt and r3.receipt and r3.jwks
-    assert asqav.verify_receipt_offline(r2.receipt, r2.jwks, predecessor=r1.receipt)["verdict"] == "verified"
-    assert asqav.verify_receipt_offline(r3.receipt, r3.jwks, predecessor=r2.receipt)["verdict"] == "verified"
+    v2 = asqav.verify_receipt_offline(r2.receipt, r2.jwks, predecessor=r1.receipt)
+    v3 = asqav.verify_receipt_offline(r3.receipt, r3.jwks, predecessor=r2.receipt)
+    assert v2["verdict"] == "verified"
+    assert v3["verdict"] == "verified"
 
     posted: list[tuple[str, dict]] = []
 
