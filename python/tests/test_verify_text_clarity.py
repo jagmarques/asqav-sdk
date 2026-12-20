@@ -40,7 +40,7 @@ def test_anchor_state_accepts_duck_typed_detail_and_handles_none() -> None:
 
 
 def test_anchor_state_invalid_overrides_confirmed() -> None:
-    # NEGCTL: one invalid anchor must never report confirmed
+    # NEGCTL: invalid anchor overrides confirmed on model and duck detail
     detail = VerificationDetail(
         signer_key_match=True,
         signature_valid=True,
@@ -50,7 +50,13 @@ def test_anchor_state_invalid_overrides_confirmed() -> None:
         anchor_status_ots="confirmed",
         anchor_status_rfc3161="invalid",
     )
+    duck = SimpleNamespace(
+        validation_label="valid",
+        anchor_status_ots="confirmed",
+        anchor_status_rfc3161="invalid",
+    )
     assert _anchor_state(detail) == "invalid"
+    assert _anchor_state(duck) == "invalid"
 
 
 @patch("asqav.verify_signature")
