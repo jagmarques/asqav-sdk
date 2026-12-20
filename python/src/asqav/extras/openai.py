@@ -8,6 +8,9 @@ from typing import Any
 
 import asqav
 
+from .._sdk_constants import REFUSAL_STATUS_CODES
+from ..client import APIError, AsqavRefusedError
+
 logger = logging.getLogger("asqav.extras.openai")
 
 
@@ -39,6 +42,12 @@ class _SignedCompletions:
                 result=response,  # 787: chat completion is the outcome.
             )
             response._asqav_receipt = sig
+        except AsqavRefusedError:
+            raise
+        except APIError as exc:
+            if exc.status_code in REFUSAL_STATUS_CODES:
+                raise AsqavRefusedError(str(exc), exc.status_code) from exc
+            logger.debug("asqav sign failed (fail-soft)", exc_info=True)
         except Exception:
             logger.debug("asqav sign failed (fail-soft)", exc_info=True)
         return response

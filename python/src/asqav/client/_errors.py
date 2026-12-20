@@ -34,6 +34,14 @@ class APIError(AsqavError):
         self.status_code = status_code
 
 
+    # The cloud answered and refused the sign (400/403/412).
+class AsqavRefusedError(APIError):
+    """The cloud answered and refused the sign."""
+
+    def __init__(self, message: str, status_code: int) -> None:
+        super().__init__(message, status_code)
+
+
     # API unreachable (refused, DNS, timeout, TLS): APIError status 0.
     # Not retried, so a caller's deadline (the hook gate's timeout) still holds.
 class AsqavConnectionError(APIError):

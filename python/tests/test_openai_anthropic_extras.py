@@ -130,6 +130,20 @@ def test_openai_fail_soft_does_not_block_call(monkeypatch):
     assert not hasattr(response, "_asqav_receipt")
 
 
+def test_openai_refusal_raises(monkeypatch):
+    from asqav.client import APIError, AsqavRefusedError
+
+    response = _FakeResponse("gpt-4o", "chatcmpl-refused", None)
+    _install_fake_openai(monkeypatch, response)
+    agent = MagicMock()
+    agent.sign.side_effect = APIError("revoked", 403)
+    _patch_asqav(monkeypatch, agent)
+
+    client = AsqavOpenAI(openai_api_key="sk-x", asqav_api_key="sk_live_y")
+    with pytest.raises(AsqavRefusedError):
+        client.chat.completions.create(model="gpt-4o", messages=[])
+
+
 def test_openai_real_llm_error_propagates(monkeypatch):
     response = _FakeResponse("gpt-4o", "chatcmpl-3", None)
     _, completions = _install_fake_openai(monkeypatch, response)
@@ -225,6 +239,20 @@ def test_anthropic_fail_soft_does_not_block_call(monkeypatch):
     messages.create.assert_called_once()
     agent.sign.assert_called_once()
     assert not hasattr(response, "_asqav_receipt")
+
+
+def test_anthropic_refusal_raises(monkeypatch):
+    from asqav.client import APIError, AsqavRefusedError
+
+    response = _FakeResponse("claude-sonnet-4-20250514", "msg-refused", None)
+    _install_fake_anthropic(monkeypatch, response)
+    agent = MagicMock()
+    agent.sign.side_effect = APIError("revoked", 403)
+    _patch_asqav(monkeypatch, agent)
+
+    client = AsqavAnthropic(anthropic_api_key="sk-ant-x", asqav_api_key="sk_live_y")
+    with pytest.raises(AsqavRefusedError):
+        client.messages.create(model="claude-sonnet-4-20250514", max_tokens=16)
 
 
 def test_anthropic_real_llm_error_propagates(monkeypatch):

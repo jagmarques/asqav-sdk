@@ -74,7 +74,7 @@ names | tests: test files named after the module.
 - `_common.py` - Shared type variable, logger and value helpers for the client | symbols: generate_trace_id
 - `_compliance_receipt.py` - Offline checks of a compliance receipt | symbols: ComplianceReceiptVerification verify_compliance_receipt
 - `_delegations.py` - Delegation management | symbols: create_delegation list_delegations get_delegation revoke_delegation
-- `_errors.py` - Client exceptions and the messages they carry | symbols: AsqavError AuthenticationError RateLimitError APIError AsqavConnectionError AsqavValidationError AsqavResponseError require_field
+- `_errors.py` - Client exceptions and the messages they carry | symbols: AsqavError AuthenticationError RateLimitError APIError AsqavRefusedError AsqavConnectionError AsqavValidationError AsqavResponseError require_field
 - `_models.py` - Response objects returned by the client | symbols: AgentResponse TokenResponse BitcoinAnchor SignatureResponse SessionResponse SDTokenResponse CertificateResponse VerificationDetail ExecutionEvidence BitcoinAnchorStatus VerificationResponse SignedActionResponse SignatureDetail SigningSessionResponse ApprovalResponse (+9 more)
 - `_risk_rules.py` - Risk rule management | symbols: create_risk_rule list_risk_rules get_risk_rule update_risk_rule delete_risk_rule
 - `_sign_body.py` - Building and validating the body Agent.sign posts
@@ -118,7 +118,7 @@ names | tests: test files named after the module.
 
 - `__init__.py` - Universal neutral verifier for agent receipts across formats
 - `__main__.py` - Oracle CLI; exit 0 verified, 1 invalid, 2 unverifiable. Strict ingest rejects | symbols: record review run main
-- `adapter.py` - The format-adapter seam: six methods that describe one receipt format | symbols: VerificationContext resolve_evaluation_now SignatureMaterial ChainStep FormatAdapter | tests: python/tests/test_adapter_base.py
+- `adapter.py` - The format-adapter seam: six methods that describe one receipt format | symbols: VerificationContext resolve_evaluation_now SignatureMaterial ChainStep FormatAdapter | tests: python/tests/test_adapter_base.py python/tests/test_adapter_refusal.py
 - `agreement.py` - Agreement/predicate reference and comparanda comparison (488 C12, C29) | symbols: AgreementRef envelope_of bind_envelope compare_assessments | tests: python/tests/test_agreement_compare.py typescript/tests/agreement-compare.test.ts
 - `assessment_store.py` - Retained assessment log with reassessment labelling (488 C10) | symbols: AssessmentEntry AssessmentStore | tests: python/tests/test_assessment_store.py typescript/tests/assessment-store.test.ts
 - `canonical.py` - Canonicalization shared across adapters; the three signers disagree on JCS | symbols: jcs asqav_jcs jcs_rfc8785
@@ -185,7 +185,7 @@ names | tests: test files named after the module.
 
 ## typescript/src/verifier/
 
-- `adapter.ts` - The format-adapter seam, a port of the Python oracle's `adapter.py`. Everything format-specific lives | tests: python/tests/test_adapter_base.py
+- `adapter.ts` - The format-adapter seam, a port of the Python oracle's `adapter.py`. Everything format-specific lives | tests: python/tests/test_adapter_base.py python/tests/test_adapter_refusal.py
 - `agreement.ts` - Agreement comparanda (488 C12, C29: ref carries bytes-derived envelope) | symbols: agreementOfTerms envelopeOf bindEnvelope normAgreementValue compareAssessments | tests: python/tests/test_agreement_compare.py typescript/tests/agreement-compare.test.ts
 - `assessmentStore.ts` - Retained assessment inputs with reassessment labelling (488 C10) | symbols: AssessmentStore
 - `canonical.ts` - Canonicalization shared across format adapters, a byte-for-byte port of the Python oracle's | symbols: RawFloat isRawFloatLeaf exceedsDepth UnsafeIntegerError ProfileIntegerError DuplicateMemberError pythonFloatRepr writesAsFloat isPreservedContainer parseJsonPreservingFloats unwrapPreservedFloats parseJsonStrict profileRangeNote parsedNegativeZeroPath assertProfileIntegers (+7 more)

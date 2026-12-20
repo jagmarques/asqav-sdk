@@ -81,6 +81,10 @@
       "class": "<inherited>",
       "members": {}
     },
+    "AsqavRefusedError": {
+      "class": "(message: 'str', status_code: 'int') -> 'None'",
+      "members": {}
+    },
     "AsqavResponseError": {
       "class": "(message: 'str', *, docs_url: 'str') -> 'None'",
       "members": {}
@@ -825,6 +829,10 @@
     },
     "AsqavError": {
       "class": "<inherited>",
+      "members": {}
+    },
+    "AsqavRefusedError": {
+      "class": "(message: 'str', status_code: 'int') -> 'None'",
       "members": {}
     },
     "AsqavResponseError": {

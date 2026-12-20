@@ -20,18 +20,8 @@ from asqav.cli import app  # noqa: E402
 runner = CliRunner()
 
 
-@pytest.fixture
-def isolated_home(tmp_path, monkeypatch):
-    monkeypatch.delenv("ASQAV_CREDENTIALS_PATH", raising=False)
-    monkeypatch.delenv("ASQAV_API_KEY", raising=False)
-    monkeypatch.delenv("ASQAV_API_BASE", raising=False)
-    monkeypatch.delenv("ASQAV_API_URL", raising=False)
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.chdir(tmp_path)
-    return tmp_path
-
-
-def test_init_demo_offline_succeeds_without_api_key(isolated_home) -> None:
+def test_init_demo_offline_succeeds_without_api_key(home, monkeypatch) -> None:
+    monkeypatch.chdir(home)
     result = runner.invoke(app, ["init", "--demo"])
     assert result.exit_code == 0, result.output
     assert "Detected framework: python" in result.output
@@ -43,7 +33,8 @@ def test_init_demo_offline_succeeds_without_api_key(isolated_home) -> None:
     assert "asqav audit-pack" in result.output
 
 
-def test_init_local_forces_offline_even_with_api_key(isolated_home, monkeypatch) -> None:
+def test_init_local_forces_offline_even_with_api_key(home, monkeypatch) -> None:
+    monkeypatch.chdir(home)
     monkeypatch.setenv("ASQAV_API_KEY", "sk_live_unused")
     result = runner.invoke(app, ["init", "--local"])
     assert result.exit_code == 0, result.output
@@ -51,7 +42,8 @@ def test_init_local_forces_offline_even_with_api_key(isolated_home, monkeypatch)
     assert "PASS" in result.output
 
 
-def test_init_demo_json_schema_without_api_key(isolated_home) -> None:
+def test_init_demo_json_schema_without_api_key(home, monkeypatch) -> None:
+    monkeypatch.chdir(home)
     result = runner.invoke(app, ["init", "--demo", "--json"])
     assert result.exit_code == 0, result.output
     payload = json.loads(result.output)
@@ -105,8 +97,9 @@ def test_offline_demo_rejects_tamper_and_bad_signature() -> None:
 
 @patch("asqav.govern")
 def test_init_demo_with_api_key_keeps_cloud_path(
-    mock_govern: MagicMock, isolated_home, monkeypatch
+    mock_govern: MagicMock, home, monkeypatch
 ) -> None:
+    monkeypatch.chdir(home)
     monkeypatch.setenv("ASQAV_API_KEY", "sk_test_cloud")
     mock_govern.return_value.sign.return_value = MagicMock(signature_id="sig_cloud_1")
 
@@ -116,5 +109,5 @@ def test_init_demo_with_api_key_keeps_cloud_path(
     assert payload["mode"] == "cloud"
     assert payload["written_file"] == "asqav_governance.py"
     assert payload["demo"]["signature_id"] == "sig_cloud_1"
-    assert (isolated_home / "asqav_governance.py").exists()
+    assert (home / "asqav_governance.py").exists()
     mock_govern.assert_called_once_with(api_key="sk_test_cloud", agent_name="asqav-init-demo")

@@ -411,6 +411,37 @@ def test_multiple_clients_tracked_independently(hook: AsqavLettaHook) -> None:
     assert calls[2][0][1]["agent_id"] == "agent-b"
 
 
+# === Refusal must propagate before the operation (SDK 781 F1) ===
+
+
+def test_memory_read_refusal_raises_and_retrieve_not_called(hook) -> None:
+    from asqav.client._errors import AsqavRefusedError
+
+    hook._sign_action = MagicMock(
+        side_effect=AsqavRefusedError("revoked", 403)
+    )
+    client = _make_client()
+    retrieve_mock = client.agents.blocks.retrieve
+    hook.wrap_client(client)
+    with pytest.raises(AsqavRefusedError):
+        client.agents.blocks.retrieve("human", agent_id="agent-1")
+    retrieve_mock.assert_not_called()
+
+
+def test_memory_write_refusal_raises_and_update_not_called(hook) -> None:
+    from asqav.client._errors import AsqavRefusedError
+
+    hook._sign_action = MagicMock(
+        side_effect=AsqavRefusedError("halted", 412)
+    )
+    client = _make_client()
+    update_mock = client.agents.blocks.update
+    hook.wrap_client(client)
+    with pytest.raises(AsqavRefusedError):
+        client.agents.blocks.update("persona", agent_id="agent-1", value="hi")
+    update_mock.assert_not_called()
+
+
 # === Cleanup ===
 
 
