@@ -80,8 +80,15 @@ def main(
 
 
 _ANCHOR_TEXT = {
+    "confirmed": "confirmed (external timestamp verified)",
     "pending": "pending (normal for a fresh receipt; run verify again later)",
     "unknown": "not reported",
+}
+
+_ALGORITHM_HINTS = {
+    "ml-dsa-65": "post-quantum signature",
+    "ml-dsa-87": "post-quantum signature",
+    "ed25519": "elliptic-curve signature",
 }
 
 
@@ -196,32 +203,68 @@ def _verify_status(result: Any) -> str:
     return f"invalid ({label})" if label else "invalid"
 
 
-def _print_verify_text(result: Any) -> None:
-    from asqav.client._verify import _anchor_state
+def _algorithm_display(algorithm: Any) -> str:
+    name = str(algorithm or "")
+    hint = _ALGORITHM_HINTS.get(name.lower())
+    return f"{name} ({hint})" if hint else name
 
+
+def _verify_verdict_line(sig_valid: bool, anchor: str) -> str:
+    if not sig_valid:
+        return "REJECTED - verification failed; do not trust this receipt."
+    if anchor == "confirmed":
+        return "VERIFIED - signature and external timestamp match this record."
+    if anchor == "pending":
+        return (
+            "VERIFIED (timestamp pending) - signature matches this record; "
+            "external timestamp is still confirming."
+        )
+    return "VERIFIED - signature matches this record."
+
+
+def _anchor_display(sig_valid: bool, anchor: str) -> str:
+    if not sig_valid and anchor != "invalid":
+        return "skipped (signature is invalid)"
+    return _ANCHOR_TEXT.get(anchor, anchor)
+
+
+def _print_verify_detail(detail: Any, sig_valid: bool) -> None:
+    print(f"Validation: {detail.validation_label}")
+    print(f"Key binding: {_yes_no_axis(detail.signer_key_match, 'matches', 'changed')}")
+    print(f"Algorithm: {_yes_no_axis(detail.algorithm_match, 'matches', 'mismatch')}")
+    if detail.chain_valid is not None:
+        print(f"Chain valid: {detail.chain_valid}")
+        print(f"Chain link: {'valid' if detail.chain_valid else 'invalid'}")
+    if detail.anchor_status_ots is not None and (
+        sig_valid or detail.anchor_status_ots != "pending"
+    ):
+        print(f"OpenTimestamps (Bitcoin): {detail.anchor_status_ots}")
+    if detail.anchor_status_rfc3161 is not None and (
+        sig_valid or detail.anchor_status_rfc3161 != "pending"
+    ):
+        print(
+            f"RFC 3161 timestamp ({_tsa_party(detail.anchor_independent_rfc3161)}): "
+            f"{detail.anchor_status_rfc3161}"
+        )
+    if detail.signed_at_skew_seconds is not None:
+        print(f"Clock difference / signed_at skew: {detail.signed_at_skew_seconds}s")
+    if detail.missing_fields:
+        print(f"Missing fields: {', '.join(detail.missing_fields)}")
+
+
+def _print_verify_text(result: Any) -> None:
+    from asqav.client._verify import _anchor_state, _signature_valid
+
+    sig_valid = _signature_valid(result)
     anchor = _anchor_state(result.verification_detail)
+    print(f"Verdict: {_verify_verdict_line(sig_valid, anchor)}")
     print(f"Signature: {_verify_status(result)}")
-    print(f"Anchor: {_ANCHOR_TEXT.get(anchor, anchor)}")
+    print(f"Anchor: {_anchor_display(sig_valid, anchor)}")
     print(f"Agent: {result.agent_name} ({result.agent_id})")
     print(f"Action: {result.action_type}")
-    print(f"Algorithm: {result.algorithm}")
-    detail = result.verification_detail
-    if detail is not None:
-        print(f"Validation: {detail.validation_label}")
-        print(f"Key binding: {_yes_no_axis(detail.signer_key_match, 'matches', 'changed')}")
-        print(f"Algorithm: {_yes_no_axis(detail.algorithm_match, 'matches', 'mismatch')}")
-        if detail.chain_valid is not None:
-            print(f"Chain valid: {detail.chain_valid}")
-            print(f"Chain link: {'valid' if detail.chain_valid else 'invalid'}")
-        if detail.anchor_status_ots is not None:
-            print(f"OpenTimestamps (Bitcoin): {detail.anchor_status_ots}")
-        if detail.anchor_status_rfc3161 is not None:
-            print(f"RFC 3161 timestamp ({_tsa_party(detail.anchor_independent_rfc3161)}): "
-                  f"{detail.anchor_status_rfc3161}")
-        if detail.signed_at_skew_seconds is not None:
-            print(f"signed_at skew: {detail.signed_at_skew_seconds}s")
-        if detail.missing_fields:
-            print(f"Missing fields: {', '.join(detail.missing_fields)}")
+    print(f"Signing algorithm: {_algorithm_display(result.algorithm)}")
+    if result.verification_detail is not None:
+        _print_verify_detail(result.verification_detail, sig_valid)
     print("Not proven by this receipt:")
     for line in NOT_PROVEN:
         print(f"  {line}")
