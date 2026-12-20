@@ -464,3 +464,55 @@ def test_cli_prints_the_canonical_snippet(command: list[str], tmp_path: Path,
 
     monkeypatch.chdir(tmp_path)
     assert FIRST_RECEIPT_SNIPPET in runner.invoke(app, command).output
+
+
+@pytest.mark.parametrize("doc", ["README.md", "python/README.md"])
+def test_docs_surface_local_demo_and_init_local(doc: str) -> None:
+    text = (REPO_ROOT / doc).read_text(encoding="utf-8")
+    assert "asqav demo" in text
+    assert "asqav init --local" in text
+
+
+@pytest.mark.parametrize("doc", ["README.md", "python/README.md"])
+def test_docs_init_local_install_supplies_cli_and_cryptography_extras(doc: str) -> None:
+    import ast
+    import re
+
+    pyproject_text = (REPO_ROOT / "python/pyproject.toml").read_text(encoding="utf-8")
+    section_match = re.search(
+        r"(?ms)^\[project\.optional-dependencies\]\s*\n(.*?)(?:^\[|\Z)", pyproject_text
+    )
+    assert section_match is not None, "missing [project.optional-dependencies] in pyproject.toml"
+    opt_deps: dict[str, list[str]] = {}
+    for line in section_match.group(1).splitlines():
+        m = re.match(r"^([a-zA-Z0-9_-]+)\s*=\s*(\[.*\])\s*$", line.strip())
+        if m:
+            opt_deps[m.group(1)] = ast.literal_eval(m.group(2))
+    text = (REPO_ROOT / doc).read_text(encoding="utf-8")
+    match = re.search(r'pip install "asqav\[([^\]]+)\]"[^\n]*\nasqav init --local', text)
+    assert match is not None, f"missing pip install extra before asqav init --local in {doc}"
+    extras = [e.strip() for e in match.group(1).split(",") if e.strip()]
+    pkgs = [dep for extra in extras for dep in opt_deps.get(extra, [])]
+    assert any(p.startswith("typer") for p in pkgs), f"{doc}: {extras} lacks typer"
+    assert any(p.startswith("cryptography") for p in pkgs), f"{doc}: {extras} lacks cryptography"
+
+
+def test_python_readme_offline_verify_uses_verified_verdict() -> None:
+    text = (REPO_ROOT / "python/README.md").read_text(encoding="utf-8")
+    assert 'result["verdict"] == "verified"' in text
+    assert 'result["verdict"] == "PASS"' not in text
+
+
+def test_typescript_readme_surfaces_init_local() -> None:
+    text = (REPO_ROOT / "typescript/README.md").read_text(encoding="utf-8")
+    assert "init --local" in text
+
+
+# NEGCTL: passing public verify sample must precede negative shape example.
+@pytest.mark.parametrize("doc", ["README.md", "python/README.md", "typescript/README.md"])
+def test_negctl_docs_show_passing_verify_sample_before_negative_example(doc: str) -> None:
+    text = (REPO_ROOT / doc).read_text(encoding="utf-8")
+    good = "sig_V1mf-cgmdP1okMv8ib6qTA"
+    bad = "sig_example_regulator_cold_verify_2026"
+    assert good in text and bad in text
+    assert text.index(good) < text.index(bad)

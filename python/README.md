@@ -14,6 +14,16 @@ Zero native dependencies. Cryptography runs server-side.
 pip install asqav
 ```
 
+## Try locally (no API key)
+
+Try offline Ed25519 signing or the local governance dashboard with no signup, no Docker, and no API key:
+
+```bash
+pip install "asqav[cli,verify]"
+asqav init --local           # offline Ed25519 cryptographic demo
+asqav demo                   # local dashboard at http://localhost:3030
+```
+
 ## Quick start
 
 ```bash
@@ -48,15 +58,21 @@ Run this right now, with no key and no signup:
 ```python
 import asqav
 
-result = asqav.verify("sig_example_regulator_cold_verify_2026")
-print(result["verified"])     # False -- and that is the point, see below
-print(result["chain_hash"])   # recomputed on your machine from the canonical bytes
+# Live public receipt (valid ML-DSA-65 signature + confirmed witness anchor)
+ok = asqav.verify("sig_V1mf-cgmdP1okMv8ib6qTA")
+print(ok["verified"])         # True
+print(ok["chain_hash"])       # recomputed on your machine from the canonical bytes
+
+# Negative shape example (placeholder bytes, unknown kid -> fails closed)
+bad = asqav.verify("sig_example_regulator_cold_verify_2026")
+print(bad["verified"])        # False -- fails closed when evidence is absent
 ```
 
-That id is a **shape example**: its signature bytes are placeholders and its `kid` resolves
-to no key, so the verifier returns `verified: false` instead of waving it through. Swap in a
-`signature_id` of your own for a receipt that passes. A verifier that says no when the
-evidence is absent is the only kind worth having.
+`sig_V1mf-cgmdP1okMv8ib6qTA` is a live public receipt that verifies end to end.
+`sig_example_regulator_cold_verify_2026` is a deliberate **negative shape example**: its signature
+bytes are placeholders and its `kid` resolves to no key, so the verifier returns `verified: false`
+instead of waving it through. A verifier that says no when the evidence is absent is the only kind
+worth having.
 
 From the shell (the `cli` extra provides the `asqav` command):
 
@@ -82,7 +98,7 @@ json.dump(jwks, open("jwks.json", "w"))
 
 receipt = json.load(open("receipt.json"))     # offline from here
 result  = asqav.verify_receipt_offline(receipt, json.load(open("jwks.json")))
-assert result["verdict"] == "PASS", result["axes"]
+assert result["verdict"] == "verified", result["axes"]
 ```
 
 Pass `predecessor=prev_receipt` to check the hash-chain link too.
