@@ -25,7 +25,7 @@ npm install @asqav/sdk       # Node 20.19 through 20.x, or 22.12 and later
 Run an offline Ed25519 demo or local governance dashboard with no signup, no Docker, and no API key:
 
 ```bash
-pip install "asqav[cli]"
+pip install "asqav[cli,verify]"
 asqav init --local           # offline Ed25519 cryptographic demo
 asqav demo                   # local dashboard at http://localhost:3030
 ```

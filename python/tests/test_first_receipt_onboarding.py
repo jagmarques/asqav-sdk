@@ -473,6 +473,28 @@ def test_docs_surface_local_demo_and_init_local(doc: str) -> None:
     assert "asqav init --local" in text
 
 
+@pytest.mark.parametrize("doc", ["README.md", "python/README.md"])
+def test_docs_init_local_install_supplies_cli_and_cryptography_extras(doc: str) -> None:
+    import re
+    import tomllib
+
+    pyproject = tomllib.loads((REPO_ROOT / "python/pyproject.toml").read_text(encoding="utf-8"))
+    opt_deps = pyproject["project"]["optional-dependencies"]
+    text = (REPO_ROOT / doc).read_text(encoding="utf-8")
+    match = re.search(r'pip install "asqav\[([^\]]+)\]"[^\n]*\nasqav init --local', text)
+    assert match is not None, f"missing pip install extra before asqav init --local in {doc}"
+    extras = [e.strip() for e in match.group(1).split(",") if e.strip()]
+    pkgs = [dep for extra in extras for dep in opt_deps.get(extra, [])]
+    assert any(p.startswith("typer") for p in pkgs), f"{doc}: {extras} lacks typer"
+    assert any(p.startswith("cryptography") for p in pkgs), f"{doc}: {extras} lacks cryptography"
+
+
+def test_python_readme_offline_verify_uses_verified_verdict() -> None:
+    text = (REPO_ROOT / "python/README.md").read_text(encoding="utf-8")
+    assert 'result["verdict"] == "verified"' in text
+    assert 'result["verdict"] == "PASS"' not in text
+
+
 def test_typescript_readme_surfaces_init_local() -> None:
     text = (REPO_ROOT / "typescript/README.md").read_text(encoding="utf-8")
     assert "init --local" in text

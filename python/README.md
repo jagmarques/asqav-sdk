@@ -19,7 +19,7 @@ pip install asqav
 Try offline Ed25519 signing or the local governance dashboard with no signup, no Docker, and no API key:
 
 ```bash
-pip install "asqav[cli]"
+pip install "asqav[cli,verify]"
 asqav init --local           # offline Ed25519 cryptographic demo
 asqav demo                   # local dashboard at http://localhost:3030
 ```
