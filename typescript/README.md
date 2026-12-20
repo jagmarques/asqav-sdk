@@ -14,6 +14,14 @@ Zero native dependencies. Cryptography runs server-side.
 npm install @asqav/sdk
 ```
 
+## Try locally (no API key)
+
+Run an offline Ed25519 cryptographic demo with no signup and no API key:
+
+```bash
+npx @asqav/sdk init --local
+```
+
 ## Quick start
 
 ```bash

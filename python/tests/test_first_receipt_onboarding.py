@@ -473,6 +473,11 @@ def test_docs_surface_local_demo_and_init_local(doc: str) -> None:
     assert "asqav init --local" in text
 
 
+def test_typescript_readme_surfaces_init_local() -> None:
+    text = (REPO_ROOT / "typescript/README.md").read_text(encoding="utf-8")
+    assert "init --local" in text
+
+
 # NEGCTL: passing public verify sample must precede negative shape example.
 @pytest.mark.parametrize("doc", ["README.md", "python/README.md", "typescript/README.md"])
 def test_negctl_docs_show_passing_verify_sample_before_negative_example(doc: str) -> None:
