@@ -273,7 +273,8 @@ def test_local_sign_returns_verifiable_ed25519_self_signed_receipt(tmp_path) -> 
     assert stored["jwks"] == r.jwks
 
 
-def test_local_sign_tampered_receipt_fails_offline_verify(tmp_path) -> None:
+# NEGCTL: tampered context, tool_name, or alg must fail offline verification.
+def test_negctl_local_sign_tampered_receipt_fails_offline_verify(tmp_path) -> None:
     import copy
 
     import asqav
