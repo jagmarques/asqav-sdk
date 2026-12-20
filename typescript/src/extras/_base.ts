@@ -151,8 +151,8 @@ export class AsqavAdapter {
       return;
     }
 
-    // Fire-and-forget; never await so callbacks stay synchronous for host
-    // frameworks that expect synchronous return values
+    // Fire-and-forget; never await so callbacks stay synchronous for
+    // host frameworks that expect synchronous return values.
     void (async () => {
       try {
         const agent = await this.resolveAgent();

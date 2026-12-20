@@ -412,8 +412,8 @@ export class AsqavNativeAdapter extends FormatAdapter {
     const issuedAt = hashMode
       ? String(doc.server_timestamp ?? "")
       : String(payloadOf(doc).issued_at ?? "");
-    // Offline anchor presence is unverifiable (anchors unsigned); pass false so
-    // a forged anchor never rides a revoked key to PASS
+    // Offline anchor presence is unverifiable (anchors unsigned); pass false
+    // so a forged anchor never rides a revoked key to PASS.
     const status = (entry.status as string) ?? null;
     const [res, note] = checkKeyStatus(status, issuedAt, revokedAtOf(entry), false,
       typeof entry.revocation_reason === "string" ? entry.revocation_reason : null);

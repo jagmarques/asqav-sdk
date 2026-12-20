@@ -166,7 +166,7 @@ names | tests: test files named after the module.
 - `hooks.ts` - Hooks / middleware system mirroring the Python sibling: registerBefore, | symbols: registerBefore registerAfter clearHooks | tests: python/tests/test_hooks.py typescript/tests/hooks.test.ts
 - `ietfProjection.ts` - Compliance Receipts wire-shape projection helpers: pure offline extraction of | symbols: signatureEnvelopeFromResponse anchorsFromResponse encodeAnchorValue
 - `index.ts` - asqav - AI agent governance. Thin TypeScript SDK for asqav.com; all ML-DSA | symbols: mapPolicyDecisionToDecision signatureEnvelope receiptOf anchors AsqavError AuthenticationError RateLimitError APIError AsqavConnectionError AsqavResponseError init govern request computeToolFingerprint computeConfigManifestDigest (+13 more)
-- `jcs.ts` - JCS bytes the cloud signs and the chain hashes over; canonicalize.ts writes | symbols: canonicalJson toJsonSafeResult safeStringify | tests: python/tests/test_jcs.py typescript/tests/jcs.test.ts
+- `jcs.ts` - JCS bytes the cloud signs and the chain hashes over; canonicalize.ts | symbols: canonicalJson toJsonSafeResult safeStringify | tests: python/tests/test_jcs.py typescript/tests/jcs.test.ts
 - `mode.ts` - Mode resolver for hash-only vs full-payload signing, mirroring | symbols: isAsqavCloudHost resolveMode | tests: python/tests/test_mode_resolver.py typescript/tests/mode.test.ts
 - `replay.ts` - Offline replay / chain verification for the IETF Compliance Receipts profile: | symbols: verifyChain deriveChainHash | tests: python/tests/test_replay.py python/tests/test_replay_ietf_chain.py typescript/tests/replay.test.ts
 - `schema.ts` - Opt-in context-schema validator for agent.sign() | symbols: validateContextSchema normalizeContext ValidationError

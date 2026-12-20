@@ -62,8 +62,8 @@ export interface VerifyResult {
   verdict: Verdict;
   /** invalid / unverifiable when unverified, else null. */
   failureClass: FailureClass | null;
-  // In-body origin attestation (v:2 signer) from the signed payload. null for
-  // v:1. Never gates the verdict
+  // In-body origin attestation (v:2 signer) from the signed payload.
+  // null for v:1. Never gates the verdict.
   signer: string | null;
   /**
    * Earliest axis in report order that did not PASS, else null. Reported so two

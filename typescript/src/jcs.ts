@@ -1,7 +1,5 @@
-/**
- * JCS bytes the cloud signs and the chain hashes over; canonicalize.ts writes
- * small fractions differently
- */
+/** JCS bytes the cloud signs and the chain hashes over; canonicalize.ts
+ *  writes small fractions differently */
 
 import { isRawFloatLeaf, pythonFloatRepr, writesAsFloat } from "./verifier/canonical.js";
 

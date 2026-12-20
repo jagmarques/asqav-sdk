@@ -2051,8 +2051,8 @@ interface SignWireResponse {
  * `policy_decision` for older clouds
  */
 function mapSignWireToResponse(data: SignWireResponse): SignatureResponse {
-  // Some clouds nest these under `payload` instead of top level. Read top level
-  // first, then fall back to the payload copy
+  // Some clouds nest these under `payload` instead of top level.
+  // Read top level first, then fall back to the payload copy.
   const payload = data.payload ?? {};
   const fromPayload = (key: string): string | undefined => {
     const v = payload[key];
@@ -2506,8 +2506,8 @@ export class Agent {
         `/agents/${this.agentId}/status`,
       );
       if (typeof status !== "object" || status === null || Array.isArray(status)) {
-        // A non-object response is anomalous, so fail closed instead of reading
-        // revoked/suspended as undefined and clearing the agent
+        // A non-object response is anomalous, so fail closed instead of
+        // reading revoked/suspended as undefined and clearing the agent.
         checksComplete = false;
         reasons.push("status check failed (unexpected response) - could not verify");
       } else {
@@ -2535,8 +2535,8 @@ export class Agent {
         name?: string;
       }>>(this.#connection, "GET", "/policies");
       if (!Array.isArray(policies)) {
-        // A non-list response is anomalous, so fail closed instead of silently
-        // clearing on an empty iteration
+        // A non-list response is anomalous, so fail closed instead of
+        // silently clearing on an empty iteration.
         checksComplete = false;
         reasons.push("policy check failed (unexpected response) - could not verify");
       } else {
@@ -2833,8 +2833,8 @@ export async function postAppliedAttestation(
     appliedAttestation: {
       appliedAt: requireField<string>(attestation, "applied_at"),
       outcome: requireField<string>(attestation, "outcome"),
-      // error_code's value is nullable by design (null = no error); only an
-      // entirely absent key is the missing-field bug
+      // error_code's value is nullable by design (null = no error); only
+      // an entirely absent key is the missing-field bug.
       errorCode: requireField<string | null>(attestation, "error_code"),
       executorPubkeyB64: requireField<string>(attestation, "executor_pubkey_b64"),
       executorAlgorithm: requireField<string>(attestation, "executor_algorithm"),

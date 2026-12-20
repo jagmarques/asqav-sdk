@@ -65,8 +65,8 @@ export interface Tracer {
  */
 export function mapSpanNameToActionType(name: string): string {
   if (!name) return "ai:span";
-  // Tool calls. AI SDK uses `ai.toolCall` as the span name; tool name travels
-  // in attributes (`ai.toolCall.name`)
+  // Tool calls. AI SDK uses `ai.toolCall` as the span name; tool name
+  // travels in attributes (`ai.toolCall.name`).
   if (name === "ai.toolCall" || name.startsWith("ai.toolCall.")) {
     return "ai:tool_call";
   }
@@ -224,8 +224,8 @@ export function createAsqavExporter(opts: CreateAsqavExporterOptions): Tracer {
       context.original_action_type = baseAction;
     }
 
-    // Fire-and-forget. No await, no throw. 787: span attributes carry the AI
-    // SDK outcome; bind them as result
+    // Fire-and-forget. No await, no throw.
+    // 787: span attributes carry the AI SDK outcome; bind them as result
     const outcome = isError && state.exception !== undefined
       ? { error: context.error }
       : { ...state.attributes };

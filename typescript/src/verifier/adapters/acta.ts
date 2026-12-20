@@ -91,8 +91,8 @@ export class ActaAdapter extends FormatAdapter {
     const payload = asRecord(doc.payload);
     const prev = payload.previousReceiptHash;
     const isGenesis = !("previousReceiptHash" in payload);
-    // Chain hash covers the full predecessor receipt, signature included. The
-    // carried value selects the recomputed form: ACTA -03 §6.7 carries
+    // Chain hash covers the full predecessor receipt, signature included.
+    // The carried value selects the recomputed form: ACTA -03 §6.7 carries
     // "sha256:" + hex, -02 the bare hex. An unknown prefix never normalises
     // into a pass - the comparison just fails, as a wrong digest does.
     return {
