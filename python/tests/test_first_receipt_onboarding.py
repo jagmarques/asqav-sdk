@@ -464,3 +464,20 @@ def test_cli_prints_the_canonical_snippet(command: list[str], tmp_path: Path,
 
     monkeypatch.chdir(tmp_path)
     assert FIRST_RECEIPT_SNIPPET in runner.invoke(app, command).output
+
+
+@pytest.mark.parametrize("doc", ["README.md", "python/README.md"])
+def test_docs_surface_local_demo_and_init_local(doc: str) -> None:
+    text = (REPO_ROOT / doc).read_text(encoding="utf-8")
+    assert "asqav demo" in text
+    assert "asqav init --local" in text
+
+
+# NEGCTL: passing public verify sample must precede negative shape example.
+@pytest.mark.parametrize("doc", ["README.md", "python/README.md", "typescript/README.md"])
+def test_negctl_docs_show_passing_verify_sample_before_negative_example(doc: str) -> None:
+    text = (REPO_ROOT / doc).read_text(encoding="utf-8")
+    good = "sig_V1mf-cgmdP1okMv8ib6qTA"
+    bad = "sig_example_regulator_cold_verify_2026"
+    assert good in text and bad in text
+    assert text.index(good) < text.index(bad)

@@ -75,15 +75,21 @@ Run this right now, with no key and no signup:
 ```ts
 import { verify } from "@asqav/sdk";
 
-const result = await verify("sig_example_regulator_cold_verify_2026");
-console.log(result.verified);    // false -- and that is the point, see below
-console.log(result.chainHash);   // recomputed on your machine from the canonical bytes
+// Live public receipt (valid ML-DSA-65 signature + confirmed witness anchor)
+const ok = await verify("sig_V1mf-cgmdP1okMv8ib6qTA");
+console.log(ok.verified);        // true
+console.log(ok.chainHash);       // recomputed on your machine from the canonical bytes
+
+// Negative shape example (placeholder bytes, unknown kid -> fails closed)
+const bad = await verify("sig_example_regulator_cold_verify_2026");
+console.log(bad.verified);       // false -- fails closed when evidence is absent
 ```
 
-That id is a **shape example**: its signature bytes are placeholders and its `kid` resolves
-to no key, so the verifier returns `verified: false` instead of waving it through. Swap in a
-`signature_id` of your own for a receipt that passes. A verifier that says no when the
-evidence is absent is the only kind worth having.
+`sig_V1mf-cgmdP1okMv8ib6qTA` is a live public receipt that passes verification.
+`sig_example_regulator_cold_verify_2026` is a deliberate **negative shape example**: its signature
+bytes are placeholders and its `kid` resolves to no key, so the verifier returns `verified: false`
+instead of waving it through. A verifier that says no when the evidence is absent is the only kind
+worth having.
 
 From the shell (`npm install -g @asqav/sdk` provides the `asqav` command):
 
