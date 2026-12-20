@@ -383,6 +383,8 @@ def test_local_sign_refuses_symlink_key_path(tmp_path, monkeypatch) -> None:
 
 
 def test_local_sign_exclusive_key_create_does_not_clobber_winner(tmp_path, monkeypatch) -> None:
+    from pathlib import Path
+
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
