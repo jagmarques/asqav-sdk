@@ -88,14 +88,22 @@ assert result["verdict"] == "PASS", result["axes"]
 Pass `predecessor=prev_receipt` to check the hash-chain link too.
 Guide: [offline and air-gapped verification](https://asqav.com/docs/offline-air-gapped-verification).
 
-## No account? Queue locally
+## No account? Sign locally and verify offline
+
+Install `asqav[verify]` for local Ed25519 self-signed receipts that verify offline with zero
+API key or network call. Without `cryptography`, `local_sign` queues unsigned (`signed=False`)
+until you run `LocalQueue().sync()` with an API key.
 
 ```python
+import asqav
 from asqav.local import local_sign, LocalQueue
 
-local_sign("my-agent", "api:openai:chat", {"model": "gpt-4o"})  # -> ~/.asqav/queue/
+r = local_sign("my-agent", "api:openai:chat", {"model": "gpt-4o"})  # -> ~/.asqav/queue/
+assert r.self_signed is True
+res = asqav.verify_receipt_offline(r.receipt, r.jwks)
+assert res["verdict"] == "verified"
 
-import asqav
+# Later, optionally sync the queued actions to the cloud for ML-DSA-65 + witness anchors:
 asqav.init(api_key="sk_...")
 LocalQueue().sync()            # {"synced": N, "failed": M}
 ```
