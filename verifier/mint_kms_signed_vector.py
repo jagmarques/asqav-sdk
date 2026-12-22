@@ -26,7 +26,7 @@ from asqav.verifier.verify_receipt import envelope_minus_anchors_jcs
 OUT = HERE / "conformance-vectors" / "asqav-54-kms-signed"
 SEED = b"asqav test-KMS vector asqav-54 (never production)"
 ISSUED = "2026-10-17T18:00:00Z"
-EXPIRES = "2027-10-17T18:00:00Z"
+EXPIRES = "2036-10-17T18:00:00Z"
 OID_MLDSA65 = bytes.fromhex("0609608648016503040312")
 
 
@@ -166,7 +166,7 @@ def main() -> None:
             "held by a BaseKMSClient-conformant double. kms_spki_der_b64.txt "
             "is the KMS-issued SPKI the AKP JWK pub unwraps from; jwks kid is "
             "base64url(sha256(SPKI)); signature.kid names the issuer. Signed "
-            "2026-10-17, expires 2027-10-17 so expiry stays PASS."
+            "2026-10-17, expires 2036-10-17 so expiry stays PASS."
         ),
     }
     OUT.mkdir(parents=True, exist_ok=True)

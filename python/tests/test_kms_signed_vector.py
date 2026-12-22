@@ -25,7 +25,7 @@ VEC = (
     / "conformance-vectors"
     / "asqav-54-kms-signed"
 )
-ANCHOR_HEX = "315b3a7fecfe02ebaacfb570462b4e4e28249f48ca0a4e43d2a36bc528dbeac1"
+ANCHOR_HEX = "aa28e25171f506349f66dbcd45972a26f0594c5defcc031e5216cdd75a537cb4"
 
 try:
     from dilithium_py.ml_dsa import ML_DSA_65
