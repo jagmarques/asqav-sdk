@@ -205,6 +205,19 @@ def test_result_exposes_digest_match_semantics() -> None:
     assert result.subject_matches_server is True
 
 
+@pytest.mark.parametrize("value", ["false", "true", "", 1, 0, 1.0, [False], {"match": False}, None])
+def test_digest_match_other_than_exact_true_is_no_match(value) -> None:
+    response = {**_server_response(server_digest_hex="2" * 64), "digest_match": value}
+    assert CodeAuthorshipResult.from_response(response).digest_match is False
+
+
+def test_digest_match_missing_is_no_match_and_exact_true_is_a_match() -> None:
+    response = _server_response(server_digest_hex="2" * 64)
+    assert CodeAuthorshipResult.from_response(response).digest_match is True
+    del response["digest_match"]
+    assert CodeAuthorshipResult.from_response(response).digest_match is False
+
+
 # === capture-layer observation-decision rule ===
 
 
