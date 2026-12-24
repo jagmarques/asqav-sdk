@@ -401,6 +401,16 @@ function causeText(cause: unknown): string {
   return oneLine(typeof text === "string" ? text : String(cause));
 }
 
+/** Text of an error body member; an object may carry its own toString. */
+function memberText(value: unknown): string {
+  return value !== null && typeof value === "object" ? Object.prototype.toString.call(value) : String(value);
+}
+
+/** Field name of a validation entry; "?" when the location names none. */
+function locationName(loc: unknown): string {
+  return Array.isArray(loc) && loc.length > 0 ? memberText(loc[loc.length - 1]) : "?";
+}
+
 /** Server reason from a JSON error body: detail plus code. */
 function reasonFromBody(body: unknown): string {
   if (body === null || typeof body !== "object" || Array.isArray(body)) return "";
@@ -415,11 +425,12 @@ function reasonFromBody(body: unknown): string {
   if (Array.isArray(detail)) {
     detail = detail
       .filter((e): e is Record<string, unknown> => e !== null && typeof e === "object")
-      .map((e) => `${Array.isArray(e.loc) ? e.loc[e.loc.length - 1] : "?"}: ${e.msg ?? ""}`)
+      .map((e) => `${locationName(e.loc)}: ${memberText(e.msg ?? "")}`)
       .join("; ");
   }
-  let text = detail ? oneLine(String(detail)) : "";
-  if (code && !text.includes(String(code))) text = text ? `${text} (${code})` : String(code);
+  let text = detail ? oneLine(memberText(detail)) : "";
+  const codeText = code ? memberText(code) : "";
+  if (codeText && !text.includes(codeText)) text = text ? `${text} (${codeText})` : codeText;
   return text;
 }
 
@@ -453,18 +464,49 @@ export class AsqavResponseError extends AsqavError {
 /** Docs page anchoring missing-required-field response errors (rule 3.9). */
 export const RESPONSE_ERROR_DOCS_URL = SDK_CONSTANTS.RESPONSE_ERROR_DOCS_URL;
 
+function wrongShape(message: string): AsqavResponseError {
+  return new AsqavResponseError(message, RESPONSE_ERROR_DOCS_URL);
+}
+
+/** Return `value` if it is a JSON object, else throw a typed error. */
+function requireObject<T extends object>(value: T): T {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw wrongShape("response is not a JSON object");
+  }
+  return value;
+}
+
+/** Return `value` if it is a JSON array, else throw a typed error. */
+function requireList<T>(value: T[]): T[] {
+  if (!Array.isArray(value)) throw wrongShape("response is not a JSON array");
+  return value;
+}
+
+/** Return the boolean `obj[key]`, never read from truthiness. */
+function requireBoolean(obj: object, key: string): boolean {
+  const value = requireField(obj, key);
+  if (typeof value !== "boolean") throw wrongShape(`response field '${key}' is not a boolean`);
+  return value;
+}
+
+/** Parsed body of a success answer; throws a typed error if not JSON. */
+async function responseJson<T>(response: Response): Promise<T> {
+  try {
+    return (await response.json()) as T;
+  } catch {
+    throw wrongShape("response is not valid JSON");
+  }
+}
+
 /**
  * Return `obj[key]` or throw `AsqavResponseError` if the field is absent, so a
  * missing response field throws one typed error instead of reading `undefined`
  * at runtime
  */
 function requireField<T = unknown>(obj: object, key: string): T {
-  const rec = obj as Record<string, unknown>;
+  const rec = requireObject(obj) as Record<string, unknown>;
   if (!(key in rec) || rec[key] === undefined) {
-    throw new AsqavResponseError(
-      `response missing required field '${key}'`,
-      RESPONSE_ERROR_DOCS_URL,
-    );
+    throw wrongShape(`response missing required field '${key}'`);
   }
   return rec[key] as T;
 }
@@ -2045,6 +2087,15 @@ interface SignWireResponse {
   anchors?: AnchorEntry[];
 }
 
+function mapCoSignatures(entries: SignWireResponse["co_signatures"]): SignatureResponse["coSignatures"] {
+  if (entries === undefined || entries === null) return undefined;
+  return requireList(entries).map((s) => ({
+    agentId: requireField<string>(s, "agent_id"),
+    signature: requireField<string>(s, "signature"),
+    signedAt: requireField<string>(s, "signed_at"),
+  }));
+}
+
 /**
  * Shape the snake_case wire response into the camelCase
  * `SignatureResponse`. Prefers cloud-supplied `decision`, mapping from
@@ -2053,7 +2104,7 @@ interface SignWireResponse {
 function mapSignWireToResponse(data: SignWireResponse): SignatureResponse {
   // Some clouds nest these under `payload` instead of top level.
   // Read top level first, then fall back to the payload copy.
-  const payload = data.payload ?? {};
+  const payload = requireObject(data).payload ?? {};
   const fromPayload = (key: string): string | undefined => {
     const v = payload[key];
     return typeof v === "string" ? v : undefined;
@@ -2067,11 +2118,7 @@ function mapSignWireToResponse(data: SignWireResponse): SignatureResponse {
     algorithm: data.algorithm,
     chainHash: data.chain_hash ?? data.record_hash,
     requiredCoSigners: data.required_co_signers,
-    coSignatures: data.co_signatures?.map((s) => ({
-      agentId: s.agent_id,
-      signature: s.signature,
-      signedAt: s.signed_at,
-    })),
+    coSignatures: mapCoSignatures(data.co_signatures),
     countersignUrl: data.countersign_url,
     userIntentVerified: data.user_intent_verified,
     complianceMode: data.compliance_mode,
@@ -2435,11 +2482,7 @@ export class Agent {
       algorithm: data.algorithm,
       chainHash: data.chain_hash ?? data.record_hash,
       requiredCoSigners: data.required_co_signers,
-      coSignatures: data.co_signatures?.map((s) => ({
-        agentId: s.agent_id,
-        signature: s.signature,
-        signedAt: s.signed_at,
-      })),
+      coSignatures: mapCoSignatures(data.co_signatures),
       countersignUrl: data.countersign_url,
       userIntentVerified: data.user_intent_verified,
     };
@@ -2452,13 +2495,14 @@ export class Agent {
       status: string;
       started_at: string;
     }>(this.#connection, "POST", "/sessions/", { agent_id: this.agentId });
-    this.sessionId = data.session_id;
-    return {
-      sessionId: data.session_id,
-      agentId: data.agent_id,
-      status: data.status,
-      startedAt: data.started_at,
+    const session = {
+      sessionId: requireField<string>(data, "session_id"),
+      agentId: requireField<string>(data, "agent_id"),
+      status: requireField<string>(data, "status"),
+      startedAt: requireField<string>(data, "started_at"),
     };
+    this.sessionId = session.sessionId;
+    return session;
   }
 
   async endSession(options: { status?: string } = {}): Promise<SessionResponse> {
@@ -2475,9 +2519,9 @@ export class Agent {
     this.sessionId = null;
     return {
       sessionId,
-      agentId: data.agent_id,
-      status: data.status,
-      startedAt: data.started_at,
+      agentId: requireField<string>(data, "agent_id"),
+      status: requireField<string>(data, "status"),
+      startedAt: requireField<string>(data, "started_at"),
       endedAt: data.ended_at,
     };
   }
@@ -2511,14 +2555,18 @@ export class Agent {
         checksComplete = false;
         reasons.push("status check failed (unexpected response) - could not verify");
       } else {
-        if (status.revoked) {
+        if (status.revoked === true) {
           agentActive = false;
           reasons.push("agent is revoked");
         }
-        if (status.suspended) {
+        if (status.suspended === true) {
           agentActive = false;
           const suffix = status.suspended_reason ? ` (${status.suspended_reason})` : "";
           reasons.push(`agent is suspended${suffix}`);
+        }
+        if (agentActive && (typeof status.revoked !== "boolean" || typeof status.suspended !== "boolean")) {
+          checksComplete = false;
+          reasons.push("status check failed (revoked or suspended is not a boolean) - could not verify");
         }
       }
     } catch (err) {
@@ -2604,7 +2652,7 @@ export function _signatureValid(r: { verified: boolean; verificationDetail?: Anc
   if (r.verified === true) return true;
   const d = r.verificationDetail;
   if (PASS_LABELS.has(d?.validationLabel ?? "")) return true;
-  return Boolean(d?.signatureValid) && ANCHOR_WAIT_LABELS.has(d?.validationLabel ?? "");
+  return d?.signatureValid === true && ANCHOR_WAIT_LABELS.has(d?.validationLabel ?? "");
 }
 
 /** @internal - anchor state: confirmed, invalid, pending, none, unknown. */
@@ -2613,7 +2661,8 @@ export function _anchorState(d?: AnchorFields): string {
   const statuses: unknown[] = [d.anchorStatusOts, d.anchorStatusRfc3161];
   if (statuses.includes("invalid") || d.validationLabel === "anchor_invalid") return "invalid";
   if (d.anchorValidOts === true || d.anchorValidRfc3161 === true) return "confirmed";
-  if (statuses.some(Boolean) || (d.validationLabel ?? "").startsWith("anchor_pending")) return "pending";
+  const label: unknown = d.validationLabel;
+  if (statuses.some(Boolean) || (typeof label === "string" && label.startsWith("anchor_pending"))) return "pending";
   return "none";
 }
 
@@ -2680,7 +2729,7 @@ export async function verifySignature(signatureId: string): Promise<Verification
     signature: data.signature,
     algorithm: requireField<string>(data, "algorithm"),
     signedAt: requireField<string>(data, "signed_at"),
-    verified: requireField<boolean>(data, "verified"),
+    verified: requireBoolean(data, "verified"),
     verificationUrl: data.verification_url,
     verificationDetail: data.verification_detail
       ? {
@@ -2752,9 +2801,9 @@ export async function verify(signatureId: string): Promise<{
   }
   if (response.status === 404) throw new APIError("Signature not found", 404);
   if (response.status >= 400) {
-    throw new APIError(_errorMessage(response.status, await response.text()), response.status);
+    throw new APIError(_errorMessage(response.status, await response.text().catch(() => "")), response.status);
   }
-  const data = (await response.json()) as {
+  const data = await responseJson<{
     signature_id: string;
     agent_id: string;
     agent_name?: string;
@@ -2770,8 +2819,8 @@ export async function verify(signatureId: string): Promise<{
       anchor_status_ots?: "valid" | "pending" | "invalid";
       anchor_status_rfc3161?: "valid" | "pending" | "invalid";
     };
-  };
-  const vd = data.verification_detail;
+  }>(response);
+  const vd = requireObject(data).verification_detail;
   const detail = vd
     ? {
         signatureValid: vd.signature_valid,
@@ -2787,7 +2836,7 @@ export async function verify(signatureId: string): Promise<{
     payload !== null && typeof payload === "object" && !Array.isArray(payload)
       ? deriveChainHash(payload as Record<string, unknown>)
       : null;
-  const verified = requireField<boolean>(data, "verified");
+  const verified = requireBoolean(data, "verified");
   return {
     verified,
     signatureValid: _signatureValid({ verified, verificationDetail: detail }),
@@ -2884,11 +2933,11 @@ export async function listRejectedAttempts(
   }>("GET", path);
 
   return {
-    total: data.total,
-    limit: data.limit,
-    offset: data.offset,
-    items: data.items.map((r) => ({
-      id: r.id,
+    total: requireField<number>(data, "total"),
+    limit: requireField<number>(data, "limit"),
+    offset: requireField<number>(data, "offset"),
+    items: requireList(requireField<typeof data.items>(data, "items")).map((r) => ({
+      id: requireField<number>(r, "id"),
       createdAt: r.created_at,
       organizationId: r.organization_id,
       agentId: r.agent_id,
@@ -2926,11 +2975,11 @@ export async function listSessions(
     }>
   >("GET", path);
 
-  return (data ?? []).map((s) => ({
-    sessionId: s.session_id,
-    agentId: s.agent_id,
-    status: s.status,
-    startedAt: s.started_at,
+  return requireList(data ?? []).map((s) => ({
+    sessionId: requireField<string>(s, "session_id"),
+    agentId: requireField<string>(s, "agent_id"),
+    status: requireField<string>(s, "status"),
+    startedAt: requireField<string>(s, "started_at"),
     endedAt: s.ended_at,
   }));
 }
@@ -2959,7 +3008,7 @@ const DEFAULT_JWKS_URL = "https://api.asqav.com/.well-known/jwks.json";
 export async function fetchJwks(url: string = DEFAULT_JWKS_URL): Promise<Record<string, unknown>> {
   const res = await fetch(url, { headers: { Accept: "application/json" } });
   if (!res.ok) throw new Error(`fetchJwks: HTTP ${res.status} from ${url}`);
-  return res.json() as Promise<Record<string, unknown>>;
+  return requireObject(await responseJson<Record<string, unknown>>(res));
 }
 
 import { ADAPTERS as _ADAPTERS, verify as _oracleVerify } from "./verifier/index.js";

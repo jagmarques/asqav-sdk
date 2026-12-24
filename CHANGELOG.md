@@ -3,6 +3,14 @@
 All notable changes to the Asqav SDK are documented here.
 Both language halves version together; tags are independent (`py-v*`, `ts-v*`).
 
+## [Unreleased]
+
+### Fixed
+
+- **Malformed API answers raise the SDK's own errors.** The Python and TypeScript clients refuse an
+  answer that is not the documented JSON shape with a typed error, where they used to fail with
+  a language error or hand back unusable values.
+
 ## [0.10.15] - 2026-12-09
 
 ### Added
