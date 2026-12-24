@@ -91,6 +91,12 @@ def test_a_signed_thumbprint_does_not_hide_a_kid_of_another_key():
     assert (axes["signature"], axes["outer_copies"]) == ("PASS", "PASS")
 
 
+def test_the_standalone_kid_note_is_the_shared_one():
+    from asqav._sdk_constants import SDK_CONSTANTS
+
+    assert vr._KID_NOT_COVERED == SDK_CONSTANTS["KID_NOT_COVERED_NOTE"]
+
+
 UNKNOWN_KID = (
     "not signed, do not rely on: signature.kid; "
     "signature.kid is missing or names no published key, and the signature does not cover it"

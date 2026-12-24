@@ -4,6 +4,7 @@
  * structure verdict as the Python surface
  */
 
+import SDK_CONSTANTS from "../../../python/src/asqav/sdk_constants.json";
 import { asqavJcs, exceedsDepth } from "./canonical.js";
 import { sha256Hex, type VerifyState } from "./crypto.js";
 
@@ -1020,9 +1021,6 @@ function signedLabel(member: string): string {
   return member.startsWith("signature.") ? member.slice("signature.".length) : member;
 }
 
-/** Why a listed signature.kid cannot be relied on. */
-const KID_NOT_COVERED = "signature.kid is missing or names no published key, and the signature does not cover it";
-
 function outerCopyNote(outcomes: CopyOutcome[], raw: Record<string, unknown>): readonly ["PASS" | "FAIL", string] {
   const bad = outcomes.filter(([, ok]) => ok === false).map(([m]) => m);
   const unattested = outcomes.filter(([, ok]) => ok === null).map(([m]) => m);
@@ -1039,7 +1037,7 @@ function outerCopyNote(outcomes: CopyOutcome[], raw: Record<string, unknown>): r
   if (unattested.length > 0) {
     parts.push(`not signed, do not rely on: ${unattested.join(", ")}`);
   }
-  if (unattested.includes("signature.kid")) parts.push(KID_NOT_COVERED);
+  if (unattested.includes("signature.kid")) parts.push(SDK_CONSTANTS.KID_NOT_COVERED_NOTE);
   return ["PASS", parts.join("; ") || "no outer copies carried; the signed payload is the whole receipt"];
 }
 

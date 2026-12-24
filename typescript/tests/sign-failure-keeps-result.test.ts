@@ -165,15 +165,21 @@ describe("an outcome call", () => {
     await run();
   });
 
-  it("does not wait for a slow signer when no detector is registered", async () => {
-    let answer!: (response: Response) => void;
-    vi.mocked(globalThis.fetch).mockReturnValue(new Promise((resolve) => { answer = resolve; }));
-    let waits = true;
-    const signed = Promise.resolve(new AsqavMastraHook({ agent }).after({ output: 1 })).then(() => { waits = false; });
-    await settle();
-    expect([waits, vi.mocked(globalThis.fetch).mock.lastCall !== undefined]).toEqual([false, true]);
-    answer(Response.json(RECEIPT));
-    await signed;
+  it("waits for a slow signer only when a detector is registered", async () => {
+    const inspect = () => ({ allow: true, confidence: 1, labels: [], detector: "gate", reason: "" });
+    for (const gated of [true, false]) {
+      sdk.clearDetectors();
+      if (gated) sdk.registerDetector({ name: "gate", inspect });
+      let answer!: (response: Response) => void;
+      const fetched = vi.mocked(globalThis.fetch).mockClear();
+      fetched.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+      let waits = true;
+      const signed = Promise.resolve(new AsqavMastraHook({ agent }).after({ output: 1 })).then(() => { waits = false; });
+      await settle();
+      expect([gated, waits, fetched.mock.calls.length > 0]).toEqual([gated, gated, true]);
+      answer(Response.json(RECEIPT));
+      await signed;
+    }
   });
 });
 

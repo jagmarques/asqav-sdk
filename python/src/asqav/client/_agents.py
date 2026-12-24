@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import inspect
 import os
 import sys
 import threading
@@ -196,6 +197,34 @@ def _sign_call(func: Callable[..., Any], args: tuple[Any, ...], kwargs: dict[str
     return agent
 
 
+def _run_signed(fn: F, strict: bool, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
+    with signed_body(_sign_call(fn, args, kwargs), fn, strict) as signed:
+        result = fn(*args, **kwargs)
+    return signed(result)
+
+
+async def _arun_signed(fn: F, strict: bool, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
+    with signed_body(_sign_call(fn, args, kwargs), fn, strict) as signed:
+        result = await fn(*args, **kwargs)
+    return signed(result)
+
+
+def _secured(func: F | None, strict: bool, run: Callable[..., Any]) -> F | Callable[[F], F]:
+    """Wrap func in run; without func, return the decorator."""
+
+    def decorator(fn: F) -> F:
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            return run(fn, strict, args, kwargs)
+
+        async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
+            return await run(fn, strict, args, kwargs)
+
+        chosen = async_wrapper if inspect.iscoroutinefunction(run) else wrapper
+        return cast(F, functools.wraps(fn)(chosen))
+
+    return decorator if func is None else decorator(func)
+
+
 @overload
 def secure(func: F, *, strict: bool = False) -> F: ...
 
@@ -207,17 +236,7 @@ def secure(func: None = None, *, strict: bool = False) -> Callable[[F], F]: ...
 def secure(func: F | None = None, *, strict: bool = False) -> F | Callable[[F], F]:
     """Sign each call before the body runs; an unsigned call never runs.
     After it a failure warns, or raises ResultNotSignedError if strict."""
-
-    def decorator(fn: F) -> F:
-        @functools.wraps(fn)
-        def wrapper(*args: Any, **kwargs: Any) -> Any:
-            with signed_body(_sign_call(fn, args, kwargs), fn, strict) as signed:
-                result = fn(*args, **kwargs)
-            return signed(result)
-
-        return cast(F, wrapper)
-
-    return decorator if func is None else decorator(func)
+    return _secured(func, strict, _run_signed)
 
 
 @overload
@@ -230,14 +249,4 @@ def secure_async(func: None = None, *, strict: bool = False) -> Callable[[F], F]
 
 def secure_async(func: F | None = None, *, strict: bool = False) -> F | Callable[[F], F]:
     """Async version of the ``secure`` decorator."""
-
-    def decorator(fn: F) -> F:
-        @functools.wraps(fn)
-        async def wrapper(*args: Any, **kwargs: Any) -> Any:
-            with signed_body(_sign_call(fn, args, kwargs), fn, strict) as signed:
-                result = await fn(*args, **kwargs)
-            return signed(result)
-
-        return cast(F, wrapper)
-
-    return decorator if func is None else decorator(func)
+    return _secured(func, strict, _arun_signed)
