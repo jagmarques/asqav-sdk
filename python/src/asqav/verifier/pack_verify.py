@@ -273,7 +273,7 @@ def _index(envelopes: dict) -> tuple:
 def _group_key(value):
     if value is None or isinstance(value, str):
         return value
-    return ("json", json.dumps(value, sort_keys=True))
+    return ("json", json.dumps(value))
 
 
 def _duplicates(pairs) -> dict:
@@ -298,7 +298,8 @@ def chain_issues(receipts: list, envelopes: dict, by_seq: dict) -> dict:
         issues.setdefault(i, []).append(f"chain: fork, seq {seq} appears twice for agent {agent}")
     for i, (agent, _) in prevs.items():
         issues.setdefault(i, []).append(f"chain: fork, two receipts of {agent} share a predecessor")
-    for i, sid in ids.items():
+    for i, key in ids.items():
+        sid = key if isinstance(key, str) else key[1]
         issues.setdefault(i, []).append(f"duplicate entry: signature_id {sid}")
     return issues
 

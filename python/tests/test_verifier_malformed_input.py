@@ -261,4 +261,22 @@ def test_pack_group_key_keeps_mixed_wire_types_apart():
     ]
     dup = _answer(pack_verify.chain_issues, same_id, dict(enumerate(same_id)), {})
     assert sorted(dup) == [0, 1]
-    assert all("duplicate entry:" in dup[i][0] for i in (0, 1))
+    assert dup == {i: ["duplicate entry: signature_id 5"] for i in (0, 1)}
+
+
+def test_pack_group_key_keeps_member_order_apart():
+    one, other = {"a": 1, "b": 2}, {"b": 2, "a": 1}
+    entries = [
+        {"payload": {"agent_id": "a", "previousReceiptHash": h}, "signature_id": h}
+        for h in (one, other)
+    ]
+    assert _answer(pack_verify.chain_issues, entries, dict(enumerate(entries)), {}) == {}
+    # NEGCTL: the same member order in both entries is a fork and a duplicate
+    same = [entries[0], {"payload": dict(entries[0]["payload"]), "signature_id": dict(one)}]
+    reasons = [
+        "chain: fork, two receipts of a share a predecessor",
+        'duplicate entry: signature_id {"a": 1, "b": 2}',
+    ]
+    assert _answer(pack_verify.chain_issues, same, dict(enumerate(same)), {}) == {
+        0: reasons, 1: reasons,
+    }
