@@ -1,4 +1,4 @@
-"""Verify uv.lock extras (1437) and verifier workflow supply-chain controls (q-3m1e5)."""
+"""Verify uv.lock extras and verifier workflow supply-chain controls."""
 
 from __future__ import annotations
 
