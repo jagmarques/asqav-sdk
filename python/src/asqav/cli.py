@@ -94,13 +94,26 @@ _ALGORITHM_HINTS = {
 
 @app.command()
 def verify(
-    signature_id: str = typer.Argument(help="Signature ID to verify."),
+    signature_id: str = typer.Argument(help="Signature ID or chain file (.json) to verify."),
     output: str = typer.Option(
         "text", "--output", "-o", help="Output format: text or json."
     ),
+    strict: bool = typer.Option(
+        False, "--strict", help="Chain file only: refuse anything left open."
+    ),
+    public_key: str | None = typer.Option(
+        None, "--public-key", help="Chain file only: the base64 Ed25519 key to trust."
+    ),
 ) -> None:
-    """Verify a signature by ID (public, no auth needed).
-    Prints validity and anchor state; a rejected receipt exits 1."""
+    """Verify a signature by ID (public, no auth needed), or offline a .json
+    chain file written by `asqav wrap`; a rejected receipt exits 1."""
+    if signature_id.endswith(".json"):
+        _verify_chain_file(signature_id, output, strict, public_key)
+        return
+    if strict or public_key:
+        print("Error: --strict and --public-key need a .json chain file", file=sys.stderr)
+        raise typer.Exit(code=2)
+
     import json as json_mod
     import urllib.error
 
@@ -132,6 +145,53 @@ def verify(
     # A server rejection exits non-zero; a pending anchor alone does not.
     if not _signature_valid(result):
         raise typer.Exit(code=1)
+
+
+def _verify_chain_file(path: str, output: str, strict: bool, public_key: str | None) -> None:
+    import json as json_mod
+
+    from asqav.wrap import ChainError, verify_file
+
+    try:
+        report = verify_file(path, strict=strict, public_key=public_key)
+    except ChainError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        raise typer.Exit(code=1) from exc
+    if output == "json":
+        print(json_mod.dumps(report, indent=2))
+    else:
+        trust = "trusted" if report["key_trusted"] else "NOT trusted, taken from the file"
+        print(f"{report['status']}: {report['tool_calls']} tool calls, {report['receipts']} receipts")
+        print(f"Key: {report['public_key']} ({trust})")
+        print("Time: the signer's own clock, no external timestamp")
+        for problem in report["problems"]:
+            print(f"Problem: {problem}")
+    if report["problems"]:
+        raise typer.Exit(code=1)
+
+
+@app.command("wrap")
+def wrap_cmd(
+    command: list[str] = typer.Argument(help="The MCP server command, after --."),
+    out: str = typer.Option(..., "--out", help="Chain file to write or continue."),
+    local: bool = typer.Option(
+        False, "--local", help="Sign with this machine's key, no account. Required for now."
+    ),
+    agent: str | None = typer.Option(None, "--agent", help="Agent name in the receipts."),
+) -> None:
+    """Sign every MCP tool call of a stdio server, with no agent change.
+    Put it before the server command in the MCP client's configuration."""
+    from asqav.wrap import ChainError, run_wrap
+
+    if not local:
+        print("Error: only --local signing is available", file=sys.stderr)
+        raise typer.Exit(code=2)
+    try:
+        code = run_wrap(command, out, agent)
+    except (ChainError, OSError, ValueError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        raise typer.Exit(code=1) from exc
+    raise typer.Exit(code=code)
 
 
 NOT_PROVEN = (
