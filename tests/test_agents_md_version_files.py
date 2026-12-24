@@ -182,7 +182,7 @@ class TestAgentsMdVersionFiles(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, "version mismatch"):
                 check_agents_md_and_versions(tmp_path)
 
-    def test_negctl_changelog_unreleased_with_drifted_release_fails(self) -> None:
+    def test_negctl_unreleased_with_drifted_release(self) -> None:
         # NEGCTL: an Unreleased heading does not hide a release with another version
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
