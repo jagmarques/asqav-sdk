@@ -158,7 +158,7 @@ def require_bool(data: Any, name: str) -> bool:
     return value
 
 
-def require_field(data: Any, name: str) -> Any:
+def require_field(data: dict[str, Any], name: str) -> Any:
     """Return ``data[name]`` or raise ``AsqavResponseError`` if absent.
 
     Centralizes required-field response parsing so a cloud response
