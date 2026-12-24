@@ -10,6 +10,9 @@ Both language halves version together; tags are independent (`py-v*`, `ts-v*`).
 - **Malformed API answers raise the SDK's own errors.** The Python and TypeScript clients refuse an
   answer that is not the documented JSON shape with a typed error, where they used to fail with
   a language error or hand back unusable values.
+- **Only an exact boolean counts as yes or no.** Both clients refuse a verdict, approval, active or
+  revoked field that is text, a number or missing. `preflight` no longer clears an action when a
+  policy row is cut or names an unknown action; it reports `checks_complete` false.
 
 ## [0.10.15] - 2026-12-09
 

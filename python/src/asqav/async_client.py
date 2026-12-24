@@ -6,7 +6,6 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
-from ._sql_match import matches_pattern as _matches_pattern
 from ._useragent import USER_AGENT
 from .client import (
     APIError,
@@ -17,10 +16,12 @@ from .client import (
     SignatureResponse,
     VerificationResponse,
 )
+from .client._agent_session import _blocking_policies
 from .client._common import _parse_timestamp
 from .client._errors import (
     _connection_error,
     _error_message,
+    optional_bool,
     require_bool,
     require_field,
     require_object,
@@ -254,7 +255,7 @@ class AsyncAgent:
             required_co_signers=data.get("required_co_signers"),
             co_signatures=data.get("co_signatures"),
             countersign_url=data.get("countersign_url"),
-            user_intent_verified=data.get("user_intent_verified"),
+            user_intent_verified=optional_bool(data, "user_intent_verified"),
             action_ref=_resolve_action_ref(data),
             previous_receipt_hash=_resolve_previous_receipt_hash(data),
         )
@@ -305,7 +306,7 @@ class AsyncAgent:
             required_co_signers=data.get("required_co_signers"),
             co_signatures=data.get("co_signatures"),
             countersign_url=data.get("countersign_url"),
-            user_intent_verified=data.get("user_intent_verified"),
+            user_intent_verified=optional_bool(data, "user_intent_verified"),
         )
 
         # Start a new session (async).
@@ -373,14 +374,9 @@ class AsyncAgent:
                 checks_complete = False
                 reasons.append("policy check failed (unexpected response) - could not verify")
             else:
-                for p in policies:
-                    if not p.get("is_active"):
-                        continue
-                    pattern = p.get("action_pattern", "")
-                    if _matches_pattern(pattern, action_type):
-                        if p.get("action") in ("block", "block_and_alert"):
-                            policy_allowed = False
-                            reasons.append(f"blocked by policy: {p.get('name', 'unknown')}")
+                for name in _blocking_policies(policies, action_type):
+                    policy_allowed = False
+                    reasons.append(f"blocked by policy: {name}")
         except Exception as exc:
             checks_complete = False
             reasons.append(f"policy check failed ({exc}) - could not verify")

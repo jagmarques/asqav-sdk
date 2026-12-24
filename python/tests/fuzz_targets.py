@@ -12,6 +12,7 @@ import io
 import json
 import random
 import re
+import socket
 import sys
 import tempfile
 import time
@@ -321,7 +322,7 @@ class ServerAnswers(Target):
             return httpx.Response(case["status"], content=case["body"])
 
         client = httpx.Client(
-            transport=httpx.MockTransport(answer), base_url="https://stub.invalid"
+            transport=httpx.MockTransport(answer), base_url="http://stub.invalid"
         )
         func = self.calls[case["call"]]
         args = [
@@ -335,7 +336,7 @@ class ServerAnswers(Target):
         with (
             mock.patch.object(_transport, "_client", client),
             mock.patch.object(_transport, "_api_key", "sk_test_stub"),
-            mock.patch.object(_transport, "_api_base", "https://stub.invalid"),
+            mock.patch.object(_transport, "_api_base", "http://stub.invalid"),
             mock.patch.object(httpx, "get", lambda url, **kw: client.get(url)),
             mock.patch("time.sleep", lambda _s: None),
         ):
@@ -502,6 +503,22 @@ def _where(exc: BaseException) -> str:
     return f"{frames[-1].filename.split('/src/asqav/')[-1]}:{frames[-1].lineno}"
 
 
+def _refuse_network(*args: Any, **_: Any) -> Any:
+    raise AssertionError(f"the test reached for the network: {args[-1]!r}")
+
+
+@contextlib.contextmanager
+def no_network() -> Any:
+    """Refuse every socket connect and every name lookup."""
+    with (
+        mock.patch.object(socket.socket, "connect", _refuse_network),
+        mock.patch.object(socket.socket, "connect_ex", _refuse_network),
+        mock.patch.object(socket, "getaddrinfo", _refuse_network),
+    ):
+        yield
+
+
+@no_network()
 def fuzz(name: str, seed: int, *, runs: int | None = None, seconds: float | None = None) -> dict:
     """Run one target; keep the smallest input per exception and place."""
     target, rng = TARGETS[name](), random.Random(f"{name}-{seed}")

@@ -826,7 +826,7 @@ def policies_list() -> None:
         print("No policies defined.")
         return
     for p in rows:
-        active = "active" if p.get("is_active") else "inactive"
+        active = "active" if p.get("is_active") is True else "inactive"
         print(
             f"  {p.get('id', '?')}  {p.get('name', '?')}  "
             f"pattern={p.get('action_pattern', '*')}  "
@@ -1989,7 +1989,7 @@ def _audit_pack_verify_cloud(bundle: str, output: str) -> None:
         print(f"Error verifying audit pack: {exc}")
         raise typer.Exit(code=1) from exc
 
-    sig_valid = bool(report.get("bundle_signature_valid"))
+    sig_valid = report.get("bundle_signature_valid") is True
 
     if output == "json":
         print(json_mod.dumps(report, indent=2, default=str))
@@ -2017,7 +2017,7 @@ def _print_cloud_report(report: dict, sig_valid: bool) -> None:
     bad = [
         r
         for r in (report.get("per_receipt") or [])
-        if not r.get("signature_valid", True)
+        if r.get("signature_valid") is not True
     ]
     if bad:
         print(f"failed receipts: {len(bad)}")
@@ -2560,7 +2560,8 @@ def keys_list() -> None:
         print("No API keys found.")
         return
     for k in rows:
-        state = "revoked" if k.get("revoked") else "active"
+        revoked = k.get("revoked")
+        state = "active" if revoked is False else "revoked" if revoked is True else "unknown"
         scopes = ", ".join(k.get("scopes", []) or []) or "(none)"
         print(
             f"  {k.get('id', '?')}  {k.get('name', '?')}  "

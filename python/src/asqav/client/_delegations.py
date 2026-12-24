@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from . import _transport
-from ._errors import require_field, require_list
+from ._errors import require_bool, require_field, require_list
 from ._models import DelegationResponse
 
 # --- Delegations ---
@@ -94,6 +94,6 @@ def _parse_delegation(data: dict[str, Any]) -> DelegationResponse:
         delegator_entity_id=require_field(data, "delegator_entity_id"),
         delegate_entity_id=require_field(data, "delegate_entity_id"),
         expires_at=require_field(data, "expires_at"),
-        is_active=require_field(data, "is_active"),
+        is_active=require_bool(data, "is_active"),
         created_at=require_field(data, "created_at"),
     )

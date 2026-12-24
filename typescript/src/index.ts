@@ -489,6 +489,12 @@ function requireBoolean(obj: object, key: string): boolean {
   return value;
 }
 
+/** Return the boolean `obj[key]`, or undefined if it is absent or null. */
+function optionalBoolean(obj: object, key: string): boolean | undefined {
+  const value = (requireObject(obj) as Record<string, unknown>)[key];
+  return value === undefined || value === null ? undefined : requireBoolean(obj, key);
+}
+
 /** Parsed body of a success answer; throws a typed error if not JSON. */
 async function responseJson<T>(response: Response): Promise<T> {
   try {
@@ -2120,8 +2126,8 @@ function mapSignWireToResponse(data: SignWireResponse): SignatureResponse {
     requiredCoSigners: data.required_co_signers,
     coSignatures: mapCoSignatures(data.co_signatures),
     countersignUrl: data.countersign_url,
-    userIntentVerified: data.user_intent_verified,
-    complianceMode: data.compliance_mode,
+    userIntentVerified: optionalBoolean(data, "user_intent_verified"),
+    complianceMode: optionalBoolean(data, "compliance_mode"),
     previousReceiptHash:
       data.previousReceiptHash ??
       data.previous_receipt_hash ??
@@ -2238,6 +2244,26 @@ function _matchesPattern(pattern: string, actionType: string): boolean {
     if (normPattern === "*" || candidate.startsWith(prefix)) return true;
   }
   return false;
+}
+
+const POLICY_ACTIONS: unknown[] = ["alert", "block", "block_and_alert", "suspend_agent"];
+const BLOCK_ACTIONS: unknown[] = ["block", "block_and_alert"];
+
+/** Names of active policies that block; a malformed row throws. */
+function blockingPolicies(policies: object[], actionType: string): unknown[] {
+  const names: unknown[] = [];
+  for (const row of policies) {
+    const active = requireBoolean(row, "is_active");
+    const pattern = requireField(row, "action_pattern");
+    const action = requireField(row, "action");
+    if (typeof pattern !== "string" || !pattern.trim() || !POLICY_ACTIONS.includes(action)) {
+      throw wrongShape("policy without a usable action_pattern or action");
+    }
+    if (active && BLOCK_ACTIONS.includes(action) && _matchesPattern(pattern, actionType)) {
+      names.push((row as { name?: unknown }).name ?? "unknown");
+    }
+  }
+  return names;
 }
 
 // === Agent ===
@@ -2484,7 +2510,7 @@ export class Agent {
       requiredCoSigners: data.required_co_signers,
       coSignatures: mapCoSignatures(data.co_signatures),
       countersignUrl: data.countersign_url,
-      userIntentVerified: data.user_intent_verified,
+      userIntentVerified: optionalBoolean(data, "user_intent_verified"),
     };
   }
 
@@ -2576,26 +2602,16 @@ export class Agent {
     }
 
     try {
-      const policies = await requestWithConnection<Array<{
-        is_active?: boolean;
-        action_pattern?: string;
-        action?: string;
-        name?: string;
-      }>>(this.#connection, "GET", "/policies");
+      const policies = await requestWithConnection<object[]>(this.#connection, "GET", "/policies");
       if (!Array.isArray(policies)) {
         // A non-list response is anomalous, so fail closed instead of
         // silently clearing on an empty iteration.
         checksComplete = false;
         reasons.push("policy check failed (unexpected response) - could not verify");
       } else {
-        for (const p of policies) {
-          if (!p.is_active) continue;
-          const pattern = p.action_pattern ?? "";
-          const matches = _matchesPattern(pattern, actionType);
-          if (matches && (p.action === "block" || p.action === "block_and_alert")) {
-            policyAllowed = false;
-            reasons.push(`blocked by policy: ${p.name ?? "unknown"}`);
-          }
+        for (const name of blockingPolicies(policies, actionType)) {
+          policyAllowed = false;
+          reasons.push(`blocked by policy: ${name}`);
         }
       }
     } catch (err) {
@@ -2651,8 +2667,8 @@ const PASS_LABELS = new Set(["valid_commitment_not_rederivable"]);
 export function _signatureValid(r: { verified: boolean; verificationDetail?: AnchorFields }): boolean {
   if (r.verified === true) return true;
   const d = r.verificationDetail;
-  if (PASS_LABELS.has(d?.validationLabel ?? "")) return true;
-  return d?.signatureValid === true && ANCHOR_WAIT_LABELS.has(d?.validationLabel ?? "");
+  const label = d?.validationLabel ?? "";
+  return d?.signatureValid === true && (PASS_LABELS.has(label) || ANCHOR_WAIT_LABELS.has(label));
 }
 
 /** @internal - anchor state: confirmed, invalid, pending, none, unknown. */
@@ -2733,30 +2749,30 @@ export async function verifySignature(signatureId: string): Promise<Verification
     verificationUrl: data.verification_url,
     verificationDetail: data.verification_detail
       ? {
-          signerKeyMatch: data.verification_detail.signer_key_match,
-          signatureValid: data.verification_detail.signature_valid,
-          algorithmMatch: data.verification_detail.algorithm_match,
-          agentActive: data.verification_detail.agent_active,
+          signerKeyMatch: requireBoolean(data.verification_detail, "signer_key_match"),
+          signatureValid: requireBoolean(data.verification_detail, "signature_valid"),
+          algorithmMatch: requireBoolean(data.verification_detail, "algorithm_match"),
+          agentActive: requireBoolean(data.verification_detail, "agent_active"),
           validationLabel: data.verification_detail.validation_label,
           signedAtSkewSeconds: data.verification_detail.signed_at_skew_seconds,
-          chainValid: data.verification_detail.chain_valid,
-          anchorValidOts: data.verification_detail.anchor_valid_ots,
-          anchorValidRfc3161: data.verification_detail.anchor_valid_rfc3161,
+          chainValid: optionalBoolean(data.verification_detail, "chain_valid"),
+          anchorValidOts: optionalBoolean(data.verification_detail, "anchor_valid_ots"),
+          anchorValidRfc3161: optionalBoolean(data.verification_detail, "anchor_valid_rfc3161"),
           anchorStatusOts: data.verification_detail.anchor_status_ots,
           anchorStatusRfc3161: data.verification_detail.anchor_status_rfc3161,
           missingFields: data.verification_detail.missing_fields,
-          policyDigestResolved: data.verification_detail.policy_digest_resolved,
-          duplicateEmissionCandidate: data.verification_detail.duplicate_emission_candidate,
+          policyDigestResolved: optionalBoolean(data.verification_detail, "policy_digest_resolved"),
+          duplicateEmissionCandidate: optionalBoolean(data.verification_detail, "duplicate_emission_candidate"),
           regimesSatisfied: data.verification_detail.regimes_satisfied,
         }
       : undefined,
     executionEvidence: data.execution_evidence
       ? {
-          present: data.execution_evidence.present,
+          present: requireBoolean(data.execution_evidence, "present"),
           label: data.execution_evidence.label,
           resultDigest: data.execution_evidence.result_digest,
-          resultBound: data.execution_evidence.result_bound,
-          noneByDesign: data.execution_evidence.none_by_design,
+          resultBound: optionalBoolean(data.execution_evidence, "result_bound"),
+          noneByDesign: optionalBoolean(data.execution_evidence, "none_by_design"),
         }
       : undefined,
     type: data.type,
@@ -2823,10 +2839,10 @@ export async function verify(signatureId: string): Promise<{
   const vd = requireObject(data).verification_detail;
   const detail = vd
     ? {
-        signatureValid: vd.signature_valid,
+        signatureValid: optionalBoolean(vd, "signature_valid"),
         validationLabel: vd.validation_label,
-        anchorValidOts: vd.anchor_valid_ots,
-        anchorValidRfc3161: vd.anchor_valid_rfc3161,
+        anchorValidOts: optionalBoolean(vd, "anchor_valid_ots"),
+        anchorValidRfc3161: optionalBoolean(vd, "anchor_valid_rfc3161"),
         anchorStatusOts: vd.anchor_status_ots,
         anchorStatusRfc3161: vd.anchor_status_rfc3161,
       }

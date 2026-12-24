@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from . import _transport
-from ._errors import require_field, require_list
+from ._errors import require_bool, require_field, require_list
 from ._models import (
     GroupKeypairResponse,
     GroupSignResponse,
@@ -91,7 +91,7 @@ def _parse_signing_group(data: dict[str, Any]) -> SigningGroupResponse:
         agent_id=require_field(data, "agent_id"),
         min_approvals=require_field(data, "min_approvals"),
         total_shares=require_field(data, "total_shares"),
-        is_active=require_field(data, "is_active"),
+        is_active=require_bool(data, "is_active"),
         created_at=require_field(data, "created_at"),
         updated_at=data.get("updated_at"),
     )
@@ -133,7 +133,7 @@ def add_entity(
         config_id=require_field(data, "config_id"),
         entity_class=require_field(data, "entity_class"),
         label=require_field(data, "label"),
-        is_active=require_field(data, "is_active"),
+        is_active=require_bool(data, "is_active"),
         created_at=require_field(data, "created_at"),
     )
 
@@ -154,7 +154,7 @@ def list_entities(config_id: str) -> list[SigningEntityResponse]:
             config_id=require_field(e, "config_id"),
             entity_class=require_field(e, "entity_class"),
             label=require_field(e, "label"),
-            is_active=require_field(e, "is_active"),
+            is_active=require_bool(e, "is_active"),
             created_at=require_field(e, "created_at"),
         )
         for e in require_list(data)
@@ -239,7 +239,7 @@ def group_sign(
         signature_hex=require_field(data, "signature_hex"),
         message_hex=require_field(data, "message_hex"),
         keypair_id=require_field(data, "keypair_id"),
-        verified=require_field(data, "verified"),
+        verified=require_bool(data, "verified"),
         audit_record_id=data.get("audit_record_id"),
     )
 

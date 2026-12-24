@@ -720,7 +720,7 @@ async function cmdAuditPackVerify(args: string[]): Promise<void> {
       regimes_summary?: Record<string, number>;
       per_receipt?: Array<{ record_id?: string; signature_valid?: boolean }>;
     }>("POST", "/audit-pack/verify", { bundle });
-    const sigValid = Boolean(report.bundle_signature_valid);
+    const sigValid = report.bundle_signature_valid === true;
     if (output === "json") {
       process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
     } else {
@@ -735,7 +735,7 @@ async function cmdAuditPackVerify(args: string[]): Promise<void> {
           `regimes:        ${regimeKeys.map((k) => `${k}=${regimes[k]}`).join(", ")}\n`,
         );
       }
-      const bad = (report.per_receipt ?? []).filter((r) => r.signature_valid === false);
+      const bad = (report.per_receipt ?? []).filter((r) => r.signature_valid !== true);
       if (bad.length > 0) {
         process.stdout.write(`failed receipts: ${bad.length}\n`);
         for (const r of bad.slice(0, 10)) {

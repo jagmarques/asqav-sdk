@@ -6,7 +6,7 @@ from typing import Any
 
 from . import _transport
 from ._common import _hash_value
-from ._errors import require_field, require_list, require_object
+from ._errors import require_bool, require_field, require_list, require_object
 from ._models import ApprovalResponse, SignatureDetail, SigningSessionResponse
 from ._verify import verify_signature
 
@@ -199,7 +199,7 @@ def approve_action(
         signatures_collected=require_field(data, "signatures_collected"),
         approvals_required=require_field(data, "approvals_required"),
         status=require_field(data, "status"),
-        approved=require_field(data, "approved"),
+        approved=require_bool(data, "approved"),
     )
 
 

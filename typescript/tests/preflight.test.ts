@@ -34,7 +34,7 @@ describe("Agent.preflight", () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(jsonResponse({ revoked: false, suspended: false }))
       .mockResolvedValueOnce(jsonResponse([
-        { is_active: true, action_pattern: "data:*", action: "log", name: "audit" },
+        { is_active: true, action_pattern: "data:*", action: "alert", name: "audit" },
       ]));
 
     const r = await makeAgent().preflight("data:read");

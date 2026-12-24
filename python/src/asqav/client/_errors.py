@@ -158,6 +158,11 @@ def require_bool(data: Any, name: str) -> bool:
     return value
 
 
+def optional_bool(data: Any, name: str) -> bool | None:
+    """Return the boolean ``data[name]``, or None if it is absent or null."""
+    return None if require_object(data).get(name) is None else require_bool(data, name)
+
+
 def require_field(data: dict[str, Any], name: str) -> Any:
     """Return ``data[name]`` or raise ``AsqavResponseError`` if absent.
 

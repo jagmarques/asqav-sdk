@@ -1,3 +1,8 @@
+import dns from "node:dns";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import net from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   Agent,
@@ -14,6 +19,7 @@ import {
   verify,
   verifySignature,
 } from "../src/index.js";
+import { runCli } from "../src/cli.js";
 
 const agentBody = {
   agent_id: "agt_1", name: "test", public_key: "pk", key_id: "kid", algorithm: "ml-dsa-65",
@@ -21,14 +27,17 @@ const agentBody = {
 };
 const signBody = {
   signature: "s", signature_id: "sig_1", action_id: "act_1", timestamp: "2026-01-01T00:00:00Z",
-  verification_url: "https://example.test/verify/sig_1",
+  verification_url: "http://stub.invalid/verify/sig_1",
   co_signatures: [{ agent_id: "agt_2", signature: "s2", signed_at: "2026-01-01T00:00:00Z" }],
 };
 const sessionBody = { session_id: "ses_1", agent_id: "agt_1", status: "active", started_at: "2026-01-01T00:00:00Z" };
 const verifyBody = {
   signature_id: "sig_1", agent_id: "agt_1", algorithm: "ml-dsa-65", signed_at: "2026-01-01T00:00:00Z",
-  verified: true, verification_url: "https://example.test/verify/sig_1",
-  verification_detail: { signature_valid: true, validation_label: "valid" },
+  verified: true, verification_url: "http://stub.invalid/verify/sig_1",
+  verification_detail: {
+    signer_key_match: true, signature_valid: true, algorithm_match: true, agent_active: true, validation_label: "valid",
+  },
+  execution_evidence: { present: true, label: "digest_present" },
 };
 const attestationBody = {
   signature_id: "sig_1",
@@ -54,7 +63,7 @@ const calls: Array<[string, unknown, () => Promise<unknown>]> = [
   })],
   ["listRejectedAttempts", rejectedBody, () => listRejectedAttempts()],
   ["listSessions", [sessionBody], () => listSessions()],
-  ["fetchJwks", { keys: [] }, () => fetchJwks("https://example.test/jwks.json")],
+  ["fetchJwks", { keys: [] }, () => fetchJwks("http://stub.invalid/jwks.json")],
 ];
 
 function answer(text: string, status = 200): void {
@@ -86,9 +95,15 @@ function* changed(body: unknown): Generator<unknown> {
   }
 }
 
+function refuseNetwork(): never {
+  throw new Error("the test reached for the network");
+}
+
 beforeEach(() => {
+  vi.spyOn(net.Socket.prototype, "connect").mockImplementation(refuseNetwork);
+  vi.spyOn(dns, "lookup").mockImplementation(refuseNetwork as never);
   _resetForTests();
-  init({ apiKey: "sk_test", baseUrl: "https://api.example.test/api/v1" });
+  init({ apiKey: "sk_test", baseUrl: "http://stub.invalid/api/v1" });
 });
 
 afterEach(() => {
@@ -159,5 +174,105 @@ describe("answers of the server that are not what the client expects", () => {
     [{ detail: [{ loc: ["body", "name"], msg: "bad" }] }, "name: bad"],
   ])("names the reason of the error body %j", (body, text) => {
     expect(_errorMessage(400, JSON.stringify(body))).toBe(text);
+  });
+
+  it("cannot reach the network", async () => {
+    await expect(fetch("http://stub.invalid")).rejects.toThrow();
+    expect(net.Socket.prototype.connect).toHaveBeenCalled();
+    expect(() => dns.lookup("stub.invalid", () => undefined)).toThrow("network");
+  });
+
+  const noBoolean = ["false", "true", "", 1, 0, [0], {}];
+  const detail = (field: string, value: unknown) => ({
+    ...verifyBody, verification_detail: { ...verifyBody.verification_detail, [field]: value },
+  });
+  const evidence = (field: string, value: unknown) => ({
+    ...verifyBody, execution_evidence: { ...verifyBody.execution_evidence, [field]: value },
+  });
+  const signed = (field: string, value: unknown) => ({ ...signBody, [field]: value });
+  const readBack = () => verifySignature("sig_1");
+  const sign = () => agent().sign({ actionType: "api:call" });
+  const fields: Array<[string, (field: string, value: unknown) => unknown, () => Promise<unknown>, unknown[]]> = [
+    ...["signer_key_match", "signature_valid", "algorithm_match", "agent_active"].map(
+      (f) => [f, detail, readBack, [null, undefined]] as never),
+    ...["chain_valid", "anchor_valid_ots", "anchor_valid_rfc3161", "policy_digest_resolved", "duplicate_emission_candidate"].map(
+      (f) => [f, detail, readBack, []] as never),
+    ...["signature_valid", "anchor_valid_ots", "anchor_valid_rfc3161"].map((f) => [f, detail, () => verify("sig_1"), []] as never),
+    ["present", evidence, readBack, [null, undefined]],
+    ["result_bound", evidence, readBack, []],
+    ["none_by_design", evidence, readBack, []],
+    ["user_intent_verified", signed, sign, []],
+    ["compliance_mode", signed, sign, []],
+    ["user_intent_verified", signed, () => agent().countersign("sig_1"), []],
+  ];
+  it.each(fields)("%s is an exact boolean or refused", async (field, body, run, alsoRefused) => {
+    const passed: unknown[] = [];
+    for (const value of [...noBoolean, ...alsoRefused]) {
+      answer(JSON.stringify(body(field, value)));
+      if (!((await outcome(run)) instanceof AsqavResponseError)) passed.push(value ?? "absent");
+    }
+    expect(passed).toEqual([]);
+    for (const value of alsoRefused.length ? [true, false] : [true, false, null, undefined]) {
+      answer(JSON.stringify(body(field, value)));
+      expect(await outcome(run)).toHaveProperty("value");
+    }
+  });
+
+  it.each(["anchor_pending", "valid_commitment_not_rederivable"])("a signature under %s is valid only on an exact true", (validationLabel) => {
+    const valid = (value: unknown) =>
+      _signatureValid({ verified: false, verificationDetail: { signatureValid: value as boolean, validationLabel } });
+    expect([...noBoolean, null, undefined, false].filter(valid)).toEqual([]);
+    expect(valid(true)).toBe(true);
+  });
+
+  const policy = { name: "p", is_active: true, action_pattern: "other:*", action: "block" };
+  const preflight = async (row: unknown) => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
+      Response.json(String(input).endsWith("/status") ? { revoked: false, suspended: false } : [row]));
+    return agent().preflight("data:read");
+  };
+
+  it.each([
+    {}, null, "x", [],
+    ...["is_active", "action_pattern", "action"].map((gone) => ({ ...policy, [gone]: undefined })),
+    ...[...noBoolean, null].map((is_active) => ({ ...policy, is_active })),
+    ...["", " ", null, 1, ["*"]].map((action_pattern) => ({ ...policy, action_pattern })),
+    ...["", "BLOCK", "log", null, 1, ["block"]].map((action) => ({ ...policy, action })),
+  ].map((row) => [row]))("preflight does not clear on the malformed policy %j", async (row) => {
+    expect(await preflight(row)).toMatchObject({ cleared: false, checksComplete: false });
+  });
+
+  it.each([
+    [{}, true],
+    [{ action_pattern: "*" }, false],
+    [{ action_pattern: "*", action: "block_and_alert" }, false],
+    [{ action_pattern: "*", action: "alert" }, true],
+    [{ action_pattern: "*", action: "suspend_agent" }, true],
+    [{ action_pattern: "*", is_active: false }, true],
+  ])("preflight follows the complete policy %j", async (change, cleared) => {
+    expect(await preflight({ ...policy, ...change })).toMatchObject({ cleared, policyAllowed: cleared, checksComplete: true });
+  });
+
+  it.each([
+    ...[...noBoolean, null, undefined, false].map((value) => [value, "INVALID", 1] as const),
+    [true, "VALID", undefined] as const,
+  ])("audit-pack verify with the verdict %j prints %s", async (value, verdict, code) => {
+    const dir = mkdtempSync(join(tmpdir(), "asqav-bundle-"));
+    try {
+      const bundle = join(dir, "bundle.json");
+      writeFileSync(bundle, "{}");
+      vi.stubEnv("ASQAV_API_KEY", "sk_stub");
+      const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+      const written = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+      answer(JSON.stringify({ bundle_signature_valid: value, per_receipt: [{ record_id: "r_9", signature_valid: value }] }));
+      await runCli(["audit-pack", "verify", bundle]);
+      const text = written.mock.calls.join("");
+      expect(text).toContain(`bundle signature: ${verdict}\n`);
+      expect(text.includes("- r_9")).toBe(verdict === "INVALID");
+      expect(exit.mock.calls[0]?.[0]).toBe(code);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(dir, { recursive: true });
+    }
   });
 });
