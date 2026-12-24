@@ -35,6 +35,7 @@ jobs:
               - 'verifier/commit-rewrite-map.json'
               - '.github/workflows/publish.yml'
               - '.github/workflows/build-verifier-binary.yml'
+              - 'tools/verifier-build-requirements.txt'
               - 'verifier/float-repr-cases.json'
               - 'verifier/generate_float_repr_cases.py'
               - 'verifier/counterparty-float-cases.json'
@@ -169,6 +170,16 @@ jobs:
         with:
           python-version: '3.10'
       - run: python -m unittest discover -s tests -p test_registry_versions.py
+
+  agents-md-parity:
+    runs-on: [self-hosted, hz-ci-light]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s tests -p test_agents_md_version_files.py
 
   python-distributions:
     needs: changes
@@ -351,7 +362,7 @@ jobs:
 
   ci-ok:
     # Single required status check for branch protection.
-    needs: [changes, python, python-distributions, uv-lock-check, typescript, rfc9964, verifier, actions, wire-vocabulary, agt, registry-guard, python-framework-extras, codemap]
+    needs: [changes, python, python-distributions, uv-lock-check, typescript, rfc9964, verifier, actions, wire-vocabulary, agt, registry-guard, agents-md-parity, python-framework-extras, codemap]
     if: always()
     runs-on: [self-hosted, hz-ci-light]
     steps:
@@ -364,6 +375,7 @@ jobs:
           RESULTS: |
             wire-vocabulary always ${{ needs.wire-vocabulary.result }}
             registry-guard always ${{ needs.registry-guard.result }}
+            agents-md-parity always ${{ needs.agents-md-parity.result }}
             codemap always ${{ needs.codemap.result }}
             python python ${{ needs.python.result }}
             python-distributions python ${{ needs.python-distributions.result }}

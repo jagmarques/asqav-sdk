@@ -26,6 +26,9 @@ def assert_verifier_workflow_hardened(text: str) -> None:
 
     assert "tools/verifier-build-requirements.txt" in text, "must install hash-locked pyinstaller requirements"
     assert "--paths ./python/src" in text, "pyinstaller must load ./python/src without unpinned pip install ./python"
+    assert "--add-data python/src/asqav/sdk_constants.json:asqav" in text, (
+        "pyinstaller must bundle sdk_constants.json so the compiled verifier binary starts cleanly"
+    )
     assert "sha256sum" in text and "SHA256SUMS" in text, "release must generate and verify SHA256SUMS"
     assert "actions/attest-build-provenance@" in text, "release must attest build provenance"
     assert "id-token: write" in text, "attestation requires id-token: write"
@@ -65,3 +68,11 @@ def test_negctl_missing_sha256sums_or_attestation_fails() -> None:
         assert_verifier_workflow_hardened(good.replace("SHA256SUMS", "NONE"))
     with pytest.raises(AssertionError, match="attest-build-provenance"):
         assert_verifier_workflow_hardened(good.replace("actions/attest-build-provenance@", "actions/noop@"))
+
+
+def test_negctl_missing_sdk_constants_add_data_fails() -> None:
+    bad = WORKFLOW.read_text(encoding="utf-8").replace(
+        "--add-data python/src/asqav/sdk_constants.json:asqav", ""
+    )
+    with pytest.raises(AssertionError, match="sdk_constants.json"):
+        assert_verifier_workflow_hardened(bad)

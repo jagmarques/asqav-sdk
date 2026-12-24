@@ -48,6 +48,7 @@ jobs:
         run: >
           pyinstaller --onefile --name asqav-verify
           --paths ./python/src
+          --add-data python/src/asqav/sdk_constants.json:asqav
           --collect-submodules asqav.verifier
           --collect-submodules dilithium_py
           --hidden-import cryptography

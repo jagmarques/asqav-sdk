@@ -5,12 +5,13 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import tempfile
+import unittest
 from pathlib import Path
-
-import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 AGENTS_MD = ROOT / "AGENTS.md"
+CI_WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 
 EXPECTED_FILES = (
     "typescript/package.json",
@@ -53,6 +54,12 @@ def read_versions(repo_root: Path, paths: list[str]) -> dict[str, str]:
             m = re.search(r'export const SDK_VERSION\s*=\s*"([^"]+)"', content)
             assert m, f"SDK_VERSION not found in {rel}"
             versions[rel] = m.group(1)
+        elif rel == "CHANGELOG.md":
+            m = re.search(r"^## \[([^]]+)\]", content, re.M)
+            assert m, f"top release heading not found in {rel}"
+            versions[rel] = m.group(1)
+        else:
+            raise AssertionError(f"unhandled governed file in read_versions: {rel}")
     return versions
 
 
@@ -68,35 +75,65 @@ def check_agents_md_and_versions(repo_root: Path) -> None:
     paths = parse_governed_paths(text)
     assert set(paths) == set(EXPECTED_FILES), f"missing governed paths: {set(EXPECTED_FILES) - set(paths)}"
     versions = read_versions(repo_root, paths)
+    assert set(versions.keys()) == set(EXPECTED_FILES), (
+        f"read_versions missed governed files: {set(EXPECTED_FILES) - set(versions.keys())}"
+    )
     assert len(set(versions.values())) == 1, f"version mismatch across governed files: {versions}"
 
 
-def test_governed_files_exist_and_agree() -> None:
-    tracked = subprocess.run(
-        ["git", "ls-files", "AGENTS.md"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert tracked.stdout.strip() == "AGENTS.md", "AGENTS.md must be tracked in git"
-    check_agents_md_and_versions(ROOT)
-
-
-def test_negctl_missing_agents_md_fails(tmp_path: Path) -> None:
-    with pytest.raises(AssertionError, match="AGENTS.md must exist"):
-        check_agents_md_and_versions(tmp_path)
-
-
-def test_negctl_mismatched_version_fails(tmp_path: Path) -> None:
-    (tmp_path / "AGENTS.md").write_text(AGENTS_MD.read_text(encoding="utf-8"), encoding="utf-8")
+def _copy_governed_fixture(dst_root: Path) -> None:
+    (dst_root / "AGENTS.md").write_text(AGENTS_MD.read_text(encoding="utf-8"), encoding="utf-8")
     for rel in EXPECTED_FILES:
-        dst = tmp_path / rel
+        dst = dst_root / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         dst.write_text((ROOT / rel).read_text(encoding="utf-8"), encoding="utf-8")
-    pkg = tmp_path / "typescript/package.json"
-    data = json.loads(pkg.read_text(encoding="utf-8"))
-    data["version"] = "9.9.9-drift"
-    pkg.write_text(json.dumps(data), encoding="utf-8")
-    with pytest.raises(AssertionError, match="version mismatch"):
-        check_agents_md_and_versions(tmp_path)
+
+
+class TestAgentsMdVersionFiles(unittest.TestCase):
+    def test_governed_files_exist_and_agree(self) -> None:
+        tracked = subprocess.run(
+            ["git", "ls-files", "AGENTS.md"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert tracked.stdout.strip() == "AGENTS.md", "AGENTS.md must be tracked in git"
+        check_agents_md_and_versions(ROOT)
+
+    def test_ci_yml_runs_agents_md_version_files(self) -> None:
+        text = CI_WORKFLOW.read_text(encoding="utf-8")
+        assert "test_agents_md_version_files.py" in text, "ci.yml must run test_agents_md_version_files.py"
+        assert "agents-md-parity" in text, "ci.yml must define and gate agents-md-parity in ci-ok"
+
+    def test_negctl_missing_agents_md_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(AssertionError, "AGENTS.md must exist"):
+                check_agents_md_and_versions(Path(tmp))
+
+    def test_negctl_mismatched_version_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            _copy_governed_fixture(tmp_path)
+            pkg = tmp_path / "typescript/package.json"
+            data = json.loads(pkg.read_text(encoding="utf-8"))
+            data["version"] = "9.9.9-drift"
+            pkg.write_text(json.dumps(data), encoding="utf-8")
+            with self.assertRaisesRegex(AssertionError, "version mismatch"):
+                check_agents_md_and_versions(tmp_path)
+
+    def test_negctl_mismatched_changelog_version_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            _copy_governed_fixture(tmp_path)
+            changelog = tmp_path / "CHANGELOG.md"
+            original = changelog.read_text(encoding="utf-8")
+            drifted, count = re.subn(r"^## \[[^]]+\]", "## [9.9.9-drift]", original, count=1, flags=re.M)
+            assert count == 1, "expected a top release heading in CHANGELOG.md"
+            changelog.write_text(drifted, encoding="utf-8")
+            with self.assertRaisesRegex(AssertionError, "version mismatch"):
+                check_agents_md_and_versions(tmp_path)
+
+
+if __name__ == "__main__":
+    unittest.main()
