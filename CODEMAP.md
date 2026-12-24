@@ -145,6 +145,7 @@ names | tests: test files named after the module.
 
 ## tools/
 
+- `check_action_pins.py` - Fail when a workflow or action file runs an outside action by a movable name | symbols: judge scan action_files tag_commit moved main
 - `check_python_conciseness.py` - Count over-long Python docstrings, comment lines and comment blocks | symbols: Counts python_files comment_blocks license_header_lines scan_file scan_tree main
 - `check_registry_versions.py` - Fail when a released SDK version is missing from, or behind on, its registry | symbols: parse fmt newest_tags repo_versions drift fetch registry_state git_tags main
 - `gen_codemap.py` - Write CODEMAP.md: each source file by folder, with purpose, symbols, tests | symbols: tracked_files python_facts comment_purpose script_facts stem_key tests_for entry render check main
