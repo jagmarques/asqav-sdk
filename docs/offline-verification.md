@@ -523,6 +523,22 @@ one language treats as valid is never read as valid by the other and then truste
 the comma decimal separator, which `datetime.fromisoformat` reads from CPython 3.11 on.
 Emit the extended form (`2026-06-19T00:00:00+00:00`) and both halves agree exactly.
 
+## Check the verifiers themselves
+
+`conformance/run_all.py` shows, on your own machine and without an account, which
+receipt kinds each offline verifier accepts, and then feeds every verifier
+changed records that it must refuse:
+
+```bash
+pip install dilithium-py cryptography
+(cd typescript && npm ci && npm run build)
+python conformance/run_all.py --kinds all --mutations 10000
+```
+
+The table prints one row per kind. `unverified` on a genuine receipt is a gap,
+and the exit code stays 1 while a gap is open. A changed record is counted only
+for a verifier that accepts the genuine one.
+
 ## JWKS endpoint
 
 ```
