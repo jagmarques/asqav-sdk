@@ -10,7 +10,7 @@ from typing import Any
 from ..counterparty import CounterpartyBinding
 from . import _transport
 from ._common import logger
-from ._errors import require_field
+from ._errors import require_field, require_object
 from ._models import SignatureResponse, _parse_bitcoin_anchor
 from ._sign_body import (
     _build_sign_body,
@@ -340,7 +340,7 @@ def _sign_request_body(
 
 def _signature_response(data: dict[str, Any]) -> SignatureResponse:
     """Decode the cloud's sign response."""
-    anchor = data.get("rfc3161_timestamp") or {}
+    anchor = require_object(require_object(data).get("rfc3161_timestamp") or {})
     return SignatureResponse(
         signature=require_field(data, "signature"),
         signature_id=require_field(data, "signature_id"),

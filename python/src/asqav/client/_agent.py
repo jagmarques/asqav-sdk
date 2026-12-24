@@ -124,11 +124,11 @@ class Agent(_AgentTokens, _AgentSign, _AgentSigning, _AgentSession):
         )
 
         return Agent(
-            agent_id=data["child_id"],
-            name=data["child_name"],
+            agent_id=require_field(data, "child_id"),
+            name=require_field(data, "child_name"),
             public_key="",  # Use Agent.get() to fetch full details
             key_id="",
             algorithm=self.algorithm,
-            capabilities=data["scope"],
-            created_at=_parse_timestamp(data["created_at"]),
+            capabilities=require_field(data, "scope"),
+            created_at=_parse_timestamp(require_field(data, "created_at")),
         )

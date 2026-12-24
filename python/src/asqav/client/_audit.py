@@ -9,7 +9,7 @@ from . import _transport
 from ._actions import _parse_signing_session
 from ._agent import Agent
 from ._agent_session import get_session_signatures
-from ._errors import APIError, AsqavError, AuthenticationError, RateLimitError
+from ._errors import APIError, AsqavError, AuthenticationError, RateLimitError, require_list
 from ._models import SigningSessionResponse
 from ._verify import verify_signature
 
@@ -38,7 +38,7 @@ def list_sessions(
         params.append(f"agent_id={agent_id}")
     path = "/signing-groups/sessions?" + "&".join(params)
     data = _transport._get(path)
-    return [_parse_signing_session(s) for s in data]
+    return [_parse_signing_session(s) for s in require_list(data)]
 
 
 def export_audit_json(

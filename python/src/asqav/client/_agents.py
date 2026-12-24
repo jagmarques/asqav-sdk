@@ -13,6 +13,7 @@ from typing import Any, cast
 from . import _transport
 from ._agent import Agent
 from ._common import F, _parse_timestamp
+from ._errors import require_field, require_list, require_object
 
 
 def emergency_halt(org_id: str, reason: str = "emergency") -> dict:
@@ -98,13 +99,13 @@ def list_agents() -> list[Agent]:
     ``asqav.client._get('/agents')``.
     """
     data = _transport._get("/agents")
-    raw = data if isinstance(data, list) else data.get("agents", [])
+    raw = require_list(data if isinstance(data, list) else require_object(data).get("agents", []))
     out: list[Agent] = []
     for a in raw:
         out.append(
             Agent(
-                agent_id=a["agent_id"],
-                name=a["name"],
+                agent_id=require_field(a, "agent_id"),
+                name=require_field(a, "name"),
                 public_key=a.get("public_key", ""),
                 key_id=a.get("key_id", ""),
                 algorithm=a.get("algorithm", ""),

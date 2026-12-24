@@ -6,6 +6,7 @@ from typing import Any
 
 from . import _transport
 from ._common import _hash_value
+from ._errors import require_field, require_list, require_object
 from ._models import ApprovalResponse, SignatureDetail, SigningSessionResponse
 from ._verify import verify_signature
 
@@ -193,12 +194,12 @@ def approve_action(
         {"entity_id": entity_id},
     )
     return ApprovalResponse(
-        session_id=data["session_id"],
-        entity_id=data["entity_id"],
-        signatures_collected=data["signatures_collected"],
-        approvals_required=data["approvals_required"],
-        status=data["status"],
-        approved=data["approved"],
+        session_id=require_field(data, "session_id"),
+        entity_id=require_field(data, "entity_id"),
+        signatures_collected=require_field(data, "signatures_collected"),
+        approvals_required=require_field(data, "approvals_required"),
+        status=require_field(data, "status"),
+        approved=require_field(data, "approved"),
     )
 
 
@@ -227,25 +228,25 @@ def get_action_status(session_id: str) -> SigningSessionResponse:
 def _parse_signing_session(data: dict[str, Any]) -> SigningSessionResponse:
     signatures = [
         SignatureDetail(
-            entity_id=s["entity_id"],
-            entity_name=s["entity_name"],
-            entity_class=s["entity_class"],
-            signed_at=s["signed_at"],
+            entity_id=require_field(s, "entity_id"),
+            entity_name=require_field(s, "entity_name"),
+            entity_class=require_field(s, "entity_class"),
+            signed_at=require_field(s, "signed_at"),
         )
-        for s in data.get("signatures", [])
+        for s in require_list(require_object(data).get("signatures", []))
     ]
     return SigningSessionResponse(
-        session_id=data["session_id"],
-        config_id=data["config_id"],
-        agent_id=data["agent_id"],
-        action_type=data["action_type"],
+        session_id=require_field(data, "session_id"),
+        config_id=require_field(data, "config_id"),
+        agent_id=require_field(data, "agent_id"),
+        action_type=require_field(data, "action_type"),
         action_params=data.get("action_params"),
-        approvals_required=data["approvals_required"],
-        signatures_collected=data["signatures_collected"],
-        status=data["status"],
+        approvals_required=require_field(data, "approvals_required"),
+        signatures_collected=require_field(data, "signatures_collected"),
+        status=require_field(data, "status"),
         signatures=signatures,
         policy_attestation_hash=data.get("policy_attestation_hash"),
-        created_at=data["created_at"],
-        expires_at=data["expires_at"],
+        created_at=require_field(data, "created_at"),
+        expires_at=require_field(data, "expires_at"),
         resolved_at=data.get("resolved_at"),
     )

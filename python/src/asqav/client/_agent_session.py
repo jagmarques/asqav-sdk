@@ -11,7 +11,7 @@ from .._sql_match import matches_pattern as _matches_pattern
 from ..patterns import resolve_pattern
 from . import _transport
 from ._common import _parse_timestamp
-from ._errors import AsqavError, require_field
+from ._errors import AsqavError, require_bool, require_field, require_list
 from ._models import CertificateResponse, PreflightResult, SessionResponse, SignedActionResponse
 
 
@@ -24,13 +24,13 @@ class _AgentSession:
         """
         data = _transport._post("/sessions/", {"agent_id": self.agent_id})
 
-        self._session_id = data["session_id"]
+        self._session_id = require_field(data, "session_id")
 
         return SessionResponse(
-            session_id=data["session_id"],
-            agent_id=data["agent_id"],
-            status=data["status"],
-            started_at=data["started_at"],
+            session_id=require_field(data, "session_id"),
+            agent_id=require_field(data, "agent_id"),
+            status=require_field(data, "status"),
+            started_at=require_field(data, "started_at"),
         )
 
     def end_session(self, status: str = "completed") -> SessionResponse:
@@ -55,9 +55,9 @@ class _AgentSession:
 
         return SessionResponse(
             session_id=session_id,
-            agent_id=data["agent_id"],
-            status=data["status"],
-            started_at=data["started_at"],
+            agent_id=require_field(data, "agent_id"),
+            status=require_field(data, "status"),
+            started_at=require_field(data, "started_at"),
             ended_at=data.get("ended_at"),
         )
 
@@ -133,13 +133,13 @@ class _AgentSession:
     @property
     def is_revoked(self) -> bool:
         data = _transport._get(f"/agents/{self.agent_id}/status")
-        return bool(data.get("revoked", False))
+        return require_bool(data, "revoked")
 
         # Check if this agent is suspended.
     @property
     def is_suspended(self) -> bool:
         data = _transport._get(f"/agents/{self.agent_id}/status")
-        return bool(data.get("suspended", False))
+        return require_bool(data, "suspended")
 
     def preflight(self, action_type: str) -> PreflightResult:
         """Pre-flight check combining revocation, suspension, and policy status.
@@ -174,10 +174,10 @@ class _AgentSession:
         # Check agent status (revoked / suspended).
         try:
             status_data = _transport._get(f"/agents/{self.agent_id}/status")
-            if status_data.get("revoked", False):
+            if require_bool(status_data, "revoked"):
                 agent_active = False
                 reasons.append("agent is revoked")
-            if status_data.get("suspended", False):
+            if require_bool(status_data, "suspended"):
                 agent_active = False
                 reasons.append("agent is suspended")
         except Exception as exc:
@@ -242,13 +242,13 @@ class _AgentSession:
         data = _transport._get(f"/agents/{self.agent_id}/certificate")
 
         return CertificateResponse(
-            agent_id=data["agent_id"],
-            agent_name=data["agent_name"],
-            algorithm=data["algorithm"],
-            public_key_pem=data["public_key_pem"],
-            key_id=data["key_id"],
-            created_at=_parse_timestamp(data["created_at"]),
-            is_revoked=data["is_revoked"],
+            agent_id=require_field(data, "agent_id"),
+            agent_name=require_field(data, "agent_name"),
+            algorithm=require_field(data, "algorithm"),
+            public_key_pem=require_field(data, "public_key_pem"),
+            key_id=require_field(data, "key_id"),
+            created_at=_parse_timestamp(require_field(data, "created_at")),
+            is_revoked=require_field(data, "is_revoked"),
         )
 
     def create_scope_token(
@@ -302,5 +302,5 @@ def get_session_signatures(session_id: str) -> list[SignedActionResponse]:
             signature_preview=require_field(sig, "signature_preview"),
             verification_url=require_field(sig, "verification_url"),
         )
-        for sig in data
+        for sig in require_list(data)
     ]

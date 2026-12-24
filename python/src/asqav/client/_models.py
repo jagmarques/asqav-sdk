@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from ._errors import require_object
+
 
     # Response from agent creation.
 @dataclass
@@ -29,8 +31,8 @@ class TokenResponse:
 
 
     # Turn the JSON bitcoin_anchor block from the API into a typed value.
-def _parse_bitcoin_anchor(raw: dict[str, Any] | None) -> "BitcoinAnchor | None":
-    if not raw:
+def _parse_bitcoin_anchor(raw: Any) -> "BitcoinAnchor | None":
+    if raw is None or not require_object(raw):
         return None
     return BitcoinAnchor(
         status=raw.get("status") or "none",
