@@ -19,14 +19,9 @@ from asqav.extras import anthropic, openai
 from asqav.extras._base import AsqavAdapter
 from asqav.local import LocalQueue
 
+from .test_sign_failure_keeps_result import RECEIPT, outcome
+
 LONE = "cut \ud83d"
-RECEIPT = {
-    "signature": "s",
-    "signature_id": "i",
-    "action_id": "a",
-    "timestamp": "t",
-    "verification_url": "u",
-}
 
 
 def said(where: str) -> str:
@@ -34,14 +29,6 @@ def said(where: str) -> str:
         f"action not recorded: {where} holds a lone surrogate (a character cut in half), "
         "which has no UTF-8 form; no receipt was made. Cut text between whole characters."
     )
-
-
-def outcome(call):
-    """What the caller gets: the value, or the error's type name and text."""
-    try:
-        return call()
-    except Exception as exc:
-        return type(exc).__name__, str(exc)
 
 
 @pytest.fixture

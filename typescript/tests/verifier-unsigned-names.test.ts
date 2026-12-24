@@ -77,7 +77,7 @@ describe("a name no signature covers", () => {
   it.each(["key_unknown", "", null])("lists the kid %j that names no published key", (value) => {
     const { doc, jwks } = signed();
     doc.signature.kid = value;
-    const reason = "signature.kid is absent or unknown, and is not signed";
+    const reason = "signature.kid is absent or unknown, and is not signed"; // retype-ok: private note, pinned
     expect(outer(doc, jwks).axis?.note).toBe(`${LISTED}signature.kid; ${reason}`);
     jwks.keys[0].status = "revoked";
     expect(outer(doc, jwks).verdict).toBe("unverified");

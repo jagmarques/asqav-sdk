@@ -463,15 +463,18 @@ describe("refusal codes match Python", () => {
   for (const [name, parse] of Object.entries(parsers)) {
     it.each(["receipt", "predecessor"])(`values without canonical bytes in the %s (${name})`, (part) => {
       const envelope = JSON.stringify(TABLE.nesting_depth.envelope);
-      const codes = TABLE.refusal_codes.map(({ junk }) => {
+      const code = (junk: string) => {
         const changed = parse(`${envelope.slice(0, -1)},"junk":${junk}}`) as Record<string, unknown>;
         const receipt = part === "receipt" ? changed : (parse(envelope) as Record<string, unknown>);
         const r = verifyReceiptOffline(receipt, TABLE.nesting_depth.jwks, part === "receipt" ? null : changed);
         const structure = r.axes.find((a) => a.axis === "structure");
         const names = ["lone surrogate", "finite"].find((n) => structure?.note.includes(n)) ?? null;
         return { structure: structure?.result, verdict: r.verdict, failure_class: r.failureClass, names };
-      });
-      expect(codes).toEqual(TABLE.refusal_codes.map((c) => c.expect));
+      };
+      expect(TABLE.refusal_codes.map((c) => code(c.junk))).toEqual(TABLE.refusal_codes.map((c) => c.expect));
+      // NEGCTL: the junk spelled out in a string is whole text and passes
+      const spelled = TABLE.refusal_codes.map((c) => code(JSON.stringify(c.junk)).structure);
+      expect(new Set(spelled)).toEqual(new Set(["PASS"]));
     });
   }
 
@@ -482,7 +485,7 @@ describe("refusal codes match Python", () => {
     const receipt = load("receipt.json");
     const jwks = load("jwks.json");
     jwks.keys[0].agent_id = receipt.payload.agent_id;
-    const codes = cases.map(({ kid }) => {
+    const codes = (kid: string | null) => {
       receipt.signature.kid = kid;
       const r = verifyReceiptOffline(receipt, jwks);
       const outer = r.axes.find((a) => a.axis === "outer_copies");
@@ -491,7 +494,10 @@ describe("refusal codes match Python", () => {
         verdict: r.verdict, failure_class: r.failureClass,
         outer_copies: outer?.result, listed: listed ? listed.split(", ") : [],
       };
-    });
-    expect(codes).toEqual(cases.map((c) => c.expect));
+    };
+    expect(cases.map((c) => codes(c.kid))).toEqual(cases.map((c) => c.expect));
+    // NEGCTL: once the key set publishes the unknown kid, it is not listed
+    jwks.keys[0].kid = "key_unknown";
+    expect(codes("key_unknown").listed).toEqual([]);
   });
 });

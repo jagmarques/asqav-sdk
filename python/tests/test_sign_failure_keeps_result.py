@@ -206,14 +206,19 @@ def test_a_session_keeps_the_outcome(world, caplog, monkeypatch, form, kind):
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_a_span_keeps_the_outcome(world, caplog, kind):
-    def run(body):
-        with asqav.span("s"):
+    def run(body, **attributes):
+        with asqav.span("s", attributes):
             return body()
 
     world.fail(kind)
     assert outcome(lambda: run(lambda: 7)) == 7
     assert outcome(lambda: run(lambda: {}["own"])) == ("KeyError", "'own'")
-    assert caplog.text.count("was not signed") == 2
+    assert outcome(lambda: run(lambda: 7, note="cut \ud83d")) == 7
+    assert caplog.text.count("was not signed") == 3
+    # NEGCTL: a detector block is no signing failure, so the span raises it
+    world.fail("detector")
+    blocked = outcome(lambda: run(lambda: 7))
+    assert isinstance(blocked, tuple) and blocked[0] == "DetectorBlockedError"
 
 
 def adapter(world):

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 import sys
+from functools import partial
 from types import ModuleType, SimpleNamespace
 
 import pytest
@@ -69,18 +70,15 @@ def smolagents(mp, world, body):
     return load(mp, world, "smolagents", "AsqavSmolagentsHook").wrap_tool(tool).forward()
 
 
-def letta(method):
-    def call(mp, world, body):
-        def real(_label, **_kwargs):
-            return body()
+def letta(method, mp, world, body):
+    def real(_label, **_kwargs):
+        return body()
 
-        blocks = SimpleNamespace(retrieve=real, update=real)
-        client = SimpleNamespace(agents=SimpleNamespace(blocks=blocks))
-        load(mp, world, "letta", "AsqavLettaHook").wrap_client(client)
-        extra = {"value": "v"} if method == "update" else {}
-        return getattr(blocks, method)("b", agent_id="a", **extra)
-
-    return call
+    blocks = SimpleNamespace(retrieve=real, update=real)
+    client = SimpleNamespace(agents=SimpleNamespace(blocks=blocks))
+    load(mp, world, "letta", "AsqavLettaHook").wrap_client(client)
+    extra = {"value": "v"} if method == "update" else {}
+    return getattr(blocks, method)("b", agent_id="a", **extra)
 
 
 def guardrail(method):
@@ -132,10 +130,10 @@ CALLERS = {
     "haystack": (haystack, "pipeline:process", None),
     "smolagents": (smolagents, "tool:end", "tool:error"),
     "smolagents start": (smolagents, "tool:start", "tool:start"),
-    "letta read": (letta("retrieve"), "memory:read.end", "memory:read.error"),
-    "letta read start": (letta("retrieve"), "memory:read", "memory:read"),
-    "letta write": (letta("update"), "memory:write.end", "memory:write.error"),
-    "letta write start": (letta("update"), "memory:write", "memory:write"),
+    "letta read": (partial(letta, "retrieve"), "memory:read.end", "memory:read.error"),
+    "letta read start": (partial(letta, "retrieve"), "memory:read", "memory:read"),
+    "letta write": (partial(letta, "update"), "memory:write.end", "memory:write.error"),
+    "letta write start": (partial(letta, "update"), "memory:write", "memory:write"),
     "guardrail input": (guardrail("run_input_guardrail"), "agent:input", None),
     "guardrail output": (guardrail("run_output_guardrail"), "agent:output", None),
     "trace start": (tracing("on_trace_start"), "trace:start", None),
