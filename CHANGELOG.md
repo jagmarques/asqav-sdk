@@ -13,6 +13,9 @@ Both language halves version together; tags are independent (`py-v*`, `ts-v*`).
 - **Only an exact boolean counts as yes or no.** Both clients refuse a verdict, approval, active or
   revoked field that is text, a number or missing. `preflight` no longer clears an action when a
   policy row is cut or names an unknown action; it reports `checks_complete` false.
+- **`preflight` reads policy rules as whole-text globs.** Both clients compared only the start of a
+  rule, so `*` at the start or in the middle, `?` and `[..]` had no effect. They now match like the
+  API, still ignore case, and a rule without a `*` matches only the equal action.
 
 ## [0.10.15] - 2026-12-09
 

@@ -23,6 +23,7 @@ import {
   validateContextSchema,
 } from "./schema.js";
 import { runDetectors } from "./detectors.js";
+import { globMatches } from "./ruleMatch.js";
 import { userAgentHeaders } from "./userAgent.js";
 import { deriveChainHash } from "./replay.js";
 import { resolveApiBase, resolveApiKey } from "./credentials.js";
@@ -2221,29 +2222,23 @@ const _DELETE_SQL_PREFIX = "data:delete:sql:";
 // side)
 const _DESTRUCTIVE_VERB_RE = /(?<![A-Za-z])(DELETE|DROP|TRUNCATE|ALTER|GRANT|REVOKE|REPLACE|COPY|UPSERT)(?![A-Za-z])/i;
 
-/**
- * Return match candidates for an action type, normalised (trim + lowercase) so
- * case variants cannot dodge the prefix check. A destructive SQL write also
- * yields a `data:delete:sql:` candidate
- */
+/** The action type, plus a `data:delete:sql:` form if destructive */
 function _actionCandidates(actionType: string): string[] {
-  const normalized = actionType.trim().toLowerCase();
-  if (!normalized.startsWith(_WRITE_SQL_PREFIX)) return [normalized];
-  const suffix = normalized.slice(_WRITE_SQL_PREFIX.length);
+  if (!actionType.startsWith(_WRITE_SQL_PREFIX)) return [actionType];
+  const suffix = actionType.slice(_WRITE_SQL_PREFIX.length);
   if (_DESTRUCTIVE_VERB_RE.test(suffix)) {
-    return [normalized, _DELETE_SQL_PREFIX + suffix];
+    return [actionType, _DELETE_SQL_PREFIX + suffix];
   }
-  return [normalized];
+  return [actionType];
 }
 
-// Case-insensitive end to end: pattern and candidates are both lowercased.
+// Compared as given, like the API, and again trimmed and lowercased
 function _matchesPattern(pattern: string, actionType: string): boolean {
-  const normPattern = pattern.trim().toLowerCase();
-  const prefix = normPattern.replace(/\*+$/, "");
-  for (const candidate of _actionCandidates(actionType)) {
-    if (normPattern === "*" || candidate.startsWith(prefix)) return true;
-  }
-  return false;
+  const folded = pattern.trim().toLowerCase();
+  return (
+    _actionCandidates(actionType).some((c) => globMatches(pattern, c)) ||
+    _actionCandidates(actionType.trim().toLowerCase()).some((c) => globMatches(folded, c))
+  );
 }
 
 const POLICY_ACTIONS: unknown[] = ["alert", "block", "block_and_alert", "suspend_agent"];

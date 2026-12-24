@@ -29,7 +29,7 @@ names | tests: test files named after the module.
 - `_mode.py` - Mode resolver for hash-only vs full-payload signing | tests: python/tests/test_mode_resolver.py typescript/tests/mode.test.ts
 - `_schema.py` - Dependency-free context-schema validator for ``Agent.sign`` | symbols: validate_context_schema normalize_context
 - `_sdk_constants.py` - Values the Python and TypeScript SDKs share, read from sdk_constants.json
-- `_sql_match.py` - Augment-match helper for destructive SQL action types | symbols: action_candidates matches_pattern
+- `_sql_match.py` - Policy rule match for preflight, read as the API reads it | symbols: action_candidates matches_pattern
 - `_useragent.py` - Shared User-Agent for every outbound HTTP call the SDK makes | tests: typescript/tests/userAgent.test.ts
 - `acceptor.py` - Acceptor-side admission control for an inbound peer receipt | symbols: AcceptorDecision check_peer_receipt encode_receipt_header AcceptorMiddleware | tests: python/tests/test_acceptor.py typescript/tests/acceptor.test.ts
 - `agt_receipts.py` - Asqav as an independent witness for Microsoft AGT receipts (asqav[agt]) | symbols: AgtSigningError AsqavLink supports_external_authorization AsqavAgtSigner verify_asqav_link | tests: python/tests/test_agt_receipts_e2e.py
@@ -74,7 +74,7 @@ names | tests: test files named after the module.
 - `_common.py` - Shared type variable, logger and value helpers for the client | symbols: generate_trace_id
 - `_compliance_receipt.py` - Offline checks of a compliance receipt | symbols: ComplianceReceiptVerification verify_compliance_receipt
 - `_delegations.py` - Delegation management | symbols: create_delegation list_delegations get_delegation revoke_delegation
-- `_errors.py` - Client exceptions and the messages they carry | symbols: AsqavError AuthenticationError RateLimitError APIError AsqavConnectionError AsqavValidationError AsqavResponseError require_field
+- `_errors.py` - Client exceptions and the messages they carry | symbols: AsqavError AuthenticationError RateLimitError APIError AsqavConnectionError AsqavValidationError AsqavResponseError require_object require_list require_bool optional_bool require_field
 - `_models.py` - Response objects returned by the client | symbols: AgentResponse TokenResponse BitcoinAnchor SignatureResponse SessionResponse SDTokenResponse CertificateResponse VerificationDetail ExecutionEvidence BitcoinAnchorStatus VerificationResponse SignedActionResponse SignatureDetail SigningSessionResponse ApprovalResponse (+9 more)
 - `_risk_rules.py` - Risk rule management | symbols: create_risk_rule list_risk_rules get_risk_rule update_risk_rule delete_risk_rule
 - `_sign_body.py` - Building and validating the body Agent.sign posts
@@ -169,6 +169,7 @@ names | tests: test files named after the module.
 - `jcs.ts` - JCS bytes the cloud signs and the chain hashes over; canonicalize.ts | symbols: canonicalJson toJsonSafeResult safeStringify | tests: python/tests/test_jcs.py typescript/tests/jcs.test.ts
 - `mode.ts` - Mode resolver for hash-only vs full-payload signing, mirroring | symbols: isAsqavCloudHost resolveMode | tests: python/tests/test_mode_resolver.py typescript/tests/mode.test.ts
 - `replay.ts` - Offline replay / chain verification for the IETF Compliance Receipts profile: | symbols: verifyChain deriveChainHash | tests: python/tests/test_replay.py python/tests/test_replay_ietf_chain.py typescript/tests/replay.test.ts
+- `ruleMatch.ts` - Policy rule globs, matched like Python's fnmatch | symbols: globMatches
 - `schema.ts` - Opt-in context-schema validator for agent.sign() | symbols: validateContextSchema normalizeContext ValidationError
 - `userAgent.ts` - Shared User-Agent for outbound SDK calls: the api.asqav.com edge 403s | symbols: userAgentHeaders | tests: typescript/tests/userAgent.test.ts
 
