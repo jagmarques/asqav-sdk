@@ -4,6 +4,7 @@ reuses verify_receipt. Nothing here reaches the network."""
 from __future__ import annotations
 
 import hashlib
+import json
 from typing import Any
 
 from asqav.verifier import verify_receipt as vr
@@ -270,7 +271,9 @@ def _index(envelopes: dict) -> tuple:
 
     # A malformed member groups with its equals; lists and objects do not hash.
 def _group_key(value):
-    return value if value is None or isinstance(value, str) else repr(value)
+    if value is None or isinstance(value, str):
+        return value
+    return ("json", json.dumps(value, sort_keys=True))
 
 
 def _duplicates(pairs) -> dict:

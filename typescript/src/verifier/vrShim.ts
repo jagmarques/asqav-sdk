@@ -1021,7 +1021,7 @@ function signedLabel(member: string): string {
 }
 
 /** Why a listed signature.kid cannot be relied on. */
-const KID_NOT_COVERED = "signature.kid is absent or unknown, and is not signed";
+const KID_NOT_COVERED = "signature.kid is missing or names no published key, and the signature does not cover it";
 
 function outerCopyNote(outcomes: CopyOutcome[], raw: Record<string, unknown>): readonly ["PASS" | "FAIL", string] {
   const bad = outcomes.filter(([, ok]) => ok === false).map(([m]) => m);

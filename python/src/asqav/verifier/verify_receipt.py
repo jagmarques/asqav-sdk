@@ -3321,19 +3321,22 @@ def _key_and_signature_rows(
         return rows, None, None, acknowledging_kid, {}
     _raw_sig = sig_obj.get("sig", "")
     carrier = _sig_carrier(_raw_sig)
+    verified_alg = alg or jwks_alg
     if carrier is None:
         sig = b""
         sig_res = ("FAIL", "signature string is not decodable base64")
     else:
         decoded = _strict_b64(_raw_sig)
         sig = decoded if decoded is not None else b""
-        sig_res = verify_signature(pk, msg, sig, alg or jwks_alg)
+        sig_res = verify_signature(pk, msg, sig, verified_alg)
     eff = (status, entry.get("kid"), key_issuer_of(entry), revoked_at_of(entry), pk, jwks_alg, entry.get("revocation_reason") if isinstance(entry, dict) else None)
     agent_note = ""
     if sig_res[0] != "PASS" and carrier is not None:
         sig_res, eff, agent_note = _agent_fallback_signature(
             jwks, payload, envelope, msg, sig, alg, jwks_alg, pk, sig_res, eff
         )
+        if sig_res[0] == "PASS":
+            verified_alg = eff[5] or alg or jwks_alg
     if sig_res[0] == "PASS" and carrier == "legacy":
         sig_res = (
             "PASS",
@@ -3356,7 +3359,11 @@ def _key_and_signature_rows(
     _succession = check_rotation_succession(entry, _verifying_key(rows, eff_pk), prior_jwks)
     if _succession is not None:
         rows = [("issuer_key", *_succession)] + rows[1:]
-    signer_names = {"kid": eff_kid, "issuer_id": eff_issuer}
+    signer_names = {
+        "kid": eff_kid or eff_issuer,
+        "issuer_id": eff_issuer,
+        "alg": eff_alg or verified_alg,
+    }
     return rows, eff_pk, eff_alg, bound_counterparty_kid(acknowledging_kid, eff_kid, eff_issuer), signer_names
 
 
@@ -3368,10 +3375,10 @@ def _verifying_key(rows, eff_pk):
 
 
 def _verified_signer(rows, eff_pk, eff_alg, signer_names) -> dict | None:
-    """Published names of the key the signature verified under, else None."""
+    """Verified names of the key the signature verified under, else None."""
     if _verifying_key(rows, eff_pk) is None:
         return None
-    return {**signer_names, "alg": eff_alg}
+    return {**signer_names, "alg": eff_alg or signer_names.get("alg")}
 
 
 def run(

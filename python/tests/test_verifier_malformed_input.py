@@ -16,7 +16,7 @@ import pytest
 from asqav import verify_receipt_offline
 from asqav.client import SignedActionResponse
 from asqav.counterparty import compute_counterparty_binding, verify_counterparty_binding
-from asqav.replay import _build_timeline
+from asqav.replay import FIRST_RECEIPT_SEED, _build_timeline, _canonical_hash, _verify_hash_chain
 from asqav.verifier import pack_verify, verify_receipt
 from asqav.verifier.oracle import runner
 
@@ -176,3 +176,89 @@ def test_pack_entries_with_a_list_as_predecessor_are_a_fork():
     entries = [{"payload": {"agent_id": "a", "previousReceiptHash": []}, "signature_id": {}}] * 2
     issues = _answer(pack_verify.chain_issues, entries, dict(enumerate(entries)), {})
     assert [len(issues[i]) for i in (0, 1)] == [2, 2]
+
+
+# NEGCTL: all whole-text payloads return [True, True, True]
+@pytest.mark.parametrize("broken", [0, 1, 2, None])
+def test_hash_chain_flags_record_without_canonical_form_and_successor(broken):
+    sigs = []
+    prev = FIRST_RECEIPT_SEED
+    for i in range(3):
+        sig = {
+            "signature_id": f"sid_{i}",
+            "action_type": "api:call",
+            "payload": {"text": "x"},
+            "signed_at": float(i),
+            "previousReceiptHash": prev,
+        }
+        prev = _canonical_hash(
+            {
+                "signature_id": sig["signature_id"],
+                "action_type": sig["action_type"],
+                "context": sig["payload"],
+                "timestamp": sig["signed_at"],
+                "previousReceiptHash": prev,
+            }
+        )
+        sigs.append(sig)
+    if broken is not None:
+        sigs[broken]["payload"] = {"text": LONE}
+    results = _answer(_verify_hash_chain, sigs)
+    if broken is None:
+        assert results == [True, True, True]
+    else:
+        assert results == [i < broken for i in range(3)]
+
+
+# NEGCTL: whole signed envelopes verify with compliance_chain_valid True
+@pytest.mark.parametrize("broken", [0, 1, 2, None])
+def test_envelope_without_a_hash_breaks_itself_and_its_successor(broken):
+    actions = [_action(i, {"text": "x"}) for i in range(3)]
+    envelopes = [
+        {
+            "payload": {"text": LONE if i == broken else "x", "seq": i},
+            "signature": {"alg": "Ed25519", "sig": "AA=="},
+        }
+        for i in range(3)
+    ]
+    timeline = _answer(
+        lambda: _build_timeline("a", "s", actions, signed_envelopes=envelopes)
+    )
+    if broken is None:
+        assert [s.chain_valid for s in timeline.steps] == [True, True, True]
+        assert [s.chain_error for s in timeline.steps] == [None, None, None]
+        assert timeline.chain_integrity is True
+        assert timeline.compliance_chain_valid is True
+        assert _answer(timeline.verify_chain) is True
+        assert timeline.compliance_chain_valid is True
+    else:
+        expected = [i not in (broken, broken + 1) for i in range(3)]
+        reason = (
+            f"record {broken} has no canonical form, "
+            "so its hash and the link to it cannot be checked"
+        )
+        for _ in range(2):
+            assert [s.chain_valid for s in timeline.steps] == expected
+            assert [s.chain_error for s in timeline.steps] == [
+                reason if i == broken else None for i in range(3)
+            ]
+            assert timeline.chain_integrity is False
+            assert timeline.compliance_chain_valid is False
+            assert _answer(timeline.verify_chain) is False
+
+
+def test_pack_group_key_keeps_mixed_wire_types_apart():
+    entries = [
+        {"payload": {"agent_id": "a", "previousReceiptHash": []}, "signature_id": 5},
+        {"payload": {"agent_id": "a", "previousReceiptHash": "[]"}, "signature_id": "5"},
+    ]
+    issues = _answer(pack_verify.chain_issues, entries, dict(enumerate(entries)), {})
+    assert issues == {}
+    # NEGCTL: two entries with identical integer signature_id still collide
+    same_id = [
+        {"payload": {"agent_id": "a", "previousReceiptHash": "h0"}, "signature_id": 5},
+        {"payload": {"agent_id": "a", "previousReceiptHash": "h1"}, "signature_id": 5},
+    ]
+    dup = _answer(pack_verify.chain_issues, same_id, dict(enumerate(same_id)), {})
+    assert sorted(dup) == [0, 1]
+    assert all("duplicate entry:" in dup[i][0] for i in (0, 1))

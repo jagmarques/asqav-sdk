@@ -147,7 +147,9 @@ def test_the_real_key_id_is_reported(name):
     doc, jwks = _signed()
     doc["signature"]["kid"] = doc["payload"]["issuer_id"] if name == "issuer" else name
     result = vr.run_structured(doc, jwks)
-    assert (result["kid"], result["alg"], _outer(result)["result"]) == ("key_one", "Ed25519", "PASS")
+    assert (result["kid"], result["alg"], _outer(result)["result"]) == (
+        "key_one", "Ed25519", "PASS",
+    )
 
 
 @pytest.mark.parametrize("claimed, published, verdict", [
@@ -202,3 +204,22 @@ def test_other_formats_list_a_member_no_signature_covers(name, path, note):
     axes = {a.axis: a for a in runner.verify_inputs(doc, None, None, None).axes}
     assert axes.get("outer_copies") is not None
     assert note in axes["outer_copies"].note.removeprefix("not signed, do not rely on: ").split(", ")
+
+
+def test_verified_signer_reports_verified_alg_and_issuer_when_entry_omits_optional_fields(capsys):
+    doc, jwks = _signed()
+    jwks["keys"][0].pop("alg")
+    result = vr.run_structured(doc, jwks)
+    assert (result["kid"], result["alg"], _outer(result)["result"]) == ("key_one", "Ed25519", "PASS")
+    vr.run(doc, jwks, None)
+    assert "signature.alg:   Ed25519\n" in capsys.readouterr().out
+    jwks["keys"][0].pop("kid")
+    doc["signature"]["kid"] = doc["payload"]["issuer_id"]
+    result_iss = vr.run_structured(doc, jwks)
+    assert (result_iss["kid"], result_iss["alg"], _outer(result_iss)["result"]) == (
+        doc["payload"]["issuer_id"], "Ed25519", "PASS",
+    )
+    # NEGCTL: an unverified receipt still reports None for kid and alg
+    doc["payload"]["action_id"] = "tampered"
+    bad = vr.run_structured(doc, jwks)
+    assert (bad["kid"], bad["alg"]) == (None, None)

@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-import os
 import re
-import shutil
-import subprocess
 import sys
 from pathlib import Path
 
@@ -54,19 +51,3 @@ def test_ci_yml_enforces_offline_uv_lock_check() -> None:
     text = CI_WORKFLOW.read_text(encoding="utf-8")
     assert "astral-sh/setup-uv@" in text, "ci.yml must install uv via pinned astral-sh/setup-uv"
     assert "uv lock --check --offline" in text, "ci.yml must run uv lock --check --offline"
-
-
-def test_uv_lock_check_offline_passes() -> None:
-    uv = shutil.which("uv")
-    if uv is None:
-        if os.environ.get("ASQAV_REQUIRE_UV") == "1":
-            pytest.fail("ASQAV_REQUIRE_UV=1 set but uv binary not found on PATH")
-        pytest.skip("uv binary not installed in this matrix job (enforced by ci.yml uv-lock-check)")
-    proc = subprocess.run(
-        [uv, "lock", "--check", "--offline"],
-        cwd=PYTHON_DIR,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert proc.returncode == 0, proc.stdout + proc.stderr
