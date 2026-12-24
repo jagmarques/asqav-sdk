@@ -51,6 +51,7 @@ def test_verifier_build_requirements_fully_pinned_and_hashed() -> None:
 
 
 def test_negctl_pip_install_without_require_hashes_fails() -> None:
+    # NEGCTL: a pip install line without --require-hashes is refused by name
     good = WORKFLOW.read_text(encoding="utf-8")
     bad = good.replace("--require-hashes", "")
     assert bad != good
@@ -59,6 +60,7 @@ def test_negctl_pip_install_without_require_hashes_fails() -> None:
 
 
 def test_negctl_uv_export_without_no_emit_project_fails() -> None:
+    # NEGCTL: an export that emits the project itself is refused by name
     good = WORKFLOW.read_text(encoding="utf-8")
     bad = good.replace("--no-emit-project", "")
     assert bad != good
@@ -67,6 +69,7 @@ def test_negctl_uv_export_without_no_emit_project_fails() -> None:
 
 
 def test_negctl_missing_sha256sums_or_attestation_fails() -> None:
+    # NEGCTL: a release without checksums or without attestation is refused by name
     good = WORKFLOW.read_text(encoding="utf-8")
     no_sums = good.replace("SHA256SUMS", "NONE")
     assert no_sums != good
@@ -79,6 +82,7 @@ def test_negctl_missing_sha256sums_or_attestation_fails() -> None:
 
 
 def test_negctl_missing_sdk_constants_add_data_fails() -> None:
+    # NEGCTL: a build that leaves sdk_constants.json out is refused by name
     good = WORKFLOW.read_text(encoding="utf-8")
     bad = good.replace("--add-data python/src/asqav/sdk_constants.json:asqav", "")
     assert bad != good

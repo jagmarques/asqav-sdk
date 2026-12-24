@@ -128,11 +128,13 @@ class TestAgentsMdVersionFiles(unittest.TestCase):
         )
 
     def test_negctl_missing_agents_md_fails(self) -> None:
+        # NEGCTL: a repository without AGENTS.md is refused
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaisesRegex(AssertionError, "AGENTS.md must exist"):
                 check_agents_md_and_versions(Path(tmp))
 
     def test_negctl_mismatched_version_fails(self) -> None:
+        # NEGCTL: one package file with another version is refused
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             _copy_governed_fixture(tmp_path)
@@ -161,6 +163,7 @@ class TestAgentsMdVersionFiles(unittest.TestCase):
             check_agents_md_and_versions(tmp_path)
 
     def test_negctl_mismatched_changelog_version_fails(self) -> None:
+        # NEGCTL: a changelog whose top release has another version is refused
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             _copy_governed_fixture(tmp_path)
@@ -180,6 +183,7 @@ class TestAgentsMdVersionFiles(unittest.TestCase):
                 check_agents_md_and_versions(tmp_path)
 
     def test_negctl_changelog_unreleased_with_drifted_release_fails(self) -> None:
+        # NEGCTL: an Unreleased heading does not hide a release with another version
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             _copy_governed_fixture(tmp_path)

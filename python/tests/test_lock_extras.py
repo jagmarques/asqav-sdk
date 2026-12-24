@@ -6,14 +6,15 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
-try:
-    import tomllib
-except ModuleNotFoundError:
-    import tomli as tomllib  # type: ignore[no-redef]
-
 import pytest
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib
 
 ROOT = Path(__file__).resolve().parents[2]
 PYTHON_DIR = ROOT / "python"
@@ -41,6 +42,7 @@ def test_uv_lock_covers_all_declared_non_empty_extras() -> None:
 
 
 def test_negctl_removed_extra_fails_lock_completeness() -> None:
+    # NEGCTL: a lock that lost one declared extra is refused, naming that extra
     lock_text = (PYTHON_DIR / "uv.lock").read_text(encoding="utf-8")
     tampered = re.sub(r"extra == 'crewai'", "extra == 'removed'", lock_text)
     assert tampered != lock_text
