@@ -51,28 +51,36 @@ def test_verifier_build_requirements_fully_pinned_and_hashed() -> None:
 
 
 def test_negctl_pip_install_without_require_hashes_fails() -> None:
-    bad = WORKFLOW.read_text(encoding="utf-8").replace("--require-hashes", "")
+    good = WORKFLOW.read_text(encoding="utf-8")
+    bad = good.replace("--require-hashes", "")
+    assert bad != good
     with pytest.raises(AssertionError, match="--require-hashes"):
         assert_verifier_workflow_hardened(bad)
 
 
 def test_negctl_uv_export_without_no_emit_project_fails() -> None:
-    bad = WORKFLOW.read_text(encoding="utf-8").replace("--no-emit-project", "")
+    good = WORKFLOW.read_text(encoding="utf-8")
+    bad = good.replace("--no-emit-project", "")
+    assert bad != good
     with pytest.raises(AssertionError, match="--no-emit-project"):
         assert_verifier_workflow_hardened(bad)
 
 
 def test_negctl_missing_sha256sums_or_attestation_fails() -> None:
     good = WORKFLOW.read_text(encoding="utf-8")
+    no_sums = good.replace("SHA256SUMS", "NONE")
+    assert no_sums != good
     with pytest.raises(AssertionError, match="SHA256SUMS"):
-        assert_verifier_workflow_hardened(good.replace("SHA256SUMS", "NONE"))
+        assert_verifier_workflow_hardened(no_sums)
+    no_attest = good.replace("actions/attest-build-provenance@", "actions/noop@")
+    assert no_attest != good
     with pytest.raises(AssertionError, match="attest-build-provenance"):
-        assert_verifier_workflow_hardened(good.replace("actions/attest-build-provenance@", "actions/noop@"))
+        assert_verifier_workflow_hardened(no_attest)
 
 
 def test_negctl_missing_sdk_constants_add_data_fails() -> None:
-    bad = WORKFLOW.read_text(encoding="utf-8").replace(
-        "--add-data python/src/asqav/sdk_constants.json:asqav", ""
-    )
+    good = WORKFLOW.read_text(encoding="utf-8")
+    bad = good.replace("--add-data python/src/asqav/sdk_constants.json:asqav", "")
+    assert bad != good
     with pytest.raises(AssertionError, match="sdk_constants.json"):
         assert_verifier_workflow_hardened(bad)

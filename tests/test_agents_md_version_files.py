@@ -55,9 +55,15 @@ def read_versions(repo_root: Path, paths: list[str]) -> dict[str, str]:
             assert m, f"SDK_VERSION not found in {rel}"
             versions[rel] = m.group(1)
         elif rel == "CHANGELOG.md":
-            m = re.search(r"^## \[([^]]+)\]", content, re.M)
-            assert m, f"top release heading not found in {rel}"
-            versions[rel] = m.group(1)
+            release_ver = None
+            for m in re.finditer(r"^## \[([^]]+)\]", content, re.M):
+                candidate = m.group(1).strip()
+                if candidate.lower() == "unreleased":
+                    continue
+                release_ver = candidate
+                break
+            assert release_ver, f"top release heading not found in {rel}"
+            versions[rel] = release_ver
         else:
             raise AssertionError(f"unhandled governed file in read_versions: {rel}")
     return versions
@@ -103,8 +109,23 @@ class TestAgentsMdVersionFiles(unittest.TestCase):
 
     def test_ci_yml_runs_agents_md_version_files(self) -> None:
         text = CI_WORKFLOW.read_text(encoding="utf-8")
-        assert "test_agents_md_version_files.py" in text, "ci.yml must run test_agents_md_version_files.py"
-        assert "agents-md-parity" in text, "ci.yml must define and gate agents-md-parity in ci-ok"
+        job_match = re.search(
+            r"(?ms)^  agents-md-parity:\n(.*?)(?=^  [A-Za-z0-9_-]+:|\Z)",
+            text,
+        )
+        assert job_match, "ci.yml must define top-level job agents-md-parity"
+        assert "python -m unittest discover -s tests -p test_agents_md_version_files.py" in job_match.group(1), (
+            "agents-md-parity job must execute test_agents_md_version_files.py"
+        )
+        ci_ok_match = re.search(r"(?ms)^  ci-ok:\n(.*?)\Z", text)
+        assert ci_ok_match, "ci.yml must define ci-ok gate"
+        ci_ok_block = ci_ok_match.group(1)
+        assert re.search(r"needs:\s*\[[^\]]*\bagents-md-parity\b[^\]]*\]", ci_ok_block), (
+            "ci-ok needs list must include agents-md-parity"
+        )
+        assert "agents-md-parity always ${{ needs.agents-md-parity.result }}" in ci_ok_block, (
+            "ci-ok RESULTS table must gate agents-md-parity as always"
+        )
 
     def test_negctl_missing_agents_md_fails(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -122,14 +143,57 @@ class TestAgentsMdVersionFiles(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, "version mismatch"):
                 check_agents_md_and_versions(tmp_path)
 
+    def test_changelog_with_unreleased_section_matches_top_release(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            _copy_governed_fixture(tmp_path)
+            changelog = tmp_path / "CHANGELOG.md"
+            original = changelog.read_text(encoding="utf-8")
+            with_unreleased, count = re.subn(
+                r"^(## \[)",
+                "## [Unreleased]\n\n### Added\n- Pending change\n\n\\1",
+                original,
+                count=1,
+                flags=re.M,
+            )
+            assert count == 1, "expected a release heading in CHANGELOG.md"
+            changelog.write_text(with_unreleased, encoding="utf-8")
+            check_agents_md_and_versions(tmp_path)
+
     def test_negctl_mismatched_changelog_version_fails(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             _copy_governed_fixture(tmp_path)
             changelog = tmp_path / "CHANGELOG.md"
             original = changelog.read_text(encoding="utf-8")
-            drifted, count = re.subn(r"^## \[[^]]+\]", "## [9.9.9-drift]", original, count=1, flags=re.M)
+            drifted, count = re.subn(
+                r"^## \[(?![Uu]nreleased\])[^]]+\]",
+                "## [9.9.9-drift]",
+                original,
+                count=1,
+                flags=re.M,
+            )
             assert count == 1, "expected a top release heading in CHANGELOG.md"
+            assert drifted != original
+            changelog.write_text(drifted, encoding="utf-8")
+            with self.assertRaisesRegex(AssertionError, "version mismatch"):
+                check_agents_md_and_versions(tmp_path)
+
+    def test_negctl_changelog_unreleased_with_drifted_release_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            _copy_governed_fixture(tmp_path)
+            changelog = tmp_path / "CHANGELOG.md"
+            original = changelog.read_text(encoding="utf-8")
+            drifted, count = re.subn(
+                r"^## \[(?![Uu]nreleased\])[^]]+\]",
+                "## [Unreleased]\n\n### Added\n- Pending change\n\n## [9.9.9-drift]",
+                original,
+                count=1,
+                flags=re.M,
+            )
+            assert count == 1, "expected a top release heading in CHANGELOG.md"
+            assert drifted != original
             changelog.write_text(drifted, encoding="utf-8")
             with self.assertRaisesRegex(AssertionError, "version mismatch"):
                 check_agents_md_and_versions(tmp_path)
