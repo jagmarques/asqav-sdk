@@ -525,19 +525,28 @@ Emit the extended form (`2026-06-19T00:00:00+00:00`) and both halves agree exact
 
 ## Check the verifiers themselves
 
-`conformance/run_all.py` shows, on your own machine and without an account, which
-receipt kinds each offline verifier accepts, and then feeds every verifier
-changed records that it must refuse:
+`tools/conformance_run_all.py` shows, on your own machine and without an account,
+which receipt kinds the three offline verifiers in this repository accept, and then
+feeds each of them changed records that it must refuse. It does not cover the cloud
+verifier or the released binary.
 
 ```bash
 pip install dilithium-py cryptography
 (cd typescript && npm ci && npm run build)
-python conformance/run_all.py --kinds all --mutations 10000
+python tools/conformance_run_all.py --kinds all --mutations 10000
 ```
 
-The table prints one row per kind. `unverified` on a genuine receipt is a gap,
-and the exit code stays 1 while a gap is open. A changed record is counted only
-for a verifier that accepts the genuine one.
+The table prints one row per kind. `unanchored` means that the signature and the
+other checks passed but no time anchor is proven, so that verifier does not call the
+record verified. `unchecked` means that no check failed but one was skipped, so the
+record is neither accepted nor refused. `no-key` means that no usable key was found
+for the record, so its signature was not checked; a change to the key name ends there
+and is counted apart. Expiry never changes a verdict.
+
+A genuine receipt that a verifier does not accept is a gap. Today 10 of the 54 cells
+are open gaps, so the command exits 1 until they are closed; exit 2 means nothing was measured. A changed record is
+counted only for a verifier that accepts the genuine one, and a changed record that
+is not clearly refused is printed as a finding.
 
 ## JWKS endpoint
 

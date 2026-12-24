@@ -1,18 +1,22 @@
 # Copyright 2026 Asqav
 # SPDX-License-Identifier: Apache-2.0
-"""Receipt kinds against offline verifiers, driven by conformance/run_all.py."""
+"""Receipt kinds against offline verifiers, tools/conformance_run_all.py."""
 from __future__ import annotations
 
 import importlib.util
 import json
+import os
+import shutil
 import socket
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 _ROOT = Path(__file__).resolve().parents[2]
-_TOOL = _ROOT / "conformance" / "run_all.py"
+_TOOL = _ROOT / "tools" / "conformance_run_all.py"
+_DOCS = _ROOT / "docs" / "offline-verification.md"
 _CORPUS = _ROOT / "verifier" / "conformance-vectors"
 
 FOREIGN = ("acta", "aerf", "agentreceipts", "authproof", "pipelock-evidence-v2", "w3c-vc")
@@ -49,7 +53,7 @@ def no_network(monkeypatch):
 
 
 def _load():
-    assert _TOOL.is_file(), "conformance/run_all.py does not exist"
+    assert _TOOL.is_file(), "tools/conformance_run_all.py does not exist"
     spec = importlib.util.spec_from_file_location("conformance_run_all", _TOOL)
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
@@ -91,7 +95,11 @@ def test_verifier_accepts_a_genuine_receipt_of_the_kind(kind, verifier) -> None:
     one = tool.load_kinds(kind)[0]
     # The single-file verifier withholds "verified" until a time anchor is proven.
     want = "unanchored" if verifier == "python-standalone" else "verified"
-    assert tool.VERIFIERS[verifier]([json.dumps(one.receipt)], one.keys) == [want]
+    got = tool.VERIFIERS[verifier]([json.dumps(one.receipt)], one.keys)
+    # A gap that turns into a crash must not hide behind the expected failure.
+    if got[0] not in (want, "unverified", "unchecked", "no-key"):
+        pytest.fail(f"{kind} by {verifier}: {got[0]}")
+    assert got == [want]
 
 
 @pytest.mark.parametrize("verifier", VERIFIER_NAMES)
@@ -132,7 +140,7 @@ def test_control_a_crash_on_a_changed_record_is_reported(monkeypatch, capsys) ->
     genuine = tool.load_kinds("protectmcp:decision")[0].receipt
     _only(tool, monkeypatch, brittle=lambda texts, keys: tool._python_verdicts(brittle, texts))
     assert tool.main(["--kinds", "protectmcp:decision", "--mutations", "5"]) == 1
-    assert "0 accepted, 5 crashes" in capsys.readouterr().out
+    assert "0 accepted, 0 unchecked, 0 no-key, 5 crashes" in capsys.readouterr().out
 
 
 def test_clean_run_exits_zero_and_records_are_distinct(monkeypatch) -> None:
@@ -154,7 +162,7 @@ def test_clean_run_exits_zero_and_records_are_distinct(monkeypatch) -> None:
 def test_a_missing_verifier_is_not_measured_rather_than_passed(monkeypatch, tmp_path, capsys) -> None:
     tool = _load()
     monkeypatch.setattr(tool, "TS_DIST", tmp_path / "absent.js")
-    assert tool.main(["--mutations", "0"]) == 2
+    assert tool.main(["--mutations", "18"]) == 2
     err = capsys.readouterr().err
     assert "not measured" in err
     assert "missing: npm ci && npm run build" in err
@@ -162,5 +170,191 @@ def test_a_missing_verifier_is_not_measured_rather_than_passed(monkeypatch, tmp_
 
 def test_an_unknown_kind_is_refused() -> None:
     tool = _load()
-    with pytest.raises(SystemExit, match="unknown kind 'nope'"):
+    with pytest.raises(ValueError, match="unknown kind 'nope'"):
         tool.load_kinds("nope")
+
+
+# === a skipped check is not a refusal ===
+
+
+def test_control_a_signature_blind_standalone_verifier_is_caught_on_the_chain_member(monkeypatch) -> None:
+    tool = _load()
+    kind = tool.load_kinds("protectmcp:decision")[0]
+    changed = json.loads(json.dumps(kind.receipt))
+    changed["payload"]["previousReceiptHash"] = "1" + "0" * 63
+    texts = [json.dumps(changed)]
+    assert tool.python_standalone(texts, kind.keys) == ["unverified"]
+    monkeypatch.setattr(tool.standalone, "verify_signature", lambda *_a: ("PASS", "forced"))
+    assert tool.python_standalone(texts, kind.keys) == ["unchecked"]
+    _only(tool, monkeypatch, standalone=tool.python_standalone)
+    monkeypatch.setattr(tool, "change", lambda _kind, _rng: changed)
+    findings = tool.run([kind], 1, seed=0)
+    assert [(f["kind"], f["verdict"]) for f in findings] == [("protectmcp:decision", "unchecked")]
+
+
+def test_a_skip_only_oracle_result_is_unchecked(monkeypatch) -> None:
+    tool = _load()
+    axes = [SimpleNamespace(axis="signature", result="PASS"), SimpleNamespace(axis="extra", result="SKIPPED")]
+    result = SimpleNamespace(verdict="unverified", axes=axes)
+    monkeypatch.setattr(tool.runner, "verify_inputs", lambda *_a: result)
+    assert tool.python_oracle(["{}"], None) == ["unchecked"]
+    axes[0].result = "FAIL"
+    assert tool.python_oracle(["{}"], None) == ["unverified"]
+
+
+def _stub_dist(tool, monkeypatch, tmp_path, verify: str) -> None:
+    if shutil.which("node") is None:
+        pytest.skip("node is not installed")
+    stub = tmp_path / "index.js"
+    stub.write_text(f"module.exports = {{ADAPTERS: [], parseJsonPreservingFloats: JSON.parse, verify: {verify}}};")
+    monkeypatch.setattr(tool, "TS_DIST", stub)
+
+
+def test_a_skip_only_typescript_result_is_unchecked(monkeypatch, tmp_path) -> None:
+    tool = _load()
+    _stub_dist(tool, monkeypatch, tmp_path, """(r) => ({verdict: 'unverified', axes: [
+        {axis: 'signature', result: r.s}, {axis: 'extra', result: 'SKIPPED'}]})""")
+    assert tool.typescript(['{"s": "PASS"}', '{"s": "FAIL"}'], None) == ["unchecked", "unverified"]
+
+
+def test_a_changed_key_name_is_counted_apart_from_a_refusal(monkeypatch, capsys) -> None:
+    tool = _load()
+    kind = tool.load_kinds("aerf")[0]
+    changed = json.loads(json.dumps(kind.receipt))
+    changed["key_id"] = "0" * len(changed["key_id"])
+    assert tool.python_oracle([json.dumps(changed)], kind.keys) == ["no-key"]
+    _only(tool, monkeypatch, oracle=tool.python_oracle)
+    monkeypatch.setattr(tool, "change", lambda _kind, _rng: changed)
+    assert tool.main(["--kinds", "aerf", "--mutations", "1"]) == 0
+    assert "0 accepted, 0 unchecked, 1 no-key, 0 crashes" in capsys.readouterr().out
+
+
+def test_expiry_is_no_refusal_and_no_open_check(monkeypatch) -> None:
+    tool = _load()
+    axes: list[dict] = []
+    monkeypatch.setattr(tool.standalone, "run_structured", lambda *_a: {"verdict": "unverified", "axes": axes})
+    axes[:] = [{"name": "expiry", "result": "FAIL"}, {"name": "anchors", "result": "SKIPPED"}]
+    assert tool.python_standalone(["{}"], None) == ["unanchored"]
+    axes[1]["name"] = "chain"
+    assert tool.python_standalone(["{}"], None) == ["unchecked"]
+
+
+# === exit codes, words and counts ===
+
+
+def test_only_known_words_are_accepted() -> None:
+    tool = _load()
+    assert [tool.is_accepted(w) for w in ("verified", "verified_keyed", "unanchored")] == [True] * 3
+    assert [tool.is_accepted(w) for w in ("verified_xyz", "unchecked", "unverified", "")] == [False] * 4
+
+
+@pytest.mark.parametrize("count", ["0", "17"])
+def test_a_run_that_leaves_a_kind_untried_is_not_measured(monkeypatch, capsys, count) -> None:
+    tool = _load()
+    _only(tool, monkeypatch, exact=lambda texts, keys: ["verified" if len(texts) == 1 else "unverified"] * len(texts))
+    assert tool.main(["--mutations", count]) == 2
+    assert "leaves some of 18 kinds untried" in capsys.readouterr().err
+
+
+def _raise(exc):
+    raise exc
+
+
+@pytest.mark.parametrize("verify", [
+    lambda texts, keys: _raise(json.JSONDecodeError("bad", "", 0)),
+    lambda texts, keys: _raise(FileNotFoundError("vector")),
+    lambda texts, keys: ["verified"],
+], ids=["bad-json", "missing-file", "short-answer"])
+def test_an_error_in_the_run_exits_two_not_one(monkeypatch, capsys, verify) -> None:
+    tool = _load()
+    _only(tool, monkeypatch, broken=verify)
+    try:
+        code = tool.main(["--mutations", "91"])
+    except Exception as exc:
+        pytest.fail(f"uncaught {type(exc).__name__}, which exits 1")
+    assert code == 2
+    assert "not measured" in capsys.readouterr().err
+
+
+def test_an_unknown_kind_exits_two(monkeypatch, capsys) -> None:
+    tool = _load()
+    _only(tool, monkeypatch)
+    try:
+        code = tool.main(["--kinds", "nope"])
+    except SystemExit as exc:
+        pytest.fail(f"SystemExit with a text, which exits 1: {exc}")
+    assert code == 2
+    assert "unknown kind 'nope'" in capsys.readouterr().err
+
+
+def test_a_hanging_node_is_not_measured(monkeypatch, tmp_path, capsys) -> None:
+    tool = _load()
+    _stub_dist(tool, monkeypatch, tmp_path, """() => {
+        const end = Date.now() + 5000; while (Date.now() < end);
+        return {verdict: 'verified', axes: []}; }""")
+    _only(tool, monkeypatch, typescript=tool.typescript)
+    monkeypatch.setattr(tool, "NODE_TIMEOUT", 0.5, raising=False)
+    assert tool.main(["--kinds", "protectmcp:decision", "--mutations", "1"]) == 2
+    assert "TimeoutExpired" in capsys.readouterr().err
+
+
+def test_a_dist_older_than_its_sources_is_not_measured(monkeypatch, tmp_path) -> None:
+    tool = _load()
+    source, dist = tmp_path / "src" / "a.ts", tmp_path / "index.js"
+    source.parent.mkdir()
+    source.write_text("")
+    dist.write_text("")
+    monkeypatch.setattr(tool, "TS_SOURCE", source.parent, raising=False)
+    monkeypatch.setattr(tool, "TS_DIST", dist)
+    os.utime(source, (1000, 1000))
+    os.utime(dist, (2000, 2000))
+    assert not any("dist" in m for m in tool.missing_tools())
+    os.utime(source, (3000, 3000))
+    assert any("sources are newer than dist" in m for m in tool.missing_tools())
+
+
+def test_the_report_explains_its_words_and_counts_each_kind(monkeypatch, capsys) -> None:
+    tool = _load()
+    acta = json.dumps(tool.load_kinds("acta")[0].receipt, ensure_ascii=False)
+    _only(tool, monkeypatch, picky=lambda texts, keys: [
+        "unverified" if t == acta or len(texts) > 1 else "verified" for t in texts])
+    assert tool.main(["--kinds", "acta,protectmcp:decision,w3c-vc", "--mutations", "31", "--seed", "5"]) == 1
+    out = capsys.readouterr().out
+    assert "unanchored = " in out and "no time anchor is proven" in out
+    assert "no-key = " in out and "unchecked = " in out and "A gap is " in out and "Expiry never changes a verdict" in out
+    assert "| acta | unverified | 0 |" in out
+    assert "| protectmcp:decision | verified | 10 |" in out
+    assert "20 distinct of 31 asked" in out
+    assert "no changed record tried, no verifier accepts the genuine one: acta" in out
+    assert "seed: 5" in out
+    assert "proven by every" not in out
+
+
+def test_help_explains_unanchored(capsys) -> None:
+    tool = _load()
+    with pytest.raises(SystemExit):
+        tool.main(["--help"])
+    assert "unanchored = " in capsys.readouterr().out
+
+
+def test_the_docs_name_the_command_its_words_and_the_open_gaps() -> None:
+    text = " ".join(_DOCS.read_text(encoding="utf-8").split())
+    assert "python tools/conformance_run_all.py --kinds all" in text
+    assert "`unanchored` means" in text and "`unchecked` means" in text and "`no-key` means" in text
+    cells = len(KIND_NAMES) * len(VERIFIER_NAMES)
+    assert f"{len(KNOWN_GAPS)} of the {cells} cells are open gaps" in text
+
+
+def test_signed_proof_members_of_w3c_vc_are_changed_too() -> None:
+    tool = _load()
+    kind = tool.load_kinds("w3c-vc")[0]
+    signed = {p[1] for p in kind.signed_paths if p[0] == "proof"}
+    assert signed == set(kind.receipt["proof"]) - {"proofValue"}
+
+
+def test_ci_runs_this_test_when_the_tool_or_its_inputs_change() -> None:
+    text = (_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    python_filter = text.split("            python:\n", 1)[1].split("            typescript:\n", 1)[0]
+    for path in ("tools/conformance_run_all.py", "verifier/registry/**",
+                 "verifier/conformance-vectors/**", "typescript/src/verifier/**"):
+        assert f"- '{path}'" in python_filter, path
