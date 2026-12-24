@@ -1,0 +1,102 @@
+"""Verify tracked AGENTS.md release rules and version-file parity (asqav/1243)."""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+AGENTS_MD = ROOT / "AGENTS.md"
+
+EXPECTED_FILES = (
+    "typescript/package.json",
+    "python/pyproject.toml",
+    "python/src/asqav/__init__.py",
+    "typescript/src/userAgent.ts",
+    "CHANGELOG.md",
+)
+
+FORBIDDEN_MONTHS = (
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+)
+
+
+def parse_governed_paths(text: str) -> list[str]:
+    return [
+        p for p in re.findall(r"`([A-Za-z0-9_./-]+)`", text)
+        if p in EXPECTED_FILES
+    ]
+
+
+def read_versions(repo_root: Path, paths: list[str]) -> dict[str, str]:
+    versions: dict[str, str] = {}
+    for rel in paths:
+        full = repo_root / rel
+        assert full.is_file(), f"governed file missing: {rel}"
+        content = full.read_text(encoding="utf-8")
+        if rel == "typescript/package.json":
+            versions[rel] = json.loads(content)["version"]
+        elif rel == "python/pyproject.toml":
+            m = re.search(r'^version\s*=\s*"([^"]+)"', content, re.M)
+            assert m, f"version not found in {rel}"
+            versions[rel] = m.group(1)
+        elif rel == "python/src/asqav/__init__.py":
+            m = re.search(r'^__version__\s*=\s*"([^"]+)"', content, re.M)
+            assert m, f"__version__ not found in {rel}"
+            versions[rel] = m.group(1)
+        elif rel == "typescript/src/userAgent.ts":
+            m = re.search(r'export const SDK_VERSION\s*=\s*"([^"]+)"', content)
+            assert m, f"SDK_VERSION not found in {rel}"
+            versions[rel] = m.group(1)
+    return versions
+
+
+def check_agents_md_and_versions(repo_root: Path) -> None:
+    agents = repo_root / "AGENTS.md"
+    assert agents.is_file(), "AGENTS.md must exist at repo root"
+    text = agents.read_text(encoding="utf-8")
+    lines = text.splitlines()
+    assert len(lines) <= 40, f"AGENTS.md exceeds 40 lines ({len(lines)})"
+    for banned in ("Muse", "LEAD", *FORBIDDEN_MONTHS):
+        assert banned not in text, f"AGENTS.md must not contain {banned!r}"
+    assert "CONTRIBUTING.md" in text
+    paths = parse_governed_paths(text)
+    assert set(paths) == set(EXPECTED_FILES), f"missing governed paths: {set(EXPECTED_FILES) - set(paths)}"
+    versions = read_versions(repo_root, paths)
+    assert len(set(versions.values())) == 1, f"version mismatch across governed files: {versions}"
+
+
+def test_governed_files_exist_and_agree() -> None:
+    tracked = subprocess.run(
+        ["git", "ls-files", "AGENTS.md"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert tracked.stdout.strip() == "AGENTS.md", "AGENTS.md must be tracked in git"
+    check_agents_md_and_versions(ROOT)
+
+
+def test_negctl_missing_agents_md_fails(tmp_path: Path) -> None:
+    with pytest.raises(AssertionError, match="AGENTS.md must exist"):
+        check_agents_md_and_versions(tmp_path)
+
+
+def test_negctl_mismatched_version_fails(tmp_path: Path) -> None:
+    (tmp_path / "AGENTS.md").write_text(AGENTS_MD.read_text(encoding="utf-8"), encoding="utf-8")
+    for rel in EXPECTED_FILES:
+        dst = tmp_path / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_text((ROOT / rel).read_text(encoding="utf-8"), encoding="utf-8")
+    pkg = tmp_path / "typescript/package.json"
+    data = json.loads(pkg.read_text(encoding="utf-8"))
+    data["version"] = "9.9.9-drift"
+    pkg.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(AssertionError, match="version mismatch"):
+        check_agents_md_and_versions(tmp_path)
