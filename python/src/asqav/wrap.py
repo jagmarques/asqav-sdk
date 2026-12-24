@@ -1,5 +1,5 @@
-"""asqav wrap: sign every MCP tool call that crosses a stdio pipe, offline.
-A call is signed into a local hash chain before it is passed on."""
+"""asqav wrap: sign MCP tool calls on a stdio pipe before they are passed on.
+A line that parsers may read differently is passed on, signed as unread."""
 
 from __future__ import annotations
 
@@ -66,9 +66,9 @@ class Chain:
     """Append-only receipt file that is complete JSON after every receipt."""
 
     def __init__(self, path: Path, priv: Any, agent_id: str) -> None:
-        self._priv, self._agent_id = priv, agent_id
+        self._path, self._priv, self._agent_id = path, priv, agent_id
         self._lock = threading.Lock()
-        self._prev, self._end = _SEED, 0
+        self._prev, self._end, self._size, self._ended = _SEED, 0, 0, False
         self.counts = {_TOOL_CALL: 0, _UNREAD: 0, _END: 0}
         flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
         if fcntl is None:
@@ -95,11 +95,14 @@ class Chain:
             why = "; ".join(report["problems"][:1]) or "unexpected end of file"
             raise ChainError(f"{path} is not a chain of this key: {why}")
         self._prev = _payload_hash(doc["receipts"][-1]["payload"])
-        self._end = len(raw) - len(_TRAILER)
+        self._end, self._size = len(raw) - len(_TRAILER), len(raw)
 
     def append(self, event: str, name: str, context: dict[str, Any]) -> None:
         """Sign one receipt and write it; raises when it is not in the file."""
         with self._lock:
+            if self._ended:
+                raise OSError("the run has ended")
+            self._ended = event == _END
             receipt, jwks = local._sign_local_receipt(
                 self._agent_id,
                 name,
@@ -118,7 +121,15 @@ class Chain:
             self._end += len(body)
             self.counts[event] += 1
 
+    def _check_file(self) -> None:
+        """Raise when the path no longer names the file as it was left."""
+        opened = os.fstat(self._fd)
+        same = os.path.samestat(os.stat(self._path), opened)
+        if not same or opened.st_size != self._size:
+            raise OSError(f"{self._path} was replaced or changed during the run")
+
     def _write(self, data: bytes) -> None:
+        self._check_file()
         try:
             self._write_at_end(data)
         except OSError:
@@ -127,6 +138,8 @@ class Chain:
             if self._end:
                 self._write_at_end(_TRAILER)
             raise
+        finally:
+            self._size = os.fstat(self._fd).st_size
 
     def _write_at_end(self, data: bytes) -> None:
         os.lseek(self._fd, self._end, os.SEEK_SET)
@@ -154,6 +167,9 @@ def _no_constant(literal: str) -> Any:
 def read_calls(line: bytes) -> tuple[list[tuple[str, Any]], list[Any]]:
     """Return the tool calls of one line and the ids that expect an answer.
     ValueError or RecursionError means that parsers may disagree on the line."""
+    if b"\r" in line.removesuffix(b"\n").removesuffix(b"\r"):
+        # JSON allows a CR between tokens, but some readers end the line there.
+        raise ValueError("a CR inside the line")
     doc = json.loads(
         line.decode("utf-8"),
         object_pairs_hook=reject_duplicate_members,
@@ -162,9 +178,11 @@ def read_calls(line: bytes) -> tuple[list[tuple[str, Any]], list[Any]]:
     calls, ids = [], []
     for message in doc if isinstance(doc, list) else [doc]:
         if not isinstance(message, dict):
-            continue
+            raise ValueError("a message that is not an object")
         method, request_id = _member(message, "method"), _member(message, "id")
         if method is not None and request_id is not None:
+            if not isinstance(request_id, (str, int)):
+                raise ValueError("an id that is neither a string nor an integer")
             ids.append(request_id)
         if method == "tools/call":
             params = _member(message, "params")
@@ -265,21 +283,30 @@ def _relay(command: list[str], chain: Chain, session: str) -> int:
     child.stdin.close()
 
     def inbound() -> None:
-        _pump(0, to_child, to_parent, chain, {"session": session, "direction": "to_command"})
-        to_child.close()
+        try:
+            _pump(0, to_child, to_parent, chain, {"session": session, "direction": "to_command"})
+        finally:
+            to_child.close()
 
     threading.Thread(target=inbound, daemon=True).start()
     context = {"session": session, "direction": "from_command"}
     _pump(child.stdout.fileno(), to_parent, to_child, chain, context)
     child.stdout.close()
+    # The relay may have stopped early; without this the command waits forever.
+    to_child.close()
     code = child.wait()
     return code if code >= 0 else 128 - code
 
 
 def run_wrap(command: list[str], out: str, agent_id: str | None = None) -> int:
     """Run the command with signed stdio; return its exit code."""
+    agent_id = agent_id or f"wrap:{Path(command[0]).name}"
+    try:
+        agent_id.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ChainError("the agent name is not UTF-8; pass another --agent") from exc
     priv = _local_key()
-    chain = Chain(Path(out), priv, agent_id or f"wrap:{Path(command[0]).name}")
+    chain = Chain(Path(out), priv, agent_id)
     session = uuid4().hex
     code = _relay(command, chain, session)
     chain.append(_END, "asqav:wrap-end", {"session": session, "exit_code": code})
@@ -337,7 +364,8 @@ def verify_chain(doc: dict[str, Any], public_key: str | None = None) -> dict[str
     key = public_key or _file_key(doc)
     problems: list[str] = []
     counts = {_TOOL_CALL: 0, _UNREAD: 0, _END: 0}
-    event, prev = None, _SEED
+    open_runs: list[int] = []
+    run, event, prev = None, _END, _SEED
     for number, receipt in enumerate(doc["receipts"], 1):
         payload = receipt.get("payload") if isinstance(receipt, dict) else None
         signature = receipt.get("signature") if isinstance(receipt, dict) else None
@@ -359,17 +387,21 @@ def verify_chain(doc: dict[str, Any], public_key: str | None = None) -> dict[str
             problems.append(f"receipt {number}: does not follow receipt {number - 1}")
             break
         context = payload.get("context")
-        event = context.get("event") if isinstance(context, dict) else None
-        if event not in counts:
+        if not isinstance(context, dict) or str(context.get("event")) not in counts:
             problems.append(f"receipt {number}: unknown event")
             break
+        if event != _END and context.get("session") != run:
+            open_runs.append(number - 1)
+        run, event = context.get("session"), str(context["event"])
         counts[event] += 1
         prev = _payload_hash(payload)
+    if event != _END and not problems:
+        open_runs.append(len(doc["receipts"]))
     return {
         "receipts": len(doc["receipts"]),
         "tool_calls": counts[_TOOL_CALL],
         "unread_lines": counts[_UNREAD],
-        "closed": event == _END,
+        "open_runs": open_runs,
         "public_key": key,
         "problems": problems,
     }
@@ -392,11 +424,12 @@ def verify_file(path: str, *, strict: bool, public_key: str | None = None) -> di
     report = verify_chain(doc, trusted)
     report["key_trusted"] = trusted is not None
     if strict and not report["problems"]:
+        last = ", ".join(map(str, report["open_runs"]))
         checks = {
             "the signing key is not this machine's; pass --public-key": trusted is None,
             "no tool call was recorded": report["tool_calls"] == 0,
             "lines that could not be read were passed on": report["unread_lines"] > 0,
-            "the last run has no end receipt": not report["closed"],
+            f"a run has no end receipt, calls may be missing after receipt {last}": last != "",
         }
         report["problems"] = [text for text, failed in checks.items() if failed]
     report["status"] = "INVALID" if report["problems"] else "VALID"

@@ -92,14 +92,32 @@ _ALGORITHM_HINTS = {
 }
 
 
-@app.command()
+_VERIFY_LIMITS = (
+    "Chain file: --strict also refuses an unknown key, unread lines, a run without an end "
+    "receipt and a file without tool calls. No check finds a chain that was deleted, cut back "
+    "to an earlier end receipt, or rewritten by whoever holds the key. Times are the signer's "
+    "own clock."
+)
+_WRAP_LIMITS = (
+    "Limits: newline-delimited stdio only, not HTTP servers or an agent's built-in tools. "
+    "A line that cannot be read safely is passed on, signed as unread, and makes "
+    "verify --strict fail; a server that prints logs with a brace to stdout causes that too. "
+    "A receipt holds the tool name and request id in clear and a SHA-256 of the line, not the "
+    "arguments. Its decision 'allow' means no policy was checked. It proves that the call was "
+    "seen and signed, not that it ran. A refused call leaves no receipt. "
+    "Give each server its own file: a file in use is refused, and an existing file keeps its "
+    "mode. The server runs as the same user and can read the key."
+)
+
+
+@app.command(epilog=_VERIFY_LIMITS)
 def verify(
     signature_id: str = typer.Argument(help="Signature ID or chain file (.json) to verify."),
     output: str = typer.Option(
         "text", "--output", "-o", help="Output format: text or json."
     ),
     strict: bool = typer.Option(
-        False, "--strict", help="Chain file only: refuse anything left open."
+        False, "--strict", help="Chain file only: also refuse what is listed below."
     ),
     public_key: str | None = typer.Option(
         None, "--public-key", help="Chain file only: the base64 Ed25519 key to trust."
@@ -161,7 +179,8 @@ def _verify_chain_file(path: str, output: str, strict: bool, public_key: str | N
         print(json_mod.dumps(report, indent=2))
     else:
         trust = "trusted" if report["key_trusted"] else "NOT trusted, taken from the file"
-        print(f"{report['status']}: {report['tool_calls']} tool calls, {report['receipts']} receipts")
+        status = report["status"] + ("" if report["key_trusted"] else ", KEY NOT TRUSTED")
+        print(f"{status}: {report['tool_calls']} tool calls, {report['receipts']} receipts")
         print(f"Key: {report['public_key']} ({trust})")
         print("Time: the signer's own clock, no external timestamp")
         for problem in report["problems"]:
@@ -170,7 +189,7 @@ def _verify_chain_file(path: str, output: str, strict: bool, public_key: str | N
         raise typer.Exit(code=1)
 
 
-@app.command("wrap")
+@app.command("wrap", epilog=_WRAP_LIMITS)
 def wrap_cmd(
     command: list[str] = typer.Argument(help="The MCP server command, after --."),
     out: str = typer.Option(..., "--out", help="Chain file to write or continue."),
@@ -179,7 +198,7 @@ def wrap_cmd(
     ),
     agent: str | None = typer.Option(None, "--agent", help="Agent name in the receipts."),
 ) -> None:
-    """Sign every MCP tool call of a stdio server, with no agent change.
+    """Sign the MCP tool calls of one stdio server before they are passed on.
     Put it before the server command in the MCP client's configuration."""
     from asqav.wrap import ChainError, run_wrap
 

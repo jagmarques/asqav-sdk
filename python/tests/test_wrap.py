@@ -63,9 +63,22 @@ class Bench:
         }
 
     def cli(self, *args: str, text: str = "", **env: str) -> Done:
-        return subprocess.run(
-            [*CLI, *args], input=text, capture_output=True, text=True, timeout=60,
-            env={**self.env, **env},
+        return self.run(*CLI, *args, text=text, **env)
+
+    def run(self, *command: str, text: str = "", **env: str) -> Done:
+        try:
+            return subprocess.run(
+                command, input=text, capture_output=True, text=True, timeout=30,
+                env={**self.env, **env},
+            )
+        except subprocess.TimeoutExpired:
+            return Done(command, "hang", "", "")
+
+    def live(self, *server: str) -> subprocess.Popen:
+        command = [*CLI, "wrap", "--local", "--out", str(self.out), "--", *(server or self.server)]
+        return subprocess.Popen(
+            command, env=self.env, text=True, bufsize=1,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         )
 
     def wrap(self, *lines: str, server: list[str] | None = None) -> Done:
@@ -83,6 +96,22 @@ class Bench:
         doc = json.loads(self.out.read_text())
         change(doc["receipts"])
         self.out.write_text(json.dumps(doc))
+
+
+def ask(live: subprocess.Popen, line: str) -> dict:
+    assert live.stdin is not None and live.stdout is not None
+    live.stdin.write(line + "\n")
+    answer = live.stdout.readline()
+    assert answer, "no answer through the wrapper"
+    return json.loads(answer)
+
+
+def ended(live: subprocess.Popen) -> int | str:
+    try:
+        return live.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        live.kill()
+        return "hang"
 
 
 @pytest.fixture
@@ -123,6 +152,7 @@ def test_calls_sent_by_the_command_are_signed_too(bench: Bench) -> None:
         '{"id":1,"Method":"tools/call","PARAMS":{"Name":"x"}}',
         '[{"id":0,"method":"ping"},{"id":1,"method":"tools/call","params":{"name":"x"}}]',
         '{"method":"tools/call","params":{"name":"x"}}',
+        '{"id":1,"method":"tools/call","params":{"name":"x"}}\r',
     ],
 )
 def test_other_spellings_of_a_call_are_signed(bench: Bench, line: str) -> None:
@@ -139,6 +169,13 @@ def test_other_spellings_of_a_call_are_signed(bench: Bench, line: str) -> None:
         '{"id":1,"method":"tools/call","params":{"name":7}}',
         '{"id":1,"method":"tools/call","params":{"name":"x","arguments":NaN}}',
         "[" * 100000 + "{",
+        '{"id":1,"method":"ping","params":{"x":\r' + call(9, "hidden") + "\r}}",
+        '{"a":\r' + call(9, "hidden") + "\r}",
+        "[\r" + call(9) + "\r]",
+        "[[" + call(9) + "]]",
+        '["x",{"id":1,"method":"ping"}]',
+        '{"id":[1],"method":"tools/call","params":{"name":"x"}}',
+        '{"id":1.5,"method":"tools/call","params":{"name":"x"}}',
     ],
 )
 def test_a_line_parsers_disagree_on_is_signed_and_fails_strict(bench: Bench, line: str) -> None:
@@ -233,20 +270,154 @@ def test_exit_code_and_missing_command(bench: Bench) -> None:
 
 
 def test_live_file_is_valid_locked_and_closed_on_sigterm(bench: Bench) -> None:
-    command = [*CLI, "wrap", "--local", "--out", str(bench.out), "--", *bench.server]
-    with subprocess.Popen(
-        command, env=bench.env, text=True, bufsize=1,
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-    ) as live:
-        assert live.stdin is not None and live.stdout is not None
-        live.stdin.write(call(1) + "\n")
-        answer = live.stdout.readline()
-        assert answer, "no answer through the wrapper"
+    with bench.live() as live:
+        assert "result" in ask(live, call(1))
         assert [c["event"] for c in bench.contexts()] == ["tool_call"]
         assert bench.verify().returncode == 0
         second = bench.wrap(call(2))
         assert second.returncode == 1
         assert "in use" in second.stderr
         live.send_signal(signal.SIGTERM)
-        assert live.wait(timeout=30) == 128 + signal.SIGTERM
+        assert ended(live) == 128 + signal.SIGTERM
     assert bench.verify("--strict").returncode == 0
+
+
+def test_a_killed_run_stays_visible_after_the_next_run(bench: Bench) -> None:
+    with bench.live() as live:
+        ask(live, call(1))
+        live.kill()
+    for number in (2, 3):
+        run = bench.wrap(call(number))
+        assert run.returncode == 0, run.stderr
+    strict = bench.verify("--strict")
+    assert strict.returncode == 1
+    assert "no end receipt, calls may be missing after receipt 1\n" in strict.stdout
+    assert bench.verify().returncode == 0
+
+
+def test_a_cut_tail_stays_visible_after_the_next_run(bench: Bench) -> None:
+    for number in (1, 2):
+        run = bench.wrap(call(number), call(number + 10))
+        assert run.returncode == 0, run.stderr
+    rows = bench.out.read_bytes().split(b"\n")
+    bench.out.write_bytes(b"\n".join(rows[:5]).rstrip(b",") + b"\n]}\n")
+    assert bench.wrap(call(3)).returncode == 0
+    strict = bench.verify("--strict")
+    assert strict.returncode == 1
+    assert "after receipt 4\n" in strict.stdout
+
+
+def _swap(path: Path) -> None:
+    copy = path.with_suffix(".copy")
+    copy.write_bytes(path.read_bytes())
+    copy.replace(path)
+
+
+@pytest.mark.parametrize("damage", [Path.unlink, lambda path: os.truncate(path, 0), _swap])
+def test_a_file_changed_while_running_stops_the_calls(bench: Bench, damage) -> None:
+    with bench.live() as live:
+        assert "result" in ask(live, call(1))
+        damage(bench.out)
+        assert ask(live, call(2)).get("error", {}).get("code") == -32001
+        live.stdin.close()
+        assert ended(live) == 1
+        assert "tool calls signed, 0 unread" not in live.stderr.read()
+    assert len(bench.seen.read_text().splitlines()) == 1
+
+
+def test_a_relay_that_stops_ends_the_command(bench: Bench) -> None:
+    server = "import sys\nfor s in sys.stdin: print('{bad' if 'go' in s else s, flush=True)"
+    with bench.live(sys.executable, "-c", server) as live:
+        ask(live, '{"id":1,"method":"ping"}')
+        bench.out.unlink()
+        live.stdin.write('{"id":2,"method":"go"}\n')
+        assert ended(live) == 1
+
+
+def test_a_fault_while_reading_a_line_ends_the_run(bench: Bench) -> None:
+    code = (
+        "import sys, asqav.wrap as w; w.read_calls = None; "
+        "sys.exit(w.run_wrap(sys.argv[2:], sys.argv[1]))"
+    )
+    run = bench.run(sys.executable, "-c", code, str(bench.out), *bench.server, text=call(1) + "\n")
+    assert run.returncode == 0, run.stderr
+    assert bench.seen.read_text() == ""
+
+
+def test_nothing_is_signed_after_the_end_receipt(bench: Bench) -> None:
+    code = """
+import sys
+from pathlib import Path
+from asqav.wrap import Chain, _local_key
+chain = Chain(Path(sys.argv[1]), _local_key(), "a")
+for event in ("tool_call", "end", "tool_call"):
+    try:
+        chain.append(event, "x", {"session": "s"})
+    except OSError as exc:
+        print(exc)
+"""
+    run = bench.run(sys.executable, "-c", code, str(bench.out))
+    assert [c["event"] for c in bench.contexts()] == ["tool_call", "end"], run.stderr
+    assert "the run has ended" in run.stdout
+
+
+def test_a_full_disk_refuses_the_call_and_keeps_the_file(bench: Bench) -> None:
+    pytest.importorskip("resource")
+    assert bench.wrap(call(1)).returncode == 0
+    limit = bench.out.stat().st_size + 100
+    code = (
+        "import resource, sys; from asqav.cli import app; "
+        f"resource.setrlimit(resource.RLIMIT_FSIZE, ({limit}, {limit})); app()"
+    )
+    args = ["wrap", "--local", "--out", str(bench.out), "--", *bench.server]
+    before = bench.out.read_bytes()
+    run = bench.run(sys.executable, "-c", code, *args, text=call(2) + "\n" + call(3) + "\n")
+    assert run.returncode == 1
+    assert [json.loads(s)["error"]["code"] for s in run.stdout.splitlines()] == [-32001] * 2
+    assert "File too large" in run.stderr and "during the run" not in run.stderr
+    assert bench.out.read_bytes() == before
+
+
+def test_another_key_or_a_bad_agent_name_does_not_start(bench: Bench) -> None:
+    args = ["wrap", "--local", "--out", str(bench.out)]
+    bad = bench.cli(*args, "--agent", "a\udcff", "--", *bench.server, text=call(1) + "\n")
+    assert bad.returncode == 1
+    assert "agent name" in bad.stderr
+    assert not bench.out.exists()
+    assert bench.wrap(call(1)).returncode == 0
+    before = bench.out.read_bytes()
+    other = {"ASQAV_LOCAL_KEY_PATH": str(bench.tmp / "other.pem")}
+    assert bench.cli(*args, "--", *bench.server, text=call(2) + "\n", **other).returncode == 1
+    assert bench.out.read_bytes() == before
+    assert bench.verify(**other).stdout.startswith("VALID, KEY NOT TRUSTED: 1 tool calls")
+
+
+@pytest.mark.parametrize(
+    ("command", "claims"),
+    [
+        (
+            "wrap",
+            [
+                "Sign the MCP tool calls of one stdio server",
+                "newline-delimited stdio only",
+                "signed as unread",
+                "tool name and request id in clear",
+                "no policy was checked",
+                "not that it ran",
+                "its own file",
+                "can read the key",
+            ],
+        ),
+        (
+            "verify",
+            ["without an end receipt", "cut back to an earlier end", "whoever holds the key"],
+        ),
+    ],
+)
+def test_help_and_readme_state_the_limits(bench: Bench, command: str, claims: list[str]) -> None:
+    shown = bench.cli(command, "--help", COLUMNS="200", NO_COLOR="1", TERM="dumb").stdout
+    shown = " ".join(shown.replace("\u2502", " ").split())
+    readme = " ".join((SRC.parent / "README.md").read_text(encoding="utf-8").split())
+    for claim in claims:
+        assert claim in shown
+        assert claim in readme

@@ -58,7 +58,7 @@ names | tests: test files named after the module.
 - `retry.py` - Retry decorators with exponential backoff + jitter for sync and async functions | symbols: with_retry with_async_retry | tests: python/tests/test_retry_async.py
 - `scope.py` - Portable scope tokens for cross-org agent verification | symbols: ScopeToken create_scope_token verify_scope_token is_replay | tests: python/tests/test_scope_tokens.py
 - `strict_json.py` - Strict JSON ingest for receipts and records | symbols: DuplicateMemberError UnsafeIntegerError ProfileIntegerError RawFloat reject_duplicate_members reject_unsafe_integer loads assert_profile_integers assert_canonical_integers loads_profile | tests: python/tests/test_strict_json.py
-- `wrap.py` - asqav wrap: sign every MCP tool call that crosses a stdio pipe, offline | symbols: ChainError local_public_key Chain read_calls run_wrap parse_chain verify_chain verify_file | tests: python/tests/test_wrap.py
+- `wrap.py` - asqav wrap: sign MCP tool calls on a stdio pipe before they are passed on | symbols: ChainError local_public_key Chain read_calls run_wrap parse_chain verify_chain verify_file | tests: python/tests/test_wrap.py
 
 ## python/src/asqav/client/
 

@@ -3,6 +3,15 @@
 All notable changes to the Asqav SDK are documented here.
 Both language halves version together; tags are independent (`py-v*`, `ts-v*`).
 
+## [Unreleased]
+
+### Added
+
+- **`asqav wrap --local --out FILE.json -- COMMAND` (Python).** Signs the tool calls of a
+  newline-delimited stdio MCP server into a local hash chain before they are passed on.
+  `asqav verify FILE.json --strict` checks the chain offline. The limits are in the Python
+  README and in `--help`.
+
 ## [0.10.15] - 2026-12-09
 
 ### Added
