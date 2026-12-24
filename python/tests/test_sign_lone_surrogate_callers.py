@@ -1,0 +1,217 @@
+"""Every signing call refuses text cut inside a character and sends nothing.
+A caller whose tool has already run still gets its own result or error."""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+import logging
+from types import SimpleNamespace
+
+import pytest
+import typer
+
+import asqav
+from asqav import async_client, cli_hook, decorators
+from asqav.client import Agent, _agents, _transport
+from asqav.extras import anthropic, openai
+from asqav.extras._base import AsqavAdapter
+from asqav.local import LocalQueue
+
+LONE = "cut \ud83d"
+RECEIPT = {
+    "signature": "s",
+    "signature_id": "i",
+    "action_id": "a",
+    "timestamp": "t",
+    "verification_url": "u",
+}
+
+
+def said(where: str) -> str:
+    return (
+        f"action not recorded: {where} holds a lone surrogate (a character cut in half), "
+        "which has no UTF-8 form; no receipt was made. Cut text between whole characters."
+    )
+
+
+def outcome(call):
+    """What the caller gets: the value, or the error's type name and text."""
+    try:
+        return call()
+    except Exception as exc:
+        return type(exc).__name__, str(exc)
+
+
+@pytest.fixture
+def sent(monkeypatch):
+    bodies = []
+
+    async def async_post(_path, body):
+        bodies.append(body)
+        return RECEIPT
+
+    monkeypatch.setattr(_transport, "_post", lambda _p, body: bodies.append(body) or RECEIPT)
+    monkeypatch.setattr(async_client, "_async_post", async_post)
+    monkeypatch.setattr(_transport, "_api_key", "stub")
+    return bodies
+
+
+def _agent(cls):
+    agent = cls.__new__(cls)
+    agent.agent_id, agent.name, agent._session_id = "ag", "n", None
+    return agent
+
+
+@pytest.fixture
+def agent(sent, monkeypatch):
+    agent = _agent(Agent)
+    monkeypatch.setattr(decorators, "get_agent", lambda: agent)
+    monkeypatch.setattr(_agents, "get_agent", lambda: agent)
+    return agent
+
+
+def types(sent):
+    return [body["action_type"] for body in sent]
+
+
+CASES = [
+    ("result", {"result": LONE}),
+    ("result", {"result": {"rows": [LONE]}}),
+    ("result", {"result": {"o": SimpleNamespace(text=LONE), LONE: 1}}),
+    ("context", {"context": {"note": LONE}}),
+    ("context", {"context": {LONE: (1,)}}),
+]
+
+
+@pytest.mark.parametrize(("where", "kwargs"), CASES)
+def test_sign_refuses_and_sends_nothing(agent, sent, where, kwargs):
+    refused = ("UnsignableTextError", said(where))
+    assert outcome(lambda: agent.sign("a:b", **kwargs)) == refused
+    other = _agent(async_client.AsyncAgent)
+    assert outcome(lambda: asyncio.run(other.sign("a:b", **kwargs))) == refused
+    assert sent == []
+    assert issubclass(asqav.UnsignableTextError, (asqav.AsqavError, ValueError))
+    # NEGCTL: whole characters are signed
+    agent.sign("a:b", {"note": "\U0001f600"}, result="\U0001f600")
+    assert types(sent) == ["a:b"]
+
+
+def test_local_queue_refuses(tmp_path):
+    queue = LocalQueue(str(tmp_path))
+    refused = outcome(lambda: queue.enqueue("ag", "a:b", {"note": LONE}))
+    assert refused == ("UnsignableTextError", said("context"))
+    assert list(tmp_path.glob("*.json")) == []
+
+
+def _awaited(decorator):
+    def decorate(func):
+        async def body():
+            return func()
+
+        return lambda: asyncio.run(decorator(body)())
+
+    return decorate
+
+
+wrappers = pytest.mark.parametrize(
+    "decorate",
+    [asqav.sign, _awaited(asqav.sign), asqav.secure, _awaited(asqav.secure_async)],
+    ids=["sign", "sign-async", "secure", "secure_async"],
+)
+
+
+@wrappers
+@pytest.mark.parametrize("value", [LONE, {"rows": [("a", [LONE])]}])
+def test_decorated_function_keeps_its_result(agent, sent, caplog, decorate, value):
+    agent._session_id = "s"
+    with caplog.at_level(logging.WARNING, "asqav"):
+        assert outcome(decorate(lambda: value)) is value
+    assert types(sent) == ["function:call"]
+    assert [said("result") in r.getMessage() for r in caplog.records] == [True]
+
+
+@wrappers
+def test_decorated_function_keeps_its_own_error(agent, sent, caplog, decorate):
+    def fails():
+        raise LookupError(LONE)
+
+    agent._session_id = "s"
+    with caplog.at_level(logging.WARNING, "asqav"):
+        assert outcome(decorate(fails)) == ("LookupError", LONE)
+    assert types(sent) == ["function:call"]
+    assert ["action not recorded" in r.getMessage() for r in caplog.records] == [True]
+
+    def fails_whole():
+        raise LookupError("whole")
+
+    # NEGCTL: whole outcomes are signed
+    sent.clear()
+    assert decorate(lambda: "whole")() == "whole"
+    assert outcome(decorate(fails_whole)) == ("LookupError", "whole")
+    assert types(sent) == ["function:call", "function:result", "function:call", "function:error"]
+
+
+def test_session_keeps_the_body_error_and_ends(agent, monkeypatch):
+    ended = []
+    monkeypatch.setattr(agent, "start_session", lambda: SimpleNamespace(session_id="s"))
+    monkeypatch.setattr(agent, "end_session", lambda status: ended.append(status))
+
+    def body():
+        with decorators.session():
+            raise LookupError(LONE)
+
+    async def async_body():
+        async with decorators.async_session():
+            raise LookupError(LONE)
+
+    assert outcome(body) == ("LookupError", LONE)
+    assert outcome(lambda: asyncio.run(async_body())) == ("LookupError", LONE)
+    assert ended == ["error", "error"]
+
+
+class _Response:
+    model = "m"
+    id = "i"
+
+    def __str__(self):
+        return LONE
+
+
+def test_extras_return_the_response_and_warn(agent, sent, caplog):
+    adapter = AsqavAdapter.__new__(AsqavAdapter)
+    adapter._observe, adapter._agent, adapter._signatures = False, agent, []
+    response = _Response()
+    inner = SimpleNamespace(create=lambda **_kw: response)
+    with caplog.at_level(logging.WARNING, "asqav"):
+        assert outcome(lambda: adapter._sign_action("t:end", {}, result=LONE)) is None
+        assert openai._SignedCompletions(inner, agent, "n").create(model="m") is response
+        assert anthropic._SignedMessages(inner, agent).create(model="m") is response
+    assert [said("result") in r.getMessage() for r in caplog.records] == [True] * 3
+    assert sent == []
+
+
+def _event(monkeypatch, **fields):
+    event = {"tool_name": "Bash", "tool_input": {}, "tool_use_id": "u", **fields}
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(event)))
+    monkeypatch.setenv("ASQAV_API_KEY", "stub")
+    monkeypatch.setenv("ASQAV_AGENT_ID", "ag")
+
+
+def test_posttool_hook_proceeds_and_says_so(monkeypatch, capsys):
+    _event(monkeypatch, tool_response={"stdout": LONE})
+    options = {"bind_result": True, "clear_context": False, "dry_run": False}
+    assert outcome(lambda: cli_hook.hook_posttool(**options)) is None
+    assert f"proceeding unsigned: {said('tool_response')}" in capsys.readouterr().err
+
+
+def test_pretool_hook_blocks_and_says_so(agent, sent, monkeypatch, capsys):
+    monkeypatch.setattr(asqav, "init", lambda **_kw: None)
+    monkeypatch.setattr(asqav.Agent, "get", lambda _id: agent)
+    _event(monkeypatch, tool_input={"command": LONE})
+    with pytest.raises(typer.Exit) as stop:
+        cli_hook.hook_pretool(clear_context=False, dry_run=False)
+    assert stop.value.exit_code == 2
+    assert f"blocking tool call: {said('context')}" in capsys.readouterr().err
+    assert sent == []

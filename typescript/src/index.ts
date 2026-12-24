@@ -13,6 +13,7 @@ import {
 import { canonicalizeAction } from "./canonicalize.js";
 import { _dispatchAfter, _dispatchBefore } from "./hooks.js";
 import { canonicalJson, toJsonSafeResult } from "./jcs.js";
+import { hasLoneSurrogate, utf8Bytes } from "./verifier/canonical.js";
 import { type Mode, resolveMode } from "./mode.js";
 import {
   type ContextSchema,
@@ -389,9 +390,28 @@ export class AsqavConnectionError extends APIError {
   }
 }
 
+/** Text to sign holds a lone surrogate, so no receipt was made or sent. */
+export class UnsignableTextError extends AsqavError {
+  constructor(where: string) {
+    super(
+      `action not recorded: ${where} holds a lone surrogate (a character cut in half), ` +
+        "which has no UTF-8 form; no receipt was made. Cut text between whole characters.",
+    );
+    this.name = "UnsignableTextError";
+  }
+}
+
+/** Throw UnsignableTextError naming the first entry with a lone surrogate */
+function refuseLoneSurrogate(values: Record<string, unknown>): void {
+  for (const [where, value] of Object.entries(values)) {
+    if (hasLoneSurrogate(value)) throw new UnsignableTextError(where);
+  }
+}
+
 function oneLine(text: string, limit = 200): string {
   const flat = text.split(/\s+/).filter(Boolean).join(" ");
-  return flat.length <= limit ? flat : `${flat.slice(0, limit - 3)}...`;
+  const chars = Array.from(flat);
+  return chars.length <= limit ? flat : `${chars.slice(0, limit - 3).join("")}...`;
 }
 
 function causeText(cause: unknown): string {
@@ -2110,7 +2130,7 @@ export function digestResultValue(
   const raw: Uint8Array = result instanceof Uint8Array
     ? result
     : typeof result === "string"
-      ? Buffer.from(result, "utf-8")
+      ? utf8Bytes(result)
       : canonicalJson(result);
   return `sha256:${createHash("sha256").update(raw).digest("hex")}`;
 }
@@ -2354,9 +2374,15 @@ export class Agent {
     }
 
     // Default-send the outcome: explicit resultDigest wins, else digest result
-    const effectiveOptions = options.resultDigest !== undefined || options.result === undefined
-      ? options
-      : { ...options, resultDigest: digestResultValue(toJsonSafeResult(options.result) as never) };
+    const digestsResult = options.resultDigest === undefined && options.result !== undefined;
+    const safeResult = digestsResult
+      ? options.result instanceof Uint8Array ? options.result : toJsonSafeResult(options.result)
+      : undefined;
+    const { contextSchema: _schema, ...sentOptions } = options;
+    refuseLoneSurrogate({ ...sentOptions, context: finalContext, result: safeResult });
+    const effectiveOptions = digestsResult
+      ? { ...options, resultDigest: digestResultValue(safeResult as never) }
+      : options;
 
     validateSignOptions(effectiveOptions, complianceMode);
 

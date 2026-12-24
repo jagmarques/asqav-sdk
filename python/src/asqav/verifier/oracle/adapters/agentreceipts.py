@@ -29,7 +29,8 @@ def _multibase_u_decode(value: str) -> bytes:
 
 def _chain(doc: dict) -> dict:
     sub = doc.get("credentialSubject")
-    return sub.get("chain", {}) if isinstance(sub, dict) else {}
+    chain = sub.get("chain") if isinstance(sub, dict) else None
+    return chain if isinstance(chain, dict) else {}
 
 
     # agent-receipts: chain is "sha256:" + hex JCS(predecessor without proof).
@@ -56,6 +57,10 @@ class AgentReceiptsAdapter(FormatAdapter):
     def resolve_key(self, doc: dict, key_provider: Any) -> tuple[bytes | None, str]:
         kid = doc.get("proof", {}).get("verificationMethod", "")
         return resolve_ed25519_key(kid, key_provider)
+
+    def unsigned_members(self, doc: dict) -> list[str]:
+        checked = ("type", "verificationMethod", "proofValue")
+        return [f"proof.{k}" for k in doc["proof"] if k not in checked]
 
     def signing_input(self, doc: dict) -> bytes:
         # Strict-JCS bytes of the receipt minus proof, signed with no pre-hash.
@@ -95,7 +100,8 @@ class AgentReceiptsAdapter(FormatAdapter):
             return "FAIL", "proof.type must be Ed25519Signature2020"
         issuer = doc.get("issuer")
         issuer_did = issuer.get("id") if isinstance(issuer, dict) else issuer
-        vm_did = doc.get("proof", {}).get("verificationMethod", "").split("#")[0]
+        method = doc["proof"].get("verificationMethod")
+        vm_did = method.split("#")[0] if isinstance(method, str) else ""
         if not vm_did or vm_did != issuer_did:
             # in-receipt did:key must bind to issuer, never the signer
             return "FAIL", "proof.verificationMethod is not controlled by issuer (signing-key DID != issuer DID)"

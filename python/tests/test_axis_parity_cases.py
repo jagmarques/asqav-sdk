@@ -238,3 +238,45 @@ def test_anchor_divergence_python_side(case: dict) -> None:
     assert case["expect_python"]["note_contains"] in note, case["name"]
     # The divergence itself: TS cannot reach this verdict at all.
     assert result != case["expect_ts"]["result"], case["name"]
+
+
+def _refusal_code(case: dict[str, Any], parser: Callable[[str], Any], part: str) -> dict[str, Any]:
+    envelope = json.dumps(NESTING["envelope"])
+    changed = parser(f'{envelope[:-1]},"junk":{case["junk"]}}}')
+    receipt = changed if part == "receipt" else parser(envelope)
+    result = oracle_verify(
+        receipt, ADAPTERS, key_provider=NESTING["jwks"],
+        predecessor=changed if part == "predecessor" else None,
+    )
+    structure = next(a for a in result.axes if a.axis == "structure")
+    names = [n for n in ("lone surrogate", "finite") if n in structure.note]
+    return {
+        "structure": structure.result, "verdict": result.verdict,
+        "failure_class": result.failure_class, "names": names[0] if names else None,
+    }
+
+
+# The wording is each verifier's own, the codes are not
+@pytest.mark.parametrize("parser", [json.loads, strict_json.loads_profile])
+@pytest.mark.parametrize("part", ["receipt", "predecessor"])
+def test_refusal_codes(part: str, parser: Callable[[str], Any]) -> None:
+    rows = TABLE["refusal_codes"]
+    assert [_refusal_code(c, parser, part) for c in rows] == [c["expect"] for c in rows]
+
+
+def test_unknown_kid_codes() -> None:
+    table = TABLE["unknown_kid"]
+    vector = CASES_FILE.parent / "conformance-vectors" / table["vector"]
+    receipt, jwks = (json.loads((vector / n).read_text()) for n in ("receipt.json", "jwks.json"))
+    jwks["keys"][0]["agent_id"] = receipt["payload"]["agent_id"]
+    got = []
+    for case in table["cases"]:
+        receipt["signature"]["kid"] = case["kid"]
+        result = oracle_verify(receipt, ADAPTERS, key_provider=jwks)
+        outer = next(a for a in result.axes if a.axis == "outer_copies")
+        listed = outer.note.partition("not signed, do not rely on: ")[2].partition(";")[0]
+        got.append({
+            "verdict": result.verdict, "failure_class": result.failure_class,
+            "outer_copies": outer.result, "listed": listed.split(", ") if listed else [],
+        })
+    assert got == [c["expect"] for c in table["cases"]]

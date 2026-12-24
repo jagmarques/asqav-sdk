@@ -12,6 +12,7 @@ import re
 import uuid
 
 from .. import client as _client
+from .._detectors import DetectorBlockedError
 from ..client import Agent, AsqavError, SignatureResponse
 
 logger = logging.getLogger("asqav")
@@ -67,11 +68,8 @@ class AsqavAdapter:
         context: dict | None = None,
         **compliance_kwargs,
     ) -> SignatureResponse | None:
-        """Sign an action via the agent; returns ``None`` on failure (fail-open).
-
-        ``compliance_kwargs`` forwards IETF Compliance Receipts fields to
-        ``Agent.sign``.
-        """
+        """Sign an action; ``None`` when signing fails (fail-open).
+        A detector that blocks the action always raises."""
         if self._observe:
             logger.info(
                 "OBSERVE: would sign %s with context %s", action_type, context
@@ -81,8 +79,12 @@ class AsqavAdapter:
             sig = self._agent.sign(action_type, context, **compliance_kwargs)
             self._signatures.append(sig)
             return sig
-        except AsqavError as exc:
-            logger.warning("asqav signing failed (fail-open): %s", exc)
+        except Exception as exc:
+            if isinstance(exc, DetectorBlockedError) or (
+                "result" not in compliance_kwargs and not isinstance(exc, AsqavError)
+            ):
+                raise
+            _client._agents.warn_unsigned(action_type, exc)
             return None
 
     async def _sign_action_async(
@@ -121,6 +123,6 @@ class AsqavAdapter:
         if self._agent._session_id is not None:
             try:
                 self._agent.end_session(status)
-            except AsqavError as exc:
+            except Exception as exc:
                 logger.warning("asqav end_session failed: %s", exc)
         self._session_id = None

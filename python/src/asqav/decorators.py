@@ -4,13 +4,30 @@ from __future__ import annotations
 
 import functools
 import inspect
+import logging
 from collections.abc import AsyncGenerator, Generator
 from contextlib import asynccontextmanager, contextmanager
 from typing import Any, TypeVar
 
-from .client import Agent, SessionResponse, SignatureResponse, get_agent
+from .client import (
+    Agent,
+    SessionResponse,
+    SignatureResponse,
+    get_agent,
+)
+from .client._agents import sign_error, signed_body
+
+logger = logging.getLogger("asqav")
 
 F = TypeVar("F")
+
+
+def _end_session(agent: Agent, status: str) -> None:
+    """End a session; a failure never replaces the outcome of its body."""
+    try:
+        agent.end_session(status=status)
+    except Exception as exc:
+        logger.warning("asqav end_session failed, the session stays open: %s", exc)
 
 
 # === Session context manager ===
@@ -48,15 +65,13 @@ def session() -> Generator[Session, None, None]:
         yield sess
     except Exception as e:
         # Sign the error before ending the session
-        agent.sign(
-            action_type="session:error",
-            context={"error": str(e), "error_type": type(e).__name__},
-            result=str(e),
-        )
-        agent.end_session(status="error")
+        try:
+            sign_error(agent, "session:error", e, error_type=type(e).__name__)
+        finally:
+            _end_session(agent, "error")
         raise
     else:
-        agent.end_session(status="completed")
+        _end_session(agent, "completed")
 
 
     # Async counterpart of :func:`session`; signs ``session:error`` on error.
@@ -69,23 +84,21 @@ async def async_session() -> AsyncGenerator[Session, None]:
     try:
         yield sess
     except Exception as e:
-        agent.sign(
-            action_type="session:error",
-            context={"error": str(e), "error_type": type(e).__name__},
-            result=str(e),
-        )
-        agent.end_session(status="error")
+        try:
+            sign_error(agent, "session:error", e, error_type=type(e).__name__)
+        finally:
+            _end_session(agent, "error")
         raise
     else:
-        agent.end_session(status="completed")
+        _end_session(agent, "completed")
 
 
 # === sign decorator ===
 
 
-def sign(func: Any = None, *, action_type: str | None = None) -> Any:
-    """Decorator that auto-signs function execution (sync and async).
-    Fail-closed: ``function:call`` is signed BEFORE the body."""
+def sign(func: Any = None, *, action_type: str | None = None, strict: bool = False) -> Any:
+    """Sign each call BEFORE the body runs (fail-closed; sync and async).
+    After it a failure warns, or raises ResultNotSignedError if strict."""
 
     def decorator(fn: Any) -> Any:
         call_type = action_type or "function:call"
@@ -105,30 +118,9 @@ def sign(func: Any = None, *, action_type: str | None = None) -> Any:
                     },
                 )
 
-                try:
+                with signed_body(agent, fn, strict) as signed:
                     result = await fn(*args, **kwargs)
-
-                    agent.sign(
-                        action_type="function:result",
-                        context={
-                            "function": fn.__name__,
-                            "success": True,
-                        },
-                        result=result,
-                    )
-
-                    return result
-
-                except Exception as e:
-                    agent.sign(
-                        action_type="function:error",
-                        context={
-                            "function": fn.__name__,
-                            "error": str(e),
-                        },
-                        result=str(e),
-                    )
-                    raise
+                return signed(result)
 
             return async_wrapper
 
@@ -147,30 +139,9 @@ def sign(func: Any = None, *, action_type: str | None = None) -> Any:
                     },
                 )
 
-                try:
+                with signed_body(agent, fn, strict) as signed:
                     result = fn(*args, **kwargs)
-
-                    agent.sign(
-                        action_type="function:result",
-                        context={
-                            "function": fn.__name__,
-                            "success": True,
-                        },
-                        result=result,
-                    )
-
-                    return result
-
-                except Exception as e:
-                    agent.sign(
-                        action_type="function:error",
-                        context={
-                            "function": fn.__name__,
-                            "error": str(e),
-                        },
-                        result=str(e),
-                    )
-                    raise
+                return signed(result)
 
             return sync_wrapper
 

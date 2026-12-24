@@ -10,6 +10,7 @@ from typing import Any
 
 from . import strict_json
 from ._jcs import canonical_json
+from .verifier.verify_receipt import _LONE_SURROGATE_RE
 
 __all__ = [
     "ACKNOWLEDGMENT_RECEIPT_TYPE",
@@ -204,6 +205,28 @@ class CounterpartyBindingVerification:
     envelope_hash_matches: bool | None
     kid_matches: bool | None
     label: str | None
+    #: What the outcome does not cover, else None.
+    note: str | None = None
+
+
+_UNCOVERED_TEXT_NOTE = (
+    "the acknowledgment holds text with no UTF-8 form outside the envelope hash; "
+    "this result does not cover it"
+)
+
+
+def _holds_lone_surrogate(value: Any) -> bool:
+    stack = [value]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, str) and _LONE_SURROGATE_RE.search(cur):
+            return True
+        if isinstance(cur, dict):
+            stack.extend(cur)
+            stack.extend(cur.values())
+        elif isinstance(cur, list):
+            stack.extend(cur)
+    return False
 
 
 def _binding_digest(binding: dict[str, Any]) -> bytes | None:
@@ -275,8 +298,9 @@ def verify_counterparty_binding(
         sig = acknowledgment_envelope.get("signature")
         ack_kid = sig.get("kid") if isinstance(sig, dict) else None
         kid_matches = ack_kid == expect_ack_from
+    note = _UNCOVERED_TEXT_NOTE if _holds_lone_surrogate(acknowledgment_envelope) else None
     if not envelope_hash_matches:
-        return CounterpartyBindingVerification(False, False, kid_matches, "mismatch")
+        return CounterpartyBindingVerification(False, False, kid_matches, "mismatch", note)
     if kid_matches is False:
-        return CounterpartyBindingVerification(False, True, False, "kid_mismatch")
-    return CounterpartyBindingVerification(True, True, kid_matches, "matches")
+        return CounterpartyBindingVerification(False, True, False, "kid_mismatch", note)
+    return CounterpartyBindingVerification(True, True, kid_matches, "matches", note)

@@ -14,6 +14,7 @@ except ImportError as err:
         "Install with: pip install asqav[smolagents]"
     ) from err
 
+from .._detectors import DetectorBlockedError
 from ._base import AsqavAdapter
 
 logger = logging.getLogger("asqav")
@@ -68,6 +69,8 @@ class AsqavSmolagentsHook(AsqavAdapter):
                     "tool:start",
                     {"tool": tool_name, "input": input_preview},
                 )
+            except DetectorBlockedError:
+                raise
             except Exception as exc:
                 logger.warning("asqav tool:start signing failed (fail-open): %s", exc)
 
@@ -84,6 +87,8 @@ class AsqavSmolagentsHook(AsqavAdapter):
                         },
                         result=str(exc),
                     )
+                except DetectorBlockedError:
+                    raise
                 except Exception as sign_exc:
                     logger.warning(
                         "asqav tool:error signing failed (fail-open): %s", sign_exc
@@ -100,6 +105,8 @@ class AsqavSmolagentsHook(AsqavAdapter):
                     },
                     result=result,
                 )
+            except DetectorBlockedError:
+                raise
             except Exception as exc:
                 logger.warning("asqav tool:end signing failed (fail-open): %s", exc)
 

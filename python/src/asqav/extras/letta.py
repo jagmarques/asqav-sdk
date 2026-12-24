@@ -14,6 +14,7 @@ except ImportError as err:
         "Install with: pip install asqav[letta]"
     ) from err
 
+from .._detectors import DetectorBlockedError
 from ._base import AsqavAdapter
 
 logger = logging.getLogger("asqav")
@@ -72,6 +73,8 @@ class AsqavLettaHook(AsqavAdapter):
                         "block_label": block_label,
                     },
                 )
+            except DetectorBlockedError:
+                raise
             except Exception as exc:
                 logger.warning("asqav memory:read signing failed (fail-open): %s", exc)
 
@@ -89,6 +92,8 @@ class AsqavLettaHook(AsqavAdapter):
                         },
                         result=str(exc),
                     )
+                except DetectorBlockedError:
+                    raise
                 except Exception as sign_exc:
                     logger.warning(
                         "asqav memory:read.error signing failed (fail-open): %s", sign_exc
@@ -105,6 +110,8 @@ class AsqavLettaHook(AsqavAdapter):
                     },
                     result=getattr(result, "value", result),
                 )
+            except DetectorBlockedError:
+                raise
             except Exception as exc:
                 logger.warning(
                     "asqav memory:read.end signing failed (fail-open): %s", exc
@@ -130,6 +137,8 @@ class AsqavLettaHook(AsqavAdapter):
                             "value_preview": str(value)[:_MAX_LEN],
                         },
                     )
+                except DetectorBlockedError:
+                    raise
                 except Exception as exc:
                     logger.warning(
                         "asqav memory:write signing failed (fail-open): %s", exc
@@ -153,6 +162,8 @@ class AsqavLettaHook(AsqavAdapter):
                             },
                             result=str(exc),
                         )
+                    except DetectorBlockedError:
+                        raise
                     except Exception as sign_exc:
                         logger.warning(
                             "asqav memory:write.error signing failed (fail-open): %s",
@@ -170,6 +181,8 @@ class AsqavLettaHook(AsqavAdapter):
                         },
                         result=value if value is not _UNSET else None,
                     )
+                except DetectorBlockedError:
+                    raise
                 except Exception as exc:
                     logger.warning(
                         "asqav memory:write.end signing failed (fail-open): %s", exc

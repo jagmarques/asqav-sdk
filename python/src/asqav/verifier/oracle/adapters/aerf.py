@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..adapter import ChainStep, FormatAdapter, SignatureMaterial
+from ..adapter import ChainStep, FormatAdapter, SignatureMaterial, key_material
 from ..canonical import jcs
 from ..core import sha256_hex
 from ..crypto import FAIL, PASS, SKIPPED, verify_signature
@@ -41,7 +41,7 @@ def _raw_ed25519(key: bytes) -> bytes:
 
     # Return the raw 32-byte Ed25519 key for ``kid`` from the provider, or None.
 def _resolve_raw(key_provider: Any, kid: str) -> bytes | None:
-    material = (key_provider or {}).get(kid)
+    material = key_material(key_provider, kid)
     if material is None:
         return None
     return _raw_ed25519(material if isinstance(material, bytes) else _safe_hex(material))
@@ -63,13 +63,16 @@ class AerfAdapter(FormatAdapter):
         )
 
     def resolve_key(self, doc: dict, key_provider: Any) -> tuple[bytes | None, str]:
-        keys = key_provider or {}
         kid = doc.get("key_id", "")
-        material = keys.get(kid)
+        material = key_material(key_provider, kid)
         if material is None:
             return None, f"key_id {kid!r} not supplied to the key provider"
         raw = _raw_ed25519(material if isinstance(material, bytes) else _safe_hex(material))
         return raw, f"resolved key_id {kid}"
+
+    def unsigned_members(self, doc: dict) -> list[str]:
+        names = ["timestamp", "log_inclusion_proof", *([] if doc.get("parent_signature") else ["parent_key_id"])]
+        return [k for k in names if k in doc]
 
     def signing_input(self, doc: dict) -> bytes:
         # AERF signs the JCS canonical bytes of the stripped payload directly.

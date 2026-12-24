@@ -26,6 +26,7 @@ except ImportError:
     CustomLogger = object  # type: ignore[assignment,misc]
 
 from .. import client as _client
+from .._detectors import DetectorBlockedError
 from ..credentials import resolve_api_key
 from ._base import AsqavAdapter
 
@@ -337,6 +338,8 @@ class AsqavSigningLogger(CustomLogger):
                 result=response_obj,  # 787: proxy log binds the response.
             )
             self._append_index(fields, sig)
+        except DetectorBlockedError:
+            raise
         except Exception as exc:
             # Last-resort guard: nothing from signing or indexing escapes.
             logger.warning(

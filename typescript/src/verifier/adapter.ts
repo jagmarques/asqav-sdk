@@ -111,6 +111,11 @@ export abstract class FormatAdapter {
     return this.extraAxes(doc, keyProvider);
   }
 
+  /** Members the signature leaves out and no other axis checks. */
+  unsignedMembers(_doc: Record<string, unknown>): string[] {
+    return [];
+  }
+
   // Raw so the axis can report a malformed counter; extraAxes never sees the
   // predecessor continuity needs, so the counter is read here instead.
   seqOf(_doc: Record<string, unknown>): unknown {

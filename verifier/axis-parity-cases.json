@@ -3079,5 +3079,140 @@
         }
       ]
     }
+  },
+  "refusal_codes_note": "Receipts with a value that has no canonical bytes. junk is JSON text set beside the payload of the nesting_depth envelope. Each verifier words the note itself; structure, verdict and failure_class are the contract and names is the word both notes hold. Each suite asserts the same rows. The last two rows are controls.",
+  "refusal_codes": [
+    {
+      "name": "high surrogate in a value",
+      "junk": "\"a\\ud800b\"",
+      "expect": {
+        "structure": "FAIL",
+        "verdict": "unverified",
+        "failure_class": "unverifiable",
+        "names": "lone surrogate"
+      }
+    },
+    {
+      "name": "low surrogate in a value",
+      "junk": "\"a\\udc00b\"",
+      "expect": {
+        "structure": "FAIL",
+        "verdict": "unverified",
+        "failure_class": "unverifiable",
+        "names": "lone surrogate"
+      }
+    },
+    {
+      "name": "surrogates in the wrong order",
+      "junk": "\"\\udc00\\ud800\"",
+      "expect": {
+        "structure": "FAIL",
+        "verdict": "unverified",
+        "failure_class": "unverifiable",
+        "names": "lone surrogate"
+      }
+    },
+    {
+      "name": "lone surrogate in a member name",
+      "junk": "[{\"a\\ud800b\":1}]",
+      "expect": {
+        "structure": "FAIL",
+        "verdict": "unverified",
+        "failure_class": "unverifiable",
+        "names": "lone surrogate"
+      }
+    },
+    {
+      "name": "number past the float range",
+      "junk": "1e999",
+      "expect": {
+        "structure": "FAIL",
+        "verdict": "unverified",
+        "failure_class": "unverifiable",
+        "names": "finite"
+      }
+    },
+    {
+      "name": "negative number past the float range in a list",
+      "junk": "[-1e999]",
+      "expect": {
+        "structure": "FAIL",
+        "verdict": "unverified",
+        "failure_class": "unverifiable",
+        "names": "finite"
+      }
+    },
+    {
+      "name": "full surrogate pair",
+      "junk": "{\"\\ud83d\\ude00\":\"\\ud83d\\ude00\"}",
+      "expect": {
+        "structure": "PASS",
+        "verdict": "unverified",
+        "failure_class": "invalid",
+        "names": null
+      }
+    },
+    {
+      "name": "decimal number",
+      "junk": "1.5",
+      "expect": {
+        "structure": "PASS",
+        "verdict": "unverified",
+        "failure_class": "invalid",
+        "names": null
+      }
+    }
+  ],
+  "unknown_kid_note": "signature.kid of the named conformance vector replaced by kid, its key published for the agent of the receipt. listed is what the outer_copies note names as not signed. The reason after it is worded by each verifier. The last row is the control with the published kid.",
+  "unknown_kid": {
+    "vector": "asqav-01-genesis-permit",
+    "cases": [
+      {
+        "name": "unknown kid",
+        "kid": "key_unknown",
+        "expect": {
+          "verdict": "verified",
+          "failure_class": null,
+          "outer_copies": "PASS",
+          "listed": [
+            "signature.kid"
+          ]
+        }
+      },
+      {
+        "name": "empty kid",
+        "kid": "",
+        "expect": {
+          "verdict": "verified",
+          "failure_class": null,
+          "outer_copies": "PASS",
+          "listed": [
+            "signature.kid"
+          ]
+        }
+      },
+      {
+        "name": "null kid",
+        "kid": null,
+        "expect": {
+          "verdict": "verified",
+          "failure_class": null,
+          "outer_copies": "PASS",
+          "listed": [
+            "signature.kid"
+          ]
+        }
+      },
+      {
+        "name": "published kid",
+        "kid": "asqav-oracle-vec-key",
+        "expect": {
+          "verdict": "verified",
+          "failure_class": null,
+          "outer_copies": "PASS",
+          "listed": []
+        }
+      }
+    ]
   }
 }

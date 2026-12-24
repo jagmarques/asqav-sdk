@@ -19,6 +19,7 @@ except ImportError:
     # Exit 1 does not block the harness, so the PreToolUse gate must exit 2.
     sys.exit(2 if sys.argv[1:3] == ["hook", "pretool"] else 1)
 
+from asqav.client import UnsignableTextError
 from asqav.code_authorship import CODE_AUTHORSHIP_WRITE_SCOPE
 from asqav.credentials import resolve_api_key
 
@@ -113,7 +114,9 @@ def _read_event(*, fail_code: int = 1) -> dict[str, Any]:
     # sha256:<hex> over the JCS-canonical bytes of the tool response.
 def _result_digest(tool_response: Any) -> str:
     from asqav.canonicalize import canonicalize
+    from asqav.client._errors import refuse_lone_surrogate
 
+    refuse_lone_surrogate({"tool_response": tool_response})
     digest = hashlib.sha256(canonicalize(tool_response)).hexdigest()
     return f"sha256:{digest}"
 
@@ -415,7 +418,7 @@ def _agent_key_set(
 
 
 #: Axes that establish the receipt is a platform signature over these bytes.
-_PERMIT_AXES = ("signature", "issuer_bind", "key_status", "key_binding")
+_PERMIT_AXES = ("signature", "issuer_bind", "key_status", "key_binding", "outer_copies")
 
 
 def _request_binding_failure(
@@ -495,7 +498,7 @@ def _verify_returned_receipt(
     ) or _freshness_failure(payload)
     if failure:
         return False, failure
-    return True, f"signature verified against the published JWK Set (kid {signature.get('kid')})"
+    return True, f"signature verified against the published JWK Set (kid {report['kid']})"
 
 
 #: Wire decisions that deny the call; the gate blocks, never announces success.
@@ -543,13 +546,17 @@ def hook_posttool(
     """
     event = _read_event()
     receipt_type = _OBSERVATION_RESULT_BOUND if bind_result else _OBSERVATION
-    action_type, context, session_id, fields = _map_event(
-        event,
-        receipt_type=receipt_type,
-        capture_topology="passive_telemetry",
-        bind_result=bind_result,
-        policy_decision=None,
-    )
+    try:
+        action_type, context, session_id, fields = _map_event(
+            event,
+            receipt_type=receipt_type,
+            capture_topology="passive_telemetry",
+            bind_result=bind_result,
+            policy_decision=None,
+        )
+    except UnsignableTextError as exc:
+        print(f"asqav hook: sign failed, proceeding unsigned: {exc}", file=sys.stderr)
+        return
 
     if dry_run:
         api_key = resolve_api_key() or ""

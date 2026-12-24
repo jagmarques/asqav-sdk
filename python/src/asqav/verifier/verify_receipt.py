@@ -285,8 +285,14 @@ def _sig_alphabet_twin(env: dict) -> dict | None:
     return twin
 
 
+#: json.loads joins a full pair, so any surrogate left in a str is a lone one.
+_LONE_SURROGATE_RE = re.compile("[\ud800-\udfff]")
+#: Characters that break a printed line or have no UTF-8 form.
+_UNPRINTABLE_RE = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]")
+
+
 def _scan_shape(obj, max_depth: int | None = None) -> str | None:
-    """Iteratively walk ``obj``; returns "non_finite", "too_deep", or None (ok).
+    """Iteratively walk ``obj``; returns a _SHAPE_MESSAGES key, or None (ok).
     Explicit stack, no recursion: depth alone cannot crash this walk."""
     stack = [(obj, 0)]
     while stack:
@@ -296,11 +302,21 @@ def _scan_shape(obj, max_depth: int | None = None) -> str | None:
         if isinstance(cur, float):
             if not math.isfinite(cur):
                 return "non_finite"
+        elif isinstance(cur, str):
+            if _LONE_SURROGATE_RE.search(cur):
+                return "lone_surrogate"
         elif isinstance(cur, dict):
+            stack.extend((k, depth) for k in cur)
             stack.extend((v, depth + 1) for v in cur.values())
         elif isinstance(cur, list):
             stack.extend((v, depth + 1) for v in cur)
     return None
+
+
+def _printable(text) -> str:
+    """``text`` on one line, with control characters, line separators and
+    lone surrogates escaped."""
+    return _UNPRINTABLE_RE.sub(lambda m: m.group().encode("unicode_escape").decode("ascii"), str(text))
 
 
 def _contains_non_finite(obj) -> bool:
@@ -317,6 +333,9 @@ def _contains_non_finite(obj) -> bool:
 _SHAPE_MESSAGES = {
     "non_finite": "receipt carries a non-finite number (NaN/Infinity); it cannot be canonicalised",
     "too_deep": f"receipt nesting exceeds the supported depth (> {MAX_NESTING_DEPTH} levels)",
+    "lone_surrogate": (
+        "receipt carries a lone surrogate, which has no UTF-8 form; it cannot be canonicalised"
+    ),
 }
 
 #: Public verdict vocabulary (criteria 418/438). The per-axis PASS/FAIL/SKIPPED
@@ -589,6 +608,14 @@ def _b64decode(value: str) -> bytes:
     s = value.replace("-", "+").replace("_", "/")
     s += "=" * ((-len(s)) % 4)
     return base64.b64decode(s, validate=False)
+
+
+# Key bytes a directory entry publishes; b'' on junk, which verifies nothing.
+def key_bytes(value: object) -> bytes:
+    try:
+        return _b64decode(value) if isinstance(value, str) else b""
+    except ValueError:
+        return b""
 
 
 # RFC 7638 JWK thumbprint over an ML-DSA key; inlined, mirrors key_thumbprint.
@@ -1566,7 +1593,7 @@ def _select_agent_bound_key(jwks: dict, agent_id, issuer_id, org_id, msg, sig, a
         return None, None, False
     last = None
     for k in candidates[:_AGENT_BIND_CANDIDATE_CAP]:
-        res = verify_signature(_b64decode(k["public_key"]), msg, sig, k.get("alg") or alg_hint)
+        res = verify_signature(key_bytes(k["public_key"]), msg, sig, k.get("alg") or alg_hint)
         if res[0] == "PASS":
             return k, res, False
         last = res
@@ -1637,7 +1664,7 @@ def _entry_material(entry):
     # (public_key_bytes, status, alg) of a matched entry; three Nones on a miss.
     if entry is None:
         return None, None, None
-    return _b64decode(entry["public_key"]), entry.get("status"), entry.get("alg")
+    return key_bytes(entry["public_key"]), entry.get("status"), entry.get("alg")
 
 
 def _signing_key_resolution(jwks: dict, kid: str, payload: dict, envelope: dict):
@@ -1678,7 +1705,7 @@ def resolve_key(jwks: dict, kid: str):
     k = _sole_match(jwks, kid)
     if k is None:
         return None, None, None
-    return _b64decode(k["public_key"]), k.get("status"), k.get("alg")
+    return key_bytes(k["public_key"]), k.get("status"), k.get("alg")
 
 
 def resolve_key_issuer(jwks: dict, kid: str):
@@ -1694,7 +1721,7 @@ def resolve_key_by_agent_id(jwks: dict, agent_id: str, issuer_id: str, org_id: s
     if k is None:
         return None, None, None, None, None
     return (
-        _b64decode(k["public_key"]),
+        key_bytes(k["public_key"]),
         k.get("status"),
         k.get("alg"),
         k.get("kid"),
@@ -1815,7 +1842,7 @@ def check_key_status_at(cutoff, status, issued_at: str, revoked_at=None, trusted
 def check_key_status(status, issued_at: str, revoked_at=None, has_trusted_anchor: bool = False, revocation_reason=None):
     """Gate the verdict on the signing key's published status. A revoked
     key never PASSes on timestamps alone; pre-issuance revocation FAILs."""
-    s = (status or "").lower()
+    s = status.lower() if isinstance(status, str) else ""
     kind = key_status_kind(status, revocation_reason)
     if kind == "compromised":
         return "FAIL", (
@@ -2068,6 +2095,8 @@ _OUTER_SIGNED_LABEL = {
     "message_sha256": "the canonical signed bytes",
     "public_key_b64": "the verifying key",
     "compliance_mode": "the payload",
+    "signature.kid": "the verifying key",
+    "signature.alg": "the verifying key",
 }
 
 #: Export timestamps: date, optional clock, optional zone (none is UTC).
@@ -2320,12 +2349,56 @@ def _flat_outer_note(raw: dict, key_bytes, key_kid) -> tuple:
     return "PASS", f"not signed, do not rely on: {', '.join(names)}"
 
 
-def _outer_copy_outcomes(raw: dict, payload: dict, sig_obj: dict, msg: bytes, key_bytes) -> list:
+def _alg_name(alg: str) -> str:
+    """The upper-case algorithm name; EdDSA is the JOSE name of Ed25519 here."""
+    return "ED25519" if alg.upper() == "EDDSA" else alg.upper()
+
+
+def _names_another_key(jwks, kid: str, verifying: bytes | None) -> bool:
+    """True when ``kid`` names published keys, none of them ``verifying``."""
+    keys = jwks.get("keys") if isinstance(jwks, dict) else None
+    if not isinstance(keys, list):
+        return False
+    named = [k for k in keys if isinstance(k, dict) and kid in (k.get("kid"), k.get("issuer_id"))]
+    return bool(named) and all(key_bytes(k.get("public_key")) != verifying for k in named)
+
+
+def _key_name_outcomes(
+    payload: dict, sig_obj: dict, signer: dict | None, verifying: bytes | None, jwks: dict | None,
+) -> list:
+    """signature.kid and signature.alg against the published key that verified;
+    a missing or unknown kid is listed, since agent resolution verifies it."""
+    if signer is None:
+        return []
+    out = []
+    kid = sig_obj.get("kid")
+    if kid is None or kid == "":
+        out.append(("signature.kid", None))
+    elif not isinstance(kid, str):
+        out.append(("signature.kid", False))
+    elif kid not in (signer.get("kid"), signer.get("issuer_id"), payload.get("issuer_id")):
+        out.append(("signature.kid", False if _names_another_key(jwks, kid, verifying) else None))
+    published = signer.get("alg")
+    if "alg" in sig_obj and isinstance(published, str):
+        alg = sig_obj["alg"]
+        if not isinstance(alg, str) or _alg_name(alg) != _alg_name(published):
+            out.append(("signature.alg", False))
+    return out
+
+
+def _outer_copy_outcomes(
+    raw: dict, payload: dict, sig_obj: dict, msg: bytes, key_bytes, signer=None, jwks=None,
+) -> list:
     out = _text_copy_outcomes(raw, payload) + _time_copy_outcomes(raw, payload)
     out += _envelope_copy_outcomes(raw, sig_obj) + _byte_copy_outcomes(raw, msg, key_bytes)
     if "compliance_mode" in raw:
         out.append(("compliance_mode", raw["compliance_mode"] is True))
+    out += _key_name_outcomes(payload, sig_obj, signer, key_bytes, jwks)
     return out + _stray_outcomes(raw, payload, sig_obj)
+
+
+#: Why a listed signature.kid cannot be relied on.
+_KID_NOT_COVERED = "signature.kid is missing or names no published key, and the signature does not cover it"
 
 
 def _outer_copy_note(outcomes: list, raw: dict) -> tuple:
@@ -2346,10 +2419,12 @@ def _outer_copy_note(outcomes: list, raw: dict) -> tuple:
         parts.append(f"outer copies agree with the signed payload: {', '.join(agreed)}")
     if unattested:
         parts.append(f"not signed, do not rely on: {', '.join(unattested)}")
+    if "signature.kid" in unattested:
+        parts.append(_KID_NOT_COVERED)
     return "PASS", "; ".join(parts) or "no outer copies carried; the signed payload is the whole receipt"
 
 
-def check_outer_copies(raw: dict, msg: bytes, key_bytes=None, key_kid=None):
+def check_outer_copies(raw: dict, msg: bytes, key_bytes=None, key_kid=None, signer=None, jwks=None):
     """(result, note) for the outer_copies axis. No signature covers an export's
     plain copies, so each is compared with its signed value: mismatch FAILs."""
     payload = raw.get("payload") if isinstance(raw, dict) else None
@@ -2360,7 +2435,7 @@ def check_outer_copies(raw: dict, msg: bytes, key_bytes=None, key_kid=None):
             return _flat_outer_note(raw, key_bytes, key_kid)
         return "PASS", "no signed payload object; no outer copies compared"
     sig_obj = _signature_object(normalise_envelope(raw), payload)
-    return _outer_copy_note(_outer_copy_outcomes(raw, payload, sig_obj, msg, key_bytes), raw)
+    return _outer_copy_note(_outer_copy_outcomes(raw, payload, sig_obj, msg, key_bytes, signer, jwks), raw)
 
 
 #: What this verifier does not check, carried in every result so silence never
@@ -3159,7 +3234,7 @@ def _agent_fallback_signature(
     pk_a, alg_a = None, None
     agent_note = ""
     if entry_a is not None:
-        pk_a, alg_a = _b64decode(entry_a["public_key"]), entry_a.get("alg")
+        pk_a, alg_a = key_bytes(entry_a["public_key"]), entry_a.get("alg")
         if sig_res_a is not None and sig_res_a[0] == "PASS":
             sig_res = sig_res_a
             eff = (
@@ -3234,7 +3309,7 @@ def _key_and_signature_rows(
     prior_jwks=None, status_cutoff=None,
 ):
     """Rows for issuer_key, issuer_bind, key_status and signature, plus the
-    verifying key. Returns ``(rows, eff_pk, eff_alg, acknowledging_kid)``."""
+    verifying key and the names it is published under."""
     entry, ambiguous = _signing_key_resolution(jwks, kid, payload, envelope)
     pk, status, jwks_alg = _entry_material(entry)
     if pk is None:
@@ -3243,7 +3318,7 @@ def _key_and_signature_rows(
             ("issuer_key", "FAIL", note),
             ("signature", "SKIPPED", "no issuer key to verify against"),
         ]
-        return rows, None, None, acknowledging_kid
+        return rows, None, None, acknowledging_kid, {}
     _raw_sig = sig_obj.get("sig", "")
     carrier = _sig_carrier(_raw_sig)
     if carrier is None:
@@ -3253,8 +3328,7 @@ def _key_and_signature_rows(
         decoded = _strict_b64(_raw_sig)
         sig = decoded if decoded is not None else b""
         sig_res = verify_signature(pk, msg, sig, alg or jwks_alg)
-    eff_kid = kid if kid and kid in (entry.get("issuer_id"), entry.get("kid")) else entry.get("kid")
-    eff = (status, eff_kid, key_issuer_of(entry), revoked_at_of(entry), pk, jwks_alg, entry.get("revocation_reason") if isinstance(entry, dict) else None)
+    eff = (status, entry.get("kid"), key_issuer_of(entry), revoked_at_of(entry), pk, jwks_alg, entry.get("revocation_reason") if isinstance(entry, dict) else None)
     agent_note = ""
     if sig_res[0] != "PASS" and carrier is not None:
         sig_res, eff, agent_note = _agent_fallback_signature(
@@ -3282,7 +3356,8 @@ def _key_and_signature_rows(
     _succession = check_rotation_succession(entry, _verifying_key(rows, eff_pk), prior_jwks)
     if _succession is not None:
         rows = [("issuer_key", *_succession)] + rows[1:]
-    return rows, eff_pk, eff_alg, bound_counterparty_kid(acknowledging_kid, eff_kid, eff_issuer)
+    signer_names = {"kid": eff_kid, "issuer_id": eff_issuer}
+    return rows, eff_pk, eff_alg, bound_counterparty_kid(acknowledging_kid, eff_kid, eff_issuer), signer_names
 
 
 def _verifying_key(rows, eff_pk):
@@ -3290,6 +3365,13 @@ def _verifying_key(rows, eff_pk):
     under, None when it did not PASS."""
     passed = any(name == "signature" and res == "PASS" for name, res, _ in rows)
     return eff_pk if passed else None
+
+
+def _verified_signer(rows, eff_pk, eff_alg, signer_names) -> dict | None:
+    """Published names of the key the signature verified under, else None."""
+    if _verifying_key(rows, eff_pk) is None:
+        return None
+    return {**signer_names, "alg": eff_alg}
 
 
 def run(
@@ -3331,7 +3413,7 @@ def run(
         )
         print("\n  => unverified (failure_class: unverifiable; no payload to verify)")
         return 2
-    shape = _scan_shape(envelope, max_depth=MAX_NESTING_DEPTH)
+    shape = _scan_shape(raw_entry, max_depth=MAX_NESTING_DEPTH)
     if shape is None:
         shape = _scan_shape(predecessor_payload, max_depth=MAX_NESTING_DEPTH)
     if shape is not None:
@@ -3347,7 +3429,7 @@ def run(
     )
     if refusal is not None:
         print("Asqav receipt verification")
-        print(f"  [FAIL] input       {refusal}")
+        print(f"  [FAIL] input       {_printable(refusal)}")
         print("\n  => unverified (failure_class: unverifiable; never reported verified)")
         return 2
     try:
@@ -3370,10 +3452,11 @@ def run(
         trust_bundle=trust_bundle,
     )
 
-    rows, eff_pk, eff_alg, acknowledging_kid = _key_and_signature_rows(
+    rows, eff_pk, eff_alg, acknowledging_kid, signer_names = _key_and_signature_rows(
         jwks, kid, alg, sig_obj, payload, envelope, msg, anchor_eval, acknowledging_kid,
         status_cutoff=status_cutoff,
     )
+    signer = _verified_signer(rows, eff_pk, eff_alg, signer_names)
     results.extend(rows)
 
     # Outside the else on purpose: a receipt binding no thumbprint still reports
@@ -3383,7 +3466,8 @@ def run(
     results.append(("payload_digest", *check_payload_digest(payload)[:2]))
     if policy_digest is not None:
         results.append((CUTOFF_AXES["policy_digest"], *check_policy_digest(payload, policy_digest)))
-    results.append(("outer_copies", *check_outer_copies(raw_entry, msg, _verifying_key(rows, eff_pk))))
+    copies = check_outer_copies(raw_entry, msg, _verifying_key(rows, eff_pk), signer=signer, jwks=jwks)
+    results.append(("outer_copies", *copies))
     results.append(("chain", *check_chain(payload, predecessor_payload)))
     results.append(("anchors", anchor_eval.result, anchor_eval.note))
     results.extend(check_at_time(payload, at_time))
@@ -3392,13 +3476,14 @@ def run(
 
     print("Asqav receipt verification")
     print(f"  canonical bytes: sha256:{hashlib.sha256(msg).hexdigest()}")
-    print(f"  signature.kid:   {kid}")
-    # The algorithm is per-receipt, verbatim from the signed envelope: ML-DSA-65
-    # for cloud-issued receipts, Ed25519/ES256 for locally signed ones.
-    print(f"  signature.alg:   {alg}")
+    # No signature covers kid and alg: show the key that verified, or say that
+    # the receipt's own words were not checked.
+    for member, claimed in (("kid", kid), ("alg", alg)):
+        shown = signer[member] if signer else f"{claimed} (claimed by the receipt, not checked)"
+        print(f"  signature.{member}:   {_printable(shown)}")
     for name, res, note in results:
         mark = {"PASS": "ok", "FAIL": "FAIL", "SKIPPED": "skip"}[res]
-        print(f"  [{mark:>4}] {name:<11} {note}")
+        print(f"  [{mark:>4}] {name:<11} {_printable(note)}")
 
     # Expiry is its own axis and never folds the verdict.
     verdict, failure_class = _fold_verdict(results, keyed=is_keyed_digest(payload))
@@ -3557,7 +3642,7 @@ def run_structured(
             "registry_version": REGISTRY_VERSION,
             "trust_bundle": _tb_identity,
         }
-    shape = _scan_shape(envelope, max_depth=MAX_NESTING_DEPTH)
+    shape = _scan_shape(raw_entry, max_depth=MAX_NESTING_DEPTH)
     if shape is None:
         shape = _scan_shape(predecessor_payload, max_depth=MAX_NESTING_DEPTH)
     if shape is not None:
@@ -3626,10 +3711,11 @@ def run_structured(
         trust_bundle=trust_bundle,
     )
 
-    rows, eff_pk, eff_alg, acknowledging_kid = _key_and_signature_rows(
+    rows, eff_pk, eff_alg, acknowledging_kid, signer_names = _key_and_signature_rows(
         jwks, kid, alg, sig_obj, payload, envelope, msg, anchor_eval, acknowledging_kid,
         prior_jwks=prior_jwks, status_cutoff=status_cutoff,
     )
+    signer = _verified_signer(rows, eff_pk, eff_alg, signer_names)
     axes.extend(_struct_axis(*row) for row in rows)
 
     # Outside the else on purpose: a receipt binding no thumbprint still reports
@@ -3645,7 +3731,8 @@ def run_structured(
     axes.append(_struct_axis("payload_digest", pd_res, pd_note, pd_applicability))
     if policy_digest is not None:
         axes.append(_struct_axis(CUTOFF_AXES["policy_digest"], *check_policy_digest(payload, policy_digest)))
-    axes.append(_struct_axis("outer_copies", *check_outer_copies(raw_entry, msg, _verifying_key(rows, eff_pk))))
+    copies = check_outer_copies(raw_entry, msg, _verifying_key(rows, eff_pk), signer=signer, jwks=jwks)
+    axes.append(_struct_axis("outer_copies", *copies))
     axes.append(_struct_axis("chain", *check_chain(payload, predecessor_payload)))
     axes.append(_struct_axis("anchors", anchor_eval.result, anchor_eval.note))
     axes.extend(_struct_axis(*row) for row in check_at_time(payload, at_time))
@@ -3665,8 +3752,8 @@ def run_structured(
         "failure_class": failure_class,
         "axes": axes,
         "canonical_sha256": hashlib.sha256(msg).hexdigest(),
-        "kid": kid,
-        "alg": alg,
+        "kid": signer["kid"] if signer else None,
+        "alg": signer["alg"] if signer else None,
         "registry_edition": REGISTRY_EDITION,
         "registry_version": REGISTRY_VERSION,
         "trust_bundle": _tb_identity,
@@ -3674,9 +3761,9 @@ def run_structured(
 
 
 def _load(path: str) -> dict:
-    if path == "-":
-        return _parse_object(sys.stdin.read(), "stdin")
     try:
+        if path == "-":
+            return _parse_object(sys.stdin.read(), "stdin")
         with open(path, encoding="utf-8") as fh:
             text = fh.read()
     except OSError as exc:

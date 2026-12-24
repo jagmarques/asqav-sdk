@@ -72,6 +72,13 @@ class ChainStep:
     recompute: Any
 
 
+    # What a caller-supplied key map holds under name; None for any other shape.
+def key_material(key_provider: Any, name: Any) -> Any:
+    if not isinstance(key_provider, dict) or not isinstance(name, str):
+        return None
+    return key_provider.get(name)
+
+
 class FormatAdapter(ABC):
     """One receipt format's binding to the shared verification core.
     Subclasses implement six methods; ``detect`` is a structural fingerprint."""
@@ -118,6 +125,10 @@ class FormatAdapter(ABC):
     def extra_axes(self, doc: dict, key_provider: Any) -> list[tuple[str, str, str]]:
         """Format-specific axes beyond structure, signature and chain.
         ``(axis, result, note)`` per required check; a missing layer FAILs."""
+        return []
+
+    def unsigned_members(self, doc: dict) -> list[str]:
+        """Members the signature leaves out and no other axis checks."""
         return []
 
     def seq_of(self, doc: dict) -> Any:

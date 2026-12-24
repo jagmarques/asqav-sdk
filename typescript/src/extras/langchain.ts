@@ -2,7 +2,7 @@
 // enableLangchainGovernance({ agentName }) or
 // AsqavCallbackHandler.create({...})
 
-import { AsqavAdapter, raiseMissingPeer, safeStringify, type AsqavAdapterOptions } from "./_base.js";
+import { AsqavAdapter, raiseMissingPeer, safeStringify, truncate, type AsqavAdapterOptions } from "./_base.js";
 
 // Local LangChain.js types so this module compiles even when the peer
 // package is not installed. The actual base class is loaded lazily.
@@ -30,12 +30,6 @@ interface BaseCallbackHandlerLike {
 }
 
 type BaseCallbackHandlerCtor = new (...args: unknown[]) => BaseCallbackHandlerLike;
-
-const MAX_PREVIEW = 200;
-
-function truncate(s: string, max = MAX_PREVIEW): string {
-  return s.length > max ? s.slice(0, max) : s;
-}
 
 // Lazily import BaseCallbackHandler from @langchain/core.
 // Re-throws a clear error when the optional peer is missing.
@@ -91,7 +85,7 @@ export class AsqavCallbackHandler extends AsqavAdapter {
       handleChainStart(
         serialized: LCSerialized | null | undefined,
         inputs: Record<string, unknown>,
-      ): void {
+      ): Promise<void> {
         // Guard: LCEL/RunnableLambda passes non-object inputs
         // (str/arr/num) Object.keys on a string yields index keys
         // ["0","1",...], so guard first
@@ -104,64 +98,63 @@ export class AsqavCallbackHandler extends AsqavAdapter {
         // serialized may be null on the LCEL/RunnableLambda path; fall back
         // to a stable "chain" label so the receipt is always signed.
         if (!serialized) {
-          this._asqav._emit("chain:start", {
+          return this._asqav._emit("chain:start", {
             chain: "chain",
             input_keys,
           });
-          return;
         }
         const fallbackName = (serialized.id ?? ["unknown"]).slice(-1)[0];
-        this._asqav._emit("chain:start", {
+        return this._asqav._emit("chain:start", {
           chain: String(serialized.name ?? fallbackName),
           input_keys,
         });
       }
 
-      handleChainEnd(outputs: Record<string, unknown>): void {
-        this._asqav._emit("chain:end", {
+      handleChainEnd(outputs: Record<string, unknown>): Promise<void> {
+        return this._asqav._emit("chain:end", {
           output_keys: Object.keys(outputs ?? {}),
         }, outputs);
       }
 
-      handleChainError(err: Error): void {
-        this._asqav._emit("chain:error", {
+      handleChainError(err: Error): Promise<void> {
+        return this._asqav._emit("chain:error", {
           error_type: err?.name ?? "Error",
           error: truncate(String(err?.message ?? err)),
         }, String(err?.message ?? err));
       }
 
-      handleToolStart(serialized: LCSerialized, input: string): void {
+      handleToolStart(serialized: LCSerialized, input: string): Promise<void> {
         const fallbackName = (serialized.id ?? ["unknown"]).slice(-1)[0];
-        this._asqav._emit("tool:start", {
+        return this._asqav._emit("tool:start", {
           tool: String(serialized.name ?? fallbackName),
           input: truncate(String(input ?? "")),
         });
       }
 
-      handleToolEnd(output: unknown): void {
+      handleToolEnd(output: unknown): Promise<void> {
         const outStr = safeStringify(output);
-        this._asqav._emit("tool:end", {
+        return this._asqav._emit("tool:end", {
           output_type: typeof output,
           output_length: outStr?.length ?? 0,
         }, output);
       }
 
-      handleToolError(err: Error): void {
-        this._asqav._emit("tool:error", {
+      handleToolError(err: Error): Promise<void> {
+        return this._asqav._emit("tool:error", {
           error_type: err?.name ?? "Error",
           error: truncate(String(err?.message ?? err)),
         }, String(err?.message ?? err));
       }
 
-      handleLLMStart(serialized: LCSerialized, prompts: string[]): void {
+      handleLLMStart(serialized: LCSerialized, prompts: string[]): Promise<void> {
         const fallbackName = (serialized.id ?? ["unknown"]).slice(-1)[0];
-        this._asqav._emit("llm:start", {
+        return this._asqav._emit("llm:start", {
           model: String(serialized.name ?? fallbackName),
           prompt_count: Array.isArray(prompts) ? prompts.length : 0,
         });
       }
 
-      handleLLMEnd(result: LCLLMResult): void {
+      handleLLMEnd(result: LCLLMResult): Promise<void> {
         const generationCount = (result?.generations ?? []).reduce(
           (acc, gens) => acc + (gens?.length ?? 0),
           0,
@@ -175,11 +168,11 @@ export class AsqavCallbackHandler extends AsqavAdapter {
             ),
           );
         }
-        this._asqav._emit("llm:end", ctx, ctx);
+        return this._asqav._emit("llm:end", ctx, ctx);
       }
 
-      handleLLMError(err: Error): void {
-        this._asqav._emit("llm:error", {
+      handleLLMError(err: Error): Promise<void> {
+        return this._asqav._emit("llm:error", {
           error_type: err?.name ?? "Error",
           error: truncate(String(err?.message ?? err)),
         }, String(err?.message ?? err));
@@ -196,8 +189,8 @@ export class AsqavCallbackHandler extends AsqavAdapter {
   }
 
   /** Internal hook used by the inner LangChain subclass. */
-  public _emit(actionType: string, context: Record<string, unknown>, result?: unknown): void {
-    this.signAction({ actionType, context, result });
+  public _emit(actionType: string, context: Record<string, unknown>, result?: unknown): Promise<void> {
+    return this.signAction({ actionType, context, result });
   }
 }
 

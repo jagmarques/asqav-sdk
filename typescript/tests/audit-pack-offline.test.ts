@@ -153,6 +153,24 @@ describe("audit-pack verify --offline", () => {
     expect(report.bundle).toMatchObject({ status: "invalid", reason: "bundle signature: signature mismatch" });
   });
 
+  it.each(["\ud800", "\udc00"])("never verifies a pack changed to hold a lone surrogate: %j", (text) => {
+    const { pack, jwks, keys } = minted();
+    const [first, second] = pack.receipts;
+    first.payload.note = "\ufffd";
+    Object.assign(first, signEntry(keys.secretKey, first.payload));
+    second.payload.previousReceiptHash = sha256Hex(asqavJcs(first.payload));
+    Object.assign(second, signEntry(keys.secretKey, second.payload));
+    pack.receipts = [first, second];
+    seal(pack, keys.secretKey, keys.publicKey);
+    // NEGCTL: the same pack is verified before the change
+    expect(verifyAuditPackOffline(JSON.stringify(pack), JSON.stringify(jwks)).bundle.status).toBe("verified");
+    first.payload.note = text;
+    const report = verifyAuditPackOffline(JSON.stringify(pack), JSON.stringify(jwks));
+    expect(report.bundle).toMatchObject({ status: "invalid", reason: expect.stringContaining("lone surrogate") });
+    expect(report.receipts[0].signature).not.toBe("signature valid");
+    expect(report.exit_code).toBe(1);
+  });
+
   it("fails an edited pack member through the bundle digest", () => {
     const report = verifyAuditPackOffline(editedPack((p) => (p.regime_mapping = { eu_ai_act: [] })));
     expect(report.bundle.reason).toBe("bundle_digest does not match the pack contents");

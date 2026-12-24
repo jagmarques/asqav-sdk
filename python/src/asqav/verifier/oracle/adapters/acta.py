@@ -7,7 +7,7 @@ from typing import Any
 
 from asqav.verifier import verify_receipt as _vr
 
-from ..adapter import ChainStep, FormatAdapter, SignatureMaterial
+from ..adapter import ChainStep, FormatAdapter, SignatureMaterial, key_material
 from ..canonical import jcs
 from ..core import sha256_hex
 
@@ -57,16 +57,22 @@ class ActaAdapter(FormatAdapter):
 
     def resolve_key(self, doc: dict, key_provider: Any) -> tuple[bytes | None, str]:
         kid = doc.get("signature", {}).get("kid", "")
-        for jwk in (key_provider or {}).get("keys", []):
-            if jwk.get("kid") != kid:
+        keys = key_material(key_provider, "keys")
+        for jwk in keys if isinstance(keys, list) else []:
+            if not isinstance(jwk, dict) or jwk.get("kid") != kid:
                 continue
             if jwk.get("kty") != "OKP" or jwk.get("crv") != "Ed25519":
                 return None, f"kid {kid!r} is not an OKP/Ed25519 JWK"
-            raw = _vr._b64decode(jwk.get("x", ""))
+            raw = _vr.key_bytes(jwk.get("x"))
             if len(raw) != 32:
                 return None, f"kid {kid!r} Ed25519 key is {len(raw)} bytes, expected 32"
             return raw, f"resolved kid {kid} from ACTA JWK Set"
         return None, f"kid {kid!r} not in ACTA JWK Set"
+
+    def unsigned_members(self, doc: dict) -> list[str]:
+        checked = ("alg", "kid", "sig")
+        top = [k for k in doc if k not in ("payload", "signature")]
+        return top + [f"signature.{k}" for k in doc["signature"] if k not in checked]
 
     def signing_input(self, doc: dict) -> bytes:
         # Baseline: Ed25519 signs the payload's JCS bytes directly, no pre-hash.

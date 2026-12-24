@@ -197,8 +197,10 @@
       }
     },
     "CounterpartyBindingVerification": {
-      "class": "(valid: 'bool | None', envelope_hash_matches: 'bool | None', kid_matches: 'bool | None', label: 'str | None') -> None",
-      "members": {}
+      "class": "(valid: 'bool | None', envelope_hash_matches: 'bool | None', kid_matches: 'bool | None', label: 'str | None', note: 'str | None' = None) -> None",
+      "members": {
+        "note": "NoneType None"
+      }
     },
     "DEFAULT_RECEIPT_HEADER": {
       "value": "str 'x-asqav-receipt'"
@@ -315,8 +317,9 @@
       }
     },
     "ReplayStep": {
-      "class": "(index: 'int', action_type: 'str', context: 'dict[str, Any] | None', timestamp: 'float', signature_id: 'str', verification_url: 'str', chain_valid: 'bool', explanation: 'str', prev_chain_hash: 'str | None' = None, signed_envelope: 'dict[str, Any] | None' = None) -> None",
+      "class": "(index: 'int', action_type: 'str', context: 'dict[str, Any] | None', timestamp: 'float', signature_id: 'str', verification_url: 'str', chain_valid: 'bool', explanation: 'str', prev_chain_hash: 'str | None' = None, signed_envelope: 'dict[str, Any] | None' = None, chain_error: 'str | None' = None) -> None",
       "members": {
+        "chain_error": "NoneType None",
         "prev_chain_hash": "NoneType None",
         "signed_envelope": "NoneType None"
       }
@@ -335,6 +338,10 @@
         "total_actions": "int 0",
         "verify_chain": "(self) -> 'bool'"
       }
+    },
+    "ResultNotSignedError": {
+      "class": "(action_type: 'str', result: 'Any') -> 'None'",
+      "members": {}
     },
     "RiskRuleResponse": {
       "class": "(id: 'str', name: 'str', action_pattern: 'str', risk_level: 'str', approval_override: 'int | None', priority: 'int', entity_weights: 'dict[str, float] | None' = None, time_schedule: 'dict[str, Any] | None' = None, created_at: 'str' = '') -> None",
@@ -454,6 +461,10 @@
     },
     "TokenResponse": {
       "class": "(token: 'str', expires_at: 'float', algorithm: 'str') -> None",
+      "members": {}
+    },
+    "UnsignableTextError": {
+      "class": "(where: 'str') -> 'None'",
       "members": {}
     },
     "VERDICT_UNVERIFIED": {
@@ -657,11 +668,11 @@
     "normalize_context": {
       "function": "(context: 'dict[str, Any] | None') -> 'dict[str, Any] | None'"
     },
-    "post_applied_attestation": {
-      "function": "(signature_id: 'str', *, applied_at: 'str', outcome: 'str', executor_pubkey_b64: 'str', executor_algorithm: 'str', signature_b64: 'str', error_code: 'str | None' = None) -> 'dict[str, Any]'"
-    },
     "oversight_attestation": {
       "function": "(payload: dict[str, object], *, reviewer_key: tuple[str, bytes] | None = None) -> str"
+    },
+    "post_applied_attestation": {
+      "function": "(signature_id: 'str', *, applied_at: 'str', outcome: 'str', executor_pubkey_b64: 'str', executor_algorithm: 'str', signature_b64: 'str', error_code: 'str | None' = None) -> 'dict[str, Any]'"
     },
     "reconstruct_signed_message": {
       "function": "(*, statement_hash: 'str', commitment: 'str', commitment_alg: 'str', key_id: 'str', claim_type: 'str', server_timestamp: 'str', action_id: 'str', agent_id: 'str', org_id: 'str') -> 'bytes'"
@@ -700,16 +711,16 @@
       "function": "(delegation_id: 'str') -> 'dict[str, Any]'"
     },
     "secure": {
-      "function": "(func: 'F') -> 'F'"
+      "function": "(func: 'F | None' = None, *, strict: 'bool' = False) -> 'F | Callable[[F], F]'"
     },
     "secure_async": {
-      "function": "(func: 'F') -> 'F'"
+      "function": "(func: 'F | None' = None, *, strict: 'bool' = False) -> 'F | Callable[[F], F]'"
     },
     "session": {
       "function": "() -> 'Generator[Session, None, None]'"
     },
     "sign": {
-      "function": "(func: 'Any' = None, *, action_type: 'str | None' = None) -> 'Any'"
+      "function": "(func: 'Any' = None, *, action_type: 'str | None' = None, strict: 'bool' = False) -> 'Any'"
     },
     "sign_reasoning": {
       "function": "(agent: 'Any', prompt: 'Any', trace: 'Any', output: 'Any', action_type: 'str' = 'ai:reasoning', context: 'dict[str, Any] | None' = None, trace_id: 'str | None' = None, parent_id: 'str | None' = None, store_raw: 'bool' = False, retention_days: 'int | None' = None) -> 'ReasoningReceipt'"
@@ -971,6 +982,10 @@
       "class": "<inherited>",
       "members": {}
     },
+    "ResultNotSignedError": {
+      "class": "(action_type: 'str', result: 'Any') -> 'None'",
+      "members": {}
+    },
     "RiskRuleResponse": {
       "class": "(id: 'str', name: 'str', action_pattern: 'str', risk_level: 'str', approval_override: 'int | None', priority: 'int', entity_weights: 'dict[str, float] | None' = None, time_schedule: 'dict[str, Any] | None' = None, created_at: 'str' = '') -> None",
       "members": {
@@ -1082,6 +1097,10 @@
     },
     "USER_AGENT": {
       "value": "str 'asqav-python/<release> (+https://www.asqav.com)'"
+    },
+    "UnsignableTextError": {
+      "class": "(where: 'str') -> 'None'",
+      "members": {}
     },
     "VerificationDetail": {
       "class": "(signer_key_match: 'bool', signature_valid: 'bool', algorithm_match: 'bool', agent_active: 'bool', validation_label: 'str', signed_at_skew_seconds: 'float | None' = None, chain_valid: 'bool | None' = None, anchor_valid_ots: 'bool | None' = None, anchor_valid_rfc3161: 'bool | None' = None, anchor_status_ots: 'str | None' = None, anchor_status_rfc3161: 'str | None' = None, anchor_independent_rfc3161: 'str | None' = None, missing_fields: 'list[str] | None' = None, policy_digest_resolved: 'bool | None' = None, duplicate_emission_candidate: 'bool | None' = None, regimes_satisfied: 'list[str]' = <factory>) -> None",
@@ -1249,10 +1268,10 @@
       "function": "(delegation_id: 'str') -> 'dict[str, Any]'"
     },
     "secure": {
-      "function": "(func: 'F') -> 'F'"
+      "function": "(func: 'F | None' = None, *, strict: 'bool' = False) -> 'F | Callable[[F], F]'"
     },
     "secure_async": {
-      "function": "(func: 'F') -> 'F'"
+      "function": "(func: 'F | None' = None, *, strict: 'bool' = False) -> 'F | Callable[[F], F]'"
     },
     "span": {
       "function": "(name: 'str', attributes: 'dict[str, Any] | None' = None) -> 'Generator[Span, None, None]'"

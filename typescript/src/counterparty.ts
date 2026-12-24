@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import { canonicalJson } from "./jcs.js";
 import {
   exceedsDepth,
+  hasLoneSurrogate,
   isPreservedContainer,
   isRawFloatLeaf,
   parseJsonPreservingFloats,
@@ -42,7 +43,12 @@ export interface CounterpartyBindingVerification {
   envelopeHashMatches: boolean | null;
   kidMatches: boolean | null;
   label: "matches" | "mismatch" | "unresolved" | "kid_mismatch" | "malformed" | "legacy_scope" | "unrecognised_scope" | "profile_unsupported" | null;
+  /** What the outcome does not cover; absent when there is nothing to add. */
+  note?: string;
 }
+
+const UNCOVERED_TEXT_NOTE =
+  "the acknowledgment holds text with no UTF-8 form outside the envelope hash; this result does not cover it";
 
 export const BINDING_SCOPE = "envelope_minus_anchors";
 
@@ -268,13 +274,14 @@ export function verifyCounterpartyBinding(
     kidMatches = ackKid === expectAckFrom;
   }
 
+  const note = hasLoneSurrogate(acknowledgmentEnvelope) ? { note: UNCOVERED_TEXT_NOTE } : {};
   if (!envelopeHashMatches) {
-    return { valid: false, envelopeHashMatches: false, kidMatches, label: "mismatch" };
+    return { valid: false, envelopeHashMatches: false, kidMatches, label: "mismatch", ...note };
   }
   if (kidMatches === false) {
-    return { valid: false, envelopeHashMatches: true, kidMatches: false, label: "kid_mismatch" };
+    return { valid: false, envelopeHashMatches: true, kidMatches: false, label: "kid_mismatch", ...note };
   }
-  return { valid: true, envelopeHashMatches: true, kidMatches, label: "matches" };
+  return { valid: true, envelopeHashMatches: true, kidMatches, label: "matches", ...note };
 }
 
 function bindingDigest(binding: Record<string, unknown>): Buffer | null {

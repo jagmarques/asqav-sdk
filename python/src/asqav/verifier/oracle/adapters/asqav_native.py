@@ -22,6 +22,9 @@ from .acta import _is_lower_hex
 #: Fields a hash-mode receipt must carry; the link is signed but never required.
 _HASH_MODE_FIELDS = _vr._FLAT_SIGNED_LEGACY
 
+#: The JSON type of the members a signer default could otherwise stand in for.
+_HASH_MODE_TYPES = (("hash_algo", str), ("metadata", dict))
+
 
 #: Claims belonging to the signed payload; hash mode signs the flat fields only,
 #: so a thumbprint or seq pasted onto one binds nothing.
@@ -67,10 +70,10 @@ def _flat_signed_fields(doc: dict) -> dict:
     # v binds the signature: a relabelled copy rebuilds bytes and fails crypto;
     # a present link is signed (null included), an absent one is legacy.
     fields = {name: doc.get(name) for name in _vr.flat_signed_names(doc)}
-    # Signer defaults rebuild the bytes when a receipt omits them.
-    fields["mode"] = "hash"
-    fields["hash_algo"] = doc.get("hash_algo") or "sha256"
-    fields["metadata"] = doc.get("metadata") or {}
+    # Signer defaults rebuild the bytes of a receipt that omits a member; a
+    # member that is present goes in as it stands, whatever its type.
+    fields["hash_algo"] = doc.get("hash_algo", "sha256")
+    fields["metadata"] = doc.get("metadata", {})
     return fields
 
 
@@ -160,9 +163,9 @@ class AsqavNativeAdapter(FormatAdapter):
         entry = self._signing_key_entry(doc, jwks)
         if entry is None:
             return None, f"kid {kid!r} not in jwks directory"
-        pk = _vr._b64decode(entry["public_key"])
+        pk = _vr.key_bytes(entry["public_key"])
         status = entry.get("status")
-        if kid and kid in (entry.get("issuer_id"), entry.get("kid")):
+        if kid and kid == entry.get("kid"):
             return pk, f"resolved kid {kid} (status={status})"
         return pk, f"resolved agent key {entry.get('kid')} (status={status})"
 
@@ -194,6 +197,9 @@ class AsqavNativeAdapter(FormatAdapter):
             missing = [f for f in _HASH_MODE_FIELDS if doc.get(f) is None and f != "policy_digest"]
             if missing:
                 return "FAIL", f"hash-mode receipt missing fields: {','.join(missing)}"
+            wrong = [f for f, t in _HASH_MODE_TYPES if not isinstance(doc[f], t)]
+            if wrong:
+                return "FAIL", f"hash-mode receipt members of a wrong type: {','.join(wrong)}"
             # A claim outside the signed field set is unauthenticated, whatever
             # it says, so refuse it rather than report on bytes nobody signed.
             unsigned = [f for f in _UNSIGNED_CLAIM_FIELDS if f in doc]
@@ -271,8 +277,9 @@ class AsqavNativeAdapter(FormatAdapter):
         # Weigh the plain copies against the signed payload and the verified key
         msg = self.signing_input(doc)
         verifying = self._verifying_key(doc, bound_pk, msg)
-        kid = entry.get("kid") if verifying is not None and entry is not None else None
-        axes.append(("outer_copies", *_vr.check_outer_copies(doc, msg, verifying, kid)))
+        signer = entry if verifying is not None else None
+        kid = signer.get("kid") if signer is not None else None
+        axes.append(("outer_copies", *_vr.check_outer_copies(doc, msg, verifying, kid, signer, jwks)))
         # Key axes weigh in only once a key resolves; with none, the
         # signature axis already reports the missing key.
         if entry is None:

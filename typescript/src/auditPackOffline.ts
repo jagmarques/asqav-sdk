@@ -4,7 +4,7 @@
 import { REVOKED_KEY_STATUSES, keyStatusKind } from "./verifier/vrShim.js";
 import { verifyReceiptOffline } from "./index.js";
 import type { AxisResult } from "./verifier/core.js";
-import { asqavJcs, parseJsonPreservingFloats } from "./verifier/canonical.js";
+import { asqavJcs, hasLoneSurrogate, parseJsonPreservingFloats } from "./verifier/canonical.js";
 import { sha256Hex, verifySignature } from "./verifier/crypto.js";
 import { b64decode, checkAnchors, normaliseEnvelope, thumbprintForKey } from "./verifier/vrShim.js";
 
@@ -121,7 +121,9 @@ function bundleMaterial(pack: Obj): Material | BundleResult {
   if (typeof alg !== "string" || !BUNDLE_ALGS.has(alg.toUpperCase())) {
     return outcome("invalid", `unsupported bundle signature algorithm '${String(alg)}'`);
   }
-  const msg = asqavJcs(signedBundlePayload(pack));
+  const signed = signedBundlePayload(pack);
+  if (hasLoneSurrogate(signed)) return outcome("invalid", "pack carries a lone surrogate, which has no UTF-8 form");
+  const msg = asqavJcs(signed);
   if (`sha256:${sha256Hex(msg)}` !== digest) {
     return outcome("invalid", "bundle_digest does not match the pack contents");
   }
@@ -230,7 +232,7 @@ function agentOf(e: Obj): string {
 
 function linkHash(e: Obj): string | null {
   if (e.signed_bytes_withheld) return typeof e.message_sha256 === "string" ? e.message_sha256 : null;
-  return sha256Hex(asqavJcs(e.payload));
+  return hasLoneSurrogate(e.payload) ? null : sha256Hex(asqavJcs(e.payload));
 }
 
 interface ChainIndex {

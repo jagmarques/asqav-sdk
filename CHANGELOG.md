@@ -3,6 +3,63 @@
 All notable changes to the Asqav SDK are documented here.
 Both language halves version together; tags are independent (`py-v*`, `ts-v*`).
 
+## [Unreleased]
+
+### Added
+
+- **`UnsignableTextError` in both languages.** It names the argument whose text holds a lone
+  surrogate (half of a character such as an emoji), which has no UTF-8 form. The Python class is
+  also a `ValueError`.
+- **`strict=True` for `sign`, `secure` and `secure_async` (Python).** When the function has run but
+  its result cannot be signed, the caller gets a `ResultNotSignedError` that holds the result.
+
+### Changed
+
+- **The digest of a byte result from the TypeScript SDK.** `Agent.sign` and `attachResult` now hash
+  the bytes of a `Uint8Array` or `Buffer`, as the Python SDK does. They used to hash a JSON form of
+  the array, so an older receipt over bytes does not match the digest of those bytes.
+
+### Fixed
+
+- **A signing failure after the code ran never costs the caller its result or its own error.** This
+  now holds for every signing failure (connection, server, answer) in the Python decorators,
+  `session()`, `span()` and the adapters, and in the TypeScript OpenAI Agents and Mastra adapters.
+  A warning names the action that is not recorded. A call that cannot be signed before it runs is
+  still refused, and `span()` still raises an error that is not one of these.
+- **A detector that blocks an action always raises `DetectorBlockedError`, before and after the code
+  ran.** This holds in the Python decorators, `session()`, `span()` and the adapters, some of which
+  only logged it, and in the TypeScript LangChain, Mastra and OpenAI Agents adapters. Their outcome
+  methods return a promise to await; it waits for the signature only when a detector is registered.
+  The Vercel AI exporter still reports a block through `onError`, because ending a span cannot be
+  awaited, and the pytest plugin still reports it in the test report.
+- **Long server messages in TypeScript errors are cut between characters**, at the same place as in
+  Python.
+- **Signing refuses text with a lone surrogate and says that no receipt was made.** The Python
+  client, the asynchronous client, the local queue and the TypeScript client raise
+  `UnsignableTextError` before anything is sent. The TypeScript SDK used to hash such text as if it
+  held U+FFFD, so two different texts could share one digest.
+- **`@asqav.sign`, `@asqav.secure`, `@asqav.secure_async` and `session()` keep the outcome of the
+  code they wrap.** When a result or an error text could not be signed for this reason, the caller
+  lost the result and a `function:error` receipt was signed for a call that had succeeded. The
+  caller now gets the result or the original error, and a warning says that the action was not
+  recorded.
+- **The Python extras and the `posttool` hook report the missing receipt.** The adapters, and the
+  OpenAI and Anthropic wrappers, return the response and log a warning. The hook prints the reason
+  and lets the session go on.
+- **The TypeScript adapters no longer cut a character in half when they shorten a preview.** An
+  emoji at the 200-character limit of a preview could make the LangChain, Mastra and OpenAI Agents
+  adapters lose a receipt or refuse a tool call.
+- **The offline check fails a receipt whose `signature.kid` names another published key than the one
+  that verified it.** The signature does not cover the key id. A missing or unknown one is listed as
+  not signed, with that reason. A `signature.alg` of `null` is a mismatch; only an omitted one has
+  the default. The hook check refuses a changed algorithm name.
+  The Python structured result (`run_structured`) names the key id and the algorithm only when a
+  key verified the receipt, otherwise both are null.
+- **Receipts with unexpected value types in the members the check reads, or with text that has no
+  UTF-8 form, end in a clear not verified answer.** The chain check marks a record it cannot hash
+  and the record after it as invalid, and names the reason. The counterparty binding check keeps
+  its outcome and adds a note when such text stands outside the envelope hash.
+
 ## [0.10.15] - 2026-12-09
 
 ### Added

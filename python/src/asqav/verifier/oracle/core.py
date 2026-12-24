@@ -8,7 +8,7 @@ from typing import Any
 
 from asqav import strict_json
 
-from ..verify_receipt import NOT_CHECKED, not_checked_declaration
+from ..verify_receipt import _SHAPE_MESSAGES, NOT_CHECKED, _scan_shape, not_checked_declaration
 from . import crypto
 from .adapter import FormatAdapter, VerificationContext
 from .semantic import fold_independent
@@ -287,6 +287,10 @@ def verify(
         predecessor is not None and _exceeds_depth(predecessor, MAX_NESTING_DEPTH)
     ):
         return _early_unverified(ad.name, _TOO_DEEP_NOTE, resolved)
+    for part in (doc, predecessor):
+        shape = _scan_shape(part, max_depth=MAX_NESTING_DEPTH)
+        if shape is not None:
+            return _early_unverified(ad.name, _SHAPE_MESSAGES[shape], resolved)
     if _holds_unsafe_integer(doc, predecessor, key_provider, resolved.originating_envelope):
         return _early_unverified(ad.name, _UNSAFE_INTEGER_NOTE, resolved)
     pred_ad = detect(predecessor, adapters) if predecessor is not None else None
@@ -307,6 +311,9 @@ def verify(
     ]
     axes.extend(_axis(name, res, note) for name, res, note in
                 ad.extra_axes_with_context(doc, key_provider, resolved))
+    unsigned = ad.unsigned_members(doc)
+    if unsigned:
+        axes.append(_axis("outer_copies", "PASS", f"not signed, do not rely on: {', '.join(sorted(unsigned))}"))
 
     # Expiry is its own axis and never folds the verdict; a keyed digest
     # is verified_keyed, never plain verified.

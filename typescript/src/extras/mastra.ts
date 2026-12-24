@@ -4,15 +4,11 @@
 import {
   AsqavAdapter,
   raiseMissingPeer,
+  safeString,
   safeStringify,
+  truncate,
   type AsqavAdapterOptions,
 } from "./_base.js";
-
-const MAX_PREVIEW = 200;
-
-function truncate(s: string, max = MAX_PREVIEW): string {
-  return s.length > max ? s.slice(0, max) : s;
-}
 
 /** The current `@mastra/core` tool shape: a name plus an awaited `execute`. */
 interface MastraToolLike {
@@ -108,9 +104,9 @@ export class AsqavMastraHook extends AsqavAdapter {
           agentName: ctx.metadata?.agentName,
         };
         if (ctx.error !== undefined) {
-          this.onError(evt);
+          await this.onError(evt);
         } else {
-          this.after(evt);
+          await this.after(evt);
         }
       },
     };
@@ -148,14 +144,15 @@ export class AsqavMastraHook extends AsqavAdapter {
           if (this.options.observe) {
             return original(input, context);
           }
+          let output: unknown;
           try {
-            const output = await original(input, context);
-            this.after({ stepId: name, stepType: "tool", output });
-            return output;
+            output = await original(input, context);
           } catch (err) {
-            this.onError({ stepId: name, stepType: "tool", error: err });
+            await this.onError({ stepId: name, stepType: "tool", error: err });
             throw err;
           }
+          await this.after({ stepId: name, stepType: "tool", output });
+          return output;
         },
       };
     }
@@ -177,7 +174,7 @@ export class AsqavMastraHook extends AsqavAdapter {
   }
 
   /** Sign the successful end of a Mastra step. */
-  public after(evt: MastraStepEvent): void {
+  public after(evt: MastraStepEvent): Promise<void> {
     const ctx: Record<string, unknown> = {
       step_id: String(evt.stepId ?? "unknown"),
       step_type: String(evt.stepType ?? "step"),
@@ -188,23 +185,23 @@ export class AsqavMastraHook extends AsqavAdapter {
       ctx.output_preview = truncate(outputStr);
       ctx.output_length = outputStr?.length ?? 0;
     }
-    this.signAction({ actionType: "step:after", context: ctx, result: evt.output });
+    return this.signAction({ actionType: "step:after", context: ctx, result: evt.output });
   }
 
   /** Sign an error event from a Mastra step. */
-  public onError(evt: MastraStepEvent): void {
+  public onError(evt: MastraStepEvent): Promise<void> {
     const err = evt.error;
     const ctx: Record<string, unknown> = {
       step_id: String(evt.stepId ?? "unknown"),
       step_type: String(evt.stepType ?? "step"),
       agent_name: evt.agentName ?? this.name,
       error_type: err instanceof Error ? err.name : typeof err,
-      error: truncate(err instanceof Error ? err.message : String(err)),
+      error: truncate(err instanceof Error ? err.message : safeString(err)),
     };
-    this.signAction({
+    return this.signAction({
       actionType: "step:error",
       context: ctx,
-      result: err instanceof Error ? `${err.name}: ${err.message}` : String(err),
+      result: err instanceof Error ? `${err.name}: ${err.message}` : safeString(err),
     });
   }
 }

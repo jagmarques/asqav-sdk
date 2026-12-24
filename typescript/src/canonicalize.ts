@@ -6,6 +6,8 @@
 
 import { createHash, createHmac } from "node:crypto";
 
+import { utf8Bytes } from "./verifier/canonical.js";
+
 type JsonValue =
   | null
   | boolean
@@ -16,11 +18,11 @@ type JsonValue =
 
 /**
  * Canonicalize a JSON-serializable value into UTF-8 bytes. Throws on values
- * JSON cannot represent and on non-finite numbers, matching Python's
- * ``json.dumps(allow_nan=False)``
+ * JSON cannot represent, on non-finite numbers and on a lone surrogate, as
+ * Python's ``json.dumps(allow_nan=False)`` and its UTF-8 encoder do
  */
 export function canonicalize(value: unknown): Uint8Array {
-  return new TextEncoder().encode(canonicalString(value));
+  return utf8Bytes(canonicalString(value));
 }
 
 function canonicalString(value: unknown): string {

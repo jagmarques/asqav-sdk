@@ -56,7 +56,7 @@
 
 - `result_digest`: NSA CSI U/OO/6030316-26 alignment. `sha256:<hex>` of the tool output. Caller-supplied and forwarded verbatim to the cloud. When omitted and `result` is given, the digest is computed from `result` and sent by default (criterion 787: every action gets an outcome).
 
-- `result`: Optional tool result (bytes, str, or JSON-able value). Its canonical `sha256:<hex>` is computed and sent as `result_digest` unless `result_digest` is given explicitly. Sign-then-run callers that have no result yet omit both and attach the outcome later via `Agent.attach_result`.
+- `result`: Optional tool result (bytes, str, or JSON-able value). Its canonical `sha256:<hex>` is computed and sent as `result_digest` unless `result_digest` is given explicitly. Sign-then-run callers that have no result yet omit both and attach the outcome later via `Agent.attach_result`. Text with a lone surrogate (a character cut in half) has no UTF-8 form: the call raises `UnsignableTextError` and no receipt is made, so cut text between whole characters.
 
 - `expires_at`: Receipt validity horizon. ISO-8601 string or POSIX float. The cloud owns absolute time-binding and accepts only a duration, so the SDK converts this absolute horizon to a client-computed `valid_seconds` and sends that instead. Mutually exclusive with `valid_seconds` (rule 10). Pass exactly one of the two: `valid_seconds` for "expire N seconds after signing", or `expires_at` for an explicit horizon (converted client-side). Passing both raises `expiry_collision_guard`. Passing neither falls back to the server-side default (`valid_seconds=86400`).
 
@@ -109,3 +109,17 @@
 
 - `counterparty_binding`: agent-to-agent acknowledgment. Binds this receipt to the peer receipt it
   acknowledges. Valid only on `receipt_type=protectmcp:acknowledgment`.
+
+## When signing fails around a function
+
+`@asqav.sign`, `@asqav.secure` and `@asqav.secure_async` sign a call before the function runs. If that
+fails, the error is raised and the function does not run.
+
+After the function has run, a signing failure does not cost the caller its result or its own error.
+The SDK logs a warning that names the action that is not recorded. With `strict=True` it raises
+`asqav.ResultNotSignedError` instead; its `result` holds what the function returned.
+
+```python
+@asqav.secure(strict=True)
+def transfer(amount: int) -> str: ...
+```

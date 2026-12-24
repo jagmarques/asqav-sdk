@@ -11,6 +11,7 @@ from typing import Any
 from ..patterns import resolve_pattern
 from . import _transport
 from ._common import _OWASP_AGENTIC_TOP10_IDS, logger
+from ._errors import refuse_lone_surrogate
 from ._sign_checks import _SHA256_HEX_RE, _TOOL_FINGERPRINT_RE
 from ._vocabulary import (
     CAPTURE_TOPOLOGY_NAMESPACE,
@@ -186,10 +187,11 @@ def _prepare_sign_context(
 
 
 def _digest_result_value(result: bytes | str | dict | list) -> str:
-    """Compute the canonical ``sha256:<hex>`` of a tool result.
-    JCS for dicts and lists, UTF-8 for strings, raw bytes; else str()."""
+    """``sha256:<hex>`` of a result: JCS for dict and list, UTF-8, raw bytes or
+    str(). A lone surrogate raises UnsignableTextError."""
     import hashlib
 
+    refuse_lone_surrogate({"result": result})
     if isinstance(result, bytes):
         raw = result
     elif isinstance(result, str):
@@ -200,7 +202,9 @@ def _digest_result_value(result: bytes | str | dict | list) -> str:
         try:
             raw = canonicalize(result)
         except (TypeError, ValueError, RecursionError):
-            raw = str(result).encode("utf-8")
+            text = str(result)
+            refuse_lone_surrogate({"result": text})
+            raw = text.encode("utf-8")
     return "sha256:" + hashlib.sha256(raw).hexdigest()
 
 

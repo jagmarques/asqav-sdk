@@ -133,8 +133,10 @@ export function flatSignedFields(doc: Record<string, unknown>): Record<string, u
     v: doc.v ?? null,
     mode: "hash",
     hash: doc.hash ?? null,
-    hash_algo: doc.hash_algo ?? "sha256",
-    metadata: doc.metadata ?? {},
+    // Signer defaults stand in for an omitted member only; one that is present
+    // goes in as it stands, whatever its type
+    hash_algo: doc.hash_algo === undefined ? "sha256" : doc.hash_algo,
+    metadata: doc.metadata === undefined ? {} : doc.metadata,
     server_timestamp: doc.server_timestamp ?? null,
     action_id: doc.action_id ?? null,
     agent_id: doc.agent_id ?? null,
@@ -208,7 +210,7 @@ export class AsqavNativeAdapter extends FormatAdapter {
     if (isHashMode(doc)) {
       return {
         sig: safeB64(doc.signature_b64 || doc.signature || ""),
-        alg: (doc.algorithm as string) ?? "ML-DSA-65",
+        alg: doc.algorithm === undefined ? "ML-DSA-65" : (doc.algorithm as string),
         kid: (doc.key_id as string) ?? "",
       };
     }
@@ -220,7 +222,7 @@ export class AsqavNativeAdapter extends FormatAdapter {
     const so = isRecord(sigObj) ? sigObj : {};
     return {
       sig: safeB64(so.sig ?? ""),
-      alg: (so.alg as string) ?? "ML-DSA-65",
+      alg: so.alg === undefined ? "ML-DSA-65" : (so.alg as string),
       kid: (so.kid as string) ?? "",
     };
   }
@@ -252,11 +254,13 @@ export class AsqavNativeAdapter extends FormatAdapter {
   /** outer_copies, weighed against the verifying key and its kid. */
   private outerCopies(
     doc: Record<string, unknown>, pk: Uint8Array | null, entry: Record<string, unknown> | null,
+    jwks: Record<string, unknown>,
   ): readonly ["PASS" | "FAIL", string] {
     const msg = this.signingInput(doc);
     const verifying = this.verifyingKey(doc, pk, msg);
-    const kid = verifying !== null && typeof entry?.kid === "string" ? entry.kid : null;
-    return checkOuterCopies(doc, msg, verifying, kid);
+    const signer = verifying === null ? null : entry;
+    const kid = typeof signer?.kid === "string" ? signer.kid : null;
+    return checkOuterCopies(doc, msg, verifying, kid, signer, jwks);
   }
 
   /** The resolved key when the signature verifies under it, else null. */
@@ -280,7 +284,7 @@ export class AsqavNativeAdapter extends FormatAdapter {
     }
     const pk = b64decode(entry.public_key as string);
     const status = (entry.status as string) ?? null;
-    if (kid && (kid === entry.issuer_id || kid === entry.kid)) {
+    if (kid && kid === entry.kid) {
       return [pk, `resolved kid ${kid} (status=${status})`];
     }
     return [pk, `resolved agent key ${entry.kid} (status=${status})`];
@@ -340,6 +344,13 @@ export class AsqavNativeAdapter extends FormatAdapter {
       );
       if (missing.length > 0) {
         return ["FAIL", `hash-mode receipt missing fields: ${missing.join(",")}`];
+      }
+      const wrong = [
+        ...(typeof doc.hash_algo === "string" ? [] : ["hash_algo"]),
+        ...(isRecord(doc.metadata) ? [] : ["metadata"]),
+      ];
+      if (wrong.length > 0) {
+        return ["FAIL", `hash-mode receipt members of a wrong type: ${wrong.join(",")}`];
       }
       // A claim outside the signed field set is unauthenticated whatever it
       // says
@@ -405,7 +416,7 @@ export class AsqavNativeAdapter extends FormatAdapter {
     axes.push(["skew", ...checkSkew(stamp, nowMs)]);
     // Plain copies beside the signed payload are weighed against it; the key is
     // the one the signature verified under
-    axes.push(["outer_copies", ...this.outerCopies(doc, boundPk, entry)]);
+    axes.push(["outer_copies", ...this.outerCopies(doc, boundPk, entry, jwks)]);
     if (entry === null) return axes;
     // Both wire shapes name their issuer inside the signed bytes: issuer_id in
     // compliance mode, org_id in hash mode.

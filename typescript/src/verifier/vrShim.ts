@@ -742,13 +742,14 @@ const OUTER_SIGNED_LABEL: Readonly<Record<string, string>> = {
   message_sha256: "the canonical signed bytes",
   public_key_b64: "the verifying key",
   compliance_mode: "the payload",
+  "signature.kid": "the verifying key",
+  "signature.alg": "the verifying key",
 };
 
 /** Export timestamps: date, optional clock, optional zone (none is UTC). */
 const INSTANT_RE =
   /^([0-9]{4})-([0-9]{2})-([0-9]{2})(?:[T ]([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.([0-9]+))?)?)?(Z|[+-][0-9]{2}(?::?[0-9]{2})?)?$/;
 const STRICT_B64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
-const LONE_SURROGATE_RE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
 /** One outer member against its signed twin, or null with no twin. */
 type CopyOutcome = readonly [string, boolean | null];
@@ -810,18 +811,9 @@ function sameBytes(outer: unknown, expected: Uint8Array): boolean {
   return decoded !== null && Buffer.from(decoded).equals(Buffer.from(expected));
 }
 
-/** True when a string, member name or nested value has a lone surrogate. */
-function hasLoneSurrogate(value: unknown): boolean {
-  if (typeof value === "string") return LONE_SURROGATE_RE.test(value);
-  if (Array.isArray(value)) return value.some(hasLoneSurrogate);
-  if (isRecord(value)) return Object.entries(value).some(([k, v]) => LONE_SURROGATE_RE.test(k) || hasLoneSurrogate(v));
-  return false;
-}
-
 /** Equal once canonicalised; an uncanonicalisable value is unequal. */
 function sameJson(outer: unknown, signed: unknown): boolean {
   try {
-    if (hasLoneSurrogate(outer) || hasLoneSurrogate(signed)) return false;
     return Buffer.from(asqavJcs(outer)).equals(Buffer.from(asqavJcs(signed)));
   } catch {
     return false;
@@ -963,15 +955,63 @@ function flatOuterNote(
   return ["PASS", `not signed, do not rely on: ${names.join(", ")}`];
 }
 
+/** The upper-case algorithm name; EdDSA is the JOSE name of Ed25519 here. */
+function algName(alg: string): string {
+  return alg.toUpperCase() === "EDDSA" ? "ED25519" : alg.toUpperCase();
+}
+
+// True when `kid` names published keys and none of them is `verifying`
+function namesAnotherKey(jwks: Record<string, unknown> | null, kid: string, verifying: Uint8Array | null): boolean {
+  const keys = Array.isArray(jwks?.keys) ? jwks.keys.filter(isRecord) : [];
+  const named = keys.filter((k) => k.kid === kid || k.issuer_id === kid);
+  const expected = Buffer.from(verifying ?? []);
+  const isVerifying = (k: Record<string, unknown>) =>
+    typeof k.public_key === "string" && Buffer.from(b64decode(k.public_key)).equals(expected);
+  return named.length > 0 && !named.some(isVerifying);
+}
+
+// The key names beside the signature, derived from a flat string as Python does
+function keyNamesOf(raw: Record<string, unknown>, payload: Record<string, unknown>): Record<string, unknown> {
+  const sig = normaliseEnvelope(raw).signature;
+  if (typeof sig === "string") {
+    return { alg: raw.algorithm === undefined ? "ML-DSA-65" : raw.algorithm, kid: payload.issuer_id };
+  }
+  return isRecord(sig) ? sig : {};
+}
+
+// signature.kid and signature.alg against the published key that verified;
+// a missing or unknown kid is listed, since agent resolution verifies it
+function keyNameOutcomes(
+  payload: Record<string, unknown>, keyNames: Record<string, unknown>, signer: Record<string, unknown> | null,
+  verifying: Uint8Array | null, jwks: Record<string, unknown> | null,
+): CopyOutcome[] {
+  if (signer === null) return [];
+  const out: CopyOutcome[] = [];
+  const { kid, alg } = keyNames;
+  if (kid === undefined || kid === null || kid === "") {
+    out.push(["signature.kid", null]);
+  } else if (typeof kid !== "string") {
+    out.push(["signature.kid", false]);
+  } else if (![signer.kid, signer.issuer_id, payload.issuer_id].includes(kid)) {
+    out.push(["signature.kid", namesAnotherKey(jwks, kid, verifying) ? false : null]);
+  }
+  if (alg !== undefined && typeof signer.alg === "string") {
+    if (typeof alg !== "string" || algName(alg) !== algName(signer.alg)) out.push(["signature.alg", false]);
+  }
+  return out;
+}
+
 function outerCopyOutcomes(
   raw: Record<string, unknown>, payload: Record<string, unknown>,
   sigObj: Record<string, unknown>, msg: Uint8Array, keyBytes: Uint8Array | null,
+  signer: Record<string, unknown> | null, jwks: Record<string, unknown> | null,
 ): CopyOutcome[] {
   const out = [
     ...textCopyOutcomes(raw, payload), ...timeCopyOutcomes(raw, payload),
     ...envelopeCopyOutcomes(raw, sigObj), ...byteCopyOutcomes(raw, msg, keyBytes),
   ];
   if (hasMember(raw, "compliance_mode")) out.push(["compliance_mode", raw.compliance_mode === true]);
+  out.push(...keyNameOutcomes(payload, keyNamesOf(raw, payload), signer, keyBytes, jwks));
   return [...out, ...strayOutcomes(raw, payload, sigObj)];
 }
 
@@ -979,6 +1019,9 @@ function signedLabel(member: string): string {
   if (hasMember(OUTER_SIGNED_LABEL, member)) return OUTER_SIGNED_LABEL[member];
   return member.startsWith("signature.") ? member.slice("signature.".length) : member;
 }
+
+/** Why a listed signature.kid cannot be relied on. */
+const KID_NOT_COVERED = "signature.kid is absent or unknown, and is not signed";
 
 function outerCopyNote(outcomes: CopyOutcome[], raw: Record<string, unknown>): readonly ["PASS" | "FAIL", string] {
   const bad = outcomes.filter(([, ok]) => ok === false).map(([m]) => m);
@@ -996,6 +1039,7 @@ function outerCopyNote(outcomes: CopyOutcome[], raw: Record<string, unknown>): r
   if (unattested.length > 0) {
     parts.push(`not signed, do not rely on: ${unattested.join(", ")}`);
   }
+  if (unattested.includes("signature.kid")) parts.push(KID_NOT_COVERED);
   return ["PASS", parts.join("; ") || "no outer copies carried; the signed payload is the whole receipt"];
 }
 
@@ -1012,6 +1056,7 @@ function outerCopyNote(outcomes: CopyOutcome[], raw: Record<string, unknown>): r
  */
 export function checkOuterCopies(
   raw: Record<string, unknown>, msg: Uint8Array, keyBytes: Uint8Array | null = null, keyKid: string | null = null,
+  signer: Record<string, unknown> | null = null, jwks: Record<string, unknown> | null = null,
 ): readonly ["PASS" | "FAIL", string] {
   const payload = raw.payload;
   if (!isRecord(payload)) {
@@ -1020,7 +1065,7 @@ export function checkOuterCopies(
   }
   const sigObj = normaliseEnvelope(raw).signature;
   const signature = isRecord(sigObj) ? sigObj : {};
-  return outerCopyNote(outerCopyOutcomes(raw, payload, signature, msg, keyBytes), raw);
+  return outerCopyNote(outerCopyOutcomes(raw, payload, signature, msg, keyBytes, signer, jwks), raw);
 }
 
 // True once the signed expiry sits in the past (mirrors signature_expired). A
@@ -1118,9 +1163,22 @@ export function checkAnchors(envelope: Record<string, unknown>): readonly [Verif
 // offline
 export const REVOKED_KEY_STATUSES: ReadonlySet<string> = new Set(["revoked", "suspended", "compromised"]);
 
+/** True when a number at any depth is NaN or infinite; no recursion. */
+export function hasNonFinite(value: unknown): boolean {
+  const pending: unknown[] = [value];
+  while (pending.length > 0) {
+    const current = pending.pop();
+    if (typeof current === "number" && !Number.isFinite(current)) return true;
+    if (typeof current === "object" && current !== null) {
+      for (const item of Object.values(current)) pending.push(item);
+    }
+  }
+  return false;
+}
+
 /** The effective key state; compromise wins over any other label. */
 export function keyStatusKind(status: string | null, revocationReason: string | null = null): string {
-  const s = (status ?? "").toLowerCase();
+  const s = (typeof status === "string" ? status : "").toLowerCase();
   const reason = typeof revocationReason === "string" ? revocationReason.toLowerCase() : "";
   return s === "compromised" || reason === "compromised" ? "compromised" : s;
 }
@@ -1134,7 +1192,7 @@ export function checkKeyStatus(
   hasTrustedAnchor: boolean,
   revocationReason: string | null = null,
 ): readonly [VerifyState, string] {
-  const s = (status ?? "").toLowerCase();
+  const s = (typeof status === "string" ? status : "").toLowerCase();
   const kind = keyStatusKind(status, revocationReason);
   if (kind === "compromised") {
     return ["FAIL", `signing key compromised at ${revokedAt ?? "an unpublished time"}; a compromised key never verifies`];

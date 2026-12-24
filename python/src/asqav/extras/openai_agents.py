@@ -15,6 +15,7 @@ except ImportError as err:
         "Install with: pip install asqav[openai-agents]"
     ) from err
 
+from .._detectors import DetectorBlockedError
 from ._base import AsqavAdapter
 
 logger = logging.getLogger("asqav")
@@ -81,6 +82,8 @@ class AsqavGuardrail(AsqavAdapter):
                     "input_preview": data_repr,
                 },
             )
+        except DetectorBlockedError:
+            raise
         except Exception as exc:
             logger.warning("asqav input guardrail signing failed (fail-open): %s", exc)
         return GuardrailResult(passed=True, output=None)
@@ -110,6 +113,8 @@ class AsqavGuardrail(AsqavAdapter):
                 },
                 result=output_data,
             )
+        except DetectorBlockedError:
+            raise
         except Exception as exc:
             logger.warning("asqav output guardrail signing failed (fail-open): %s", exc)
         return GuardrailResult(passed=True, output=None)
@@ -141,6 +146,8 @@ class AsqavTracingProcessor(AsqavAdapter, TracingProcessor):
                     "trace_name": trace.name,
                 },
             )
+        except DetectorBlockedError:
+            raise
         except Exception as exc:
             logger.warning("asqav trace:start signing failed (fail-open): %s", exc)
 
@@ -154,6 +161,8 @@ class AsqavTracingProcessor(AsqavAdapter, TracingProcessor):
                     "trace_name": trace.name,
                 },
             )
+        except DetectorBlockedError:
+            raise
         except Exception as exc:
             logger.warning("asqav trace:end signing failed (fail-open): %s", exc)
 
@@ -169,6 +178,8 @@ class AsqavTracingProcessor(AsqavAdapter, TracingProcessor):
                     "span_type": type(span_data).__name__,
                 },
             )
+        except DetectorBlockedError:
+            raise
         except Exception as exc:
             logger.warning("asqav span:start signing failed (fail-open): %s", exc)
 
@@ -191,6 +202,8 @@ class AsqavTracingProcessor(AsqavAdapter, TracingProcessor):
                         output_repr = output_repr[:200]
                     context["output_preview"] = output_repr
             self._sign_action("span:end", context, result=exported)
+        except DetectorBlockedError:
+            raise
         except Exception as exc:
             logger.warning("asqav span:end signing failed (fail-open): %s", exc)
 

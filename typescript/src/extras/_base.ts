@@ -1,9 +1,19 @@
 // Base adapter for Asqav framework integrations, mirroring Python extras
 // Provides post-execution signAction and fail-closed signActionOrThrow
 
-import { Agent, mapPolicyDecisionToDecision } from "../index.js";
+import { hasDetectors } from "../detectors.js";
+import { Agent, DetectorBlockedError, mapPolicyDecisionToDecision } from "../index.js";
 
-export { safeStringify, toJsonSafeResult } from "../jcs.js";
+export { safeString, safeStringify, toJsonSafeResult } from "../jcs.js";
+
+const MAX_PREVIEW = 200;
+
+/** Shorten a preview without cutting a character in half */
+export function truncate(s: string, max = MAX_PREVIEW): string {
+  if (s.length <= max) return s;
+  const splitsPair = (s.codePointAt(max - 1) ?? 0) > 0xffff;
+  return s.slice(0, splitsPair ? max - 1 : max);
+}
 
 // Options for every adapter. Supply one of agent, agentId or agentName
 export interface AsqavAdapterOptions {
@@ -135,10 +145,10 @@ export class AsqavAdapter {
   }
 
   /**
-   * Sign a governance action. Fire-and-forget by default; errors route
-   * through ``options.onError``. This method MUST NOT throw.
+   * Sign a governance action; errors route through ``options.onError``.
+   * Rejects only when a detector blocks; waits only when one is registered.
    */
-  protected signAction(input: SignActionInput): void {
+  protected async signAction(input: SignActionInput): Promise<void> {
     const onError = this.options.onError ?? defaultOnError;
 
     if (this.options.observe) {
@@ -151,9 +161,7 @@ export class AsqavAdapter {
       return;
     }
 
-    // Fire-and-forget; never await so callbacks stay synchronous for
-    // host frameworks that expect synchronous return values.
-    void (async () => {
+    const signed = (async () => {
       try {
         const agent = await this.resolveAgent();
         await agent.sign({
@@ -167,8 +175,10 @@ export class AsqavAdapter {
         } catch {
           // Swallow secondary errors from the user-supplied handler.
         }
+        if (err instanceof DetectorBlockedError) throw err;
       }
     })();
+    if (hasDetectors()) await signed;
   }
 
   // Sign before a tool runs. Unless observe is set, resolves only for a
@@ -196,7 +206,7 @@ export class AsqavAdapter {
 
 function defaultOnError(err: unknown, ctx: { actionType: string }): void {
   // eslint-disable-next-line no-console
-  console.warn(`[asqav] sign failed for ${ctx.actionType}:`, err);
+  console.warn(`[asqav] sign failed for ${ctx.actionType}, action not recorded:`, err);
 }
 
 /**
