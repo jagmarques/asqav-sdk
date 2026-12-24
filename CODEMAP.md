@@ -68,7 +68,7 @@ names | tests: test files named after the module.
 - `_agent_sign.py` - Agent.sign: one signed action
 - `_agent_signing.py` - Agent methods built on sign: countersign, batches, output
 - `_agent_tokens.py` - Agent methods that issue tokens and acknowledgments
-- `_agents.py` - Module-level agent access: the global agent, secure() and govern() | symbols: emergency_halt govern get_agent list_agents warn_unsigned sign_error signed_body secure secure secure secure_async secure_async secure_async
+- `_agents.py` - Module-level agent access: the global agent, secure() and govern() | symbols: emergency_halt govern get_agent list_agents warn_unsigned sign_error signed_body secure secure secure secure_async secure_async secure_async | tests: tests/test_agents_md_version_files.py
 - `_audit.py` - Session listing, audit exports and attestations | symbols: list_sessions export_audit_json export_audit_csv generate_attestation verify_attestation | tests: python/tests/test_audit_pack_export_signed_bytes.py python/tests/test_audit_pack_offline_verify.py typescript/tests/audit-pack-offline.test.ts
 - `_budget.py` - Client-side spend budget tracking | symbols: BudgetCheckResult BudgetTracker | tests: typescript/tests/budget.test.ts
 - `_common.py` - Shared type variable, logger and value helpers for the client | symbols: generate_trace_id

@@ -35,6 +35,7 @@ jobs:
               - 'verifier/commit-rewrite-map.json'
               - '.github/workflows/publish.yml'
               - '.github/workflows/build-verifier-binary.yml'
+              - 'tools/verifier-build-requirements.txt'
               - 'verifier/float-repr-cases.json'
               - 'verifier/generate_float_repr_cases.py'
               - 'verifier/counterparty-float-cases.json'
@@ -169,6 +170,16 @@ jobs:
         with:
           python-version: '3.10'
       - run: python -m unittest discover -s tests -p test_registry_versions.py
+
+  agents-md-parity:
+    runs-on: [self-hosted, hz-ci-light]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s tests -p test_agents_md_version_files.py
 
   python-distributions:
     needs: changes
@@ -335,9 +346,23 @@ jobs:
       - run: pip install "agentmesh_mcp_receipts[crypto] @ https://github.com/microsoft/agent-governance-toolkit/archive/c767f8333f413bd1a93e82836b7aa226280b61ae.tar.gz#sha256=fb680af9e3dcb9aaf2af557494d52209b4e0c231f07b5ed126abad70ec6a2346&subdirectory=agent-governance-python/agentmesh-integrations/mcp-receipt-governed"
       - run: ASQAV_AGT_REQUIRED=1 ASQAV_AGT_PROFILE_REQUIRED=1 pytest python/tests/test_agt_receipts_e2e.py -v --tb=short
 
+  uv-lock-check:
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
+    runs-on: [self-hosted, hz-ci-light]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4  # v10.1.0
+      - name: Verify uv.lock matches pyproject.toml offline
+        working-directory: python
+        run: |
+          uv lock --check --offline
+          uv export --frozen --no-dev --extra verify --no-emit-project --format requirements-txt -o /tmp/verify-reqs.txt
+
   ci-ok:
     # Single required status check for branch protection.
-    needs: [changes, python, python-distributions, typescript, rfc9964, verifier, actions, wire-vocabulary, agt, registry-guard, python-framework-extras, codemap]
+    needs: [changes, python, python-distributions, uv-lock-check, typescript, rfc9964, verifier, actions, wire-vocabulary, agt, registry-guard, agents-md-parity, python-framework-extras, codemap]
     if: always()
     runs-on: [self-hosted, hz-ci-light]
     steps:
@@ -350,9 +375,11 @@ jobs:
           RESULTS: |
             wire-vocabulary always ${{ needs.wire-vocabulary.result }}
             registry-guard always ${{ needs.registry-guard.result }}
+            agents-md-parity always ${{ needs.agents-md-parity.result }}
             codemap always ${{ needs.codemap.result }}
             python python ${{ needs.python.result }}
             python-distributions python ${{ needs.python-distributions.result }}
+            uv-lock-check python ${{ needs.uv-lock-check.result }}
             python-framework-extras python ${{ needs.python-framework-extras.result }}
             agt python ${{ needs.agt.result }}
             typescript typescript ${{ needs.typescript.result }}
