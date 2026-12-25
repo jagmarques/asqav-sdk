@@ -140,14 +140,10 @@ def test_answer_of_the_wrong_shape_is_a_response_error(
 
 @pytest.mark.parametrize("name", ["list_agents", "sign_batch"])
 def test_member_that_is_no_list_is_a_response_error(server: Server, name: str) -> None:
+    server.answer({})
+    assert outcome(CALLS[name]) == []
     server.answer({"agents": None, "signatures": None})
     assert isinstance(outcome(CALLS[name]), asqav.AsqavResponseError)
-
-
-def test_absent_list_is_empty(server: Server) -> None:
-    server.answer({})
-    assert outcome(CALLS["list_agents"]) == []
-    assert outcome(CALLS["sign_batch"]) == []
 
 
 @pytest.mark.parametrize("status", [200, 400, 502])
@@ -158,35 +154,31 @@ def test_deeply_nested_answer_is_a_client_error(server: Server, name: str, statu
     assert isinstance(outcome(CALLS[name]), expected)
 
 
+@pytest.mark.parametrize("value", [2**53, -(2**53)])
 @pytest.mark.parametrize("loads", [strict_json.loads, strict_json.loads_profile])
-def test_strict_ingest_names_deep_nesting_and_huge_integers(loads: Callable[[str], Any]) -> None:
+def test_strict_ingest_names_deep_nesting_and_huge_integers(
+    loads: Callable[[str], Any], value: int
+) -> None:
+    assert strict_json.loads(str(value)) == value
+    beyond = value + (1 if value > 0 else -1)
+    assert isinstance(
+        outcome(lambda: strict_json.loads(str(beyond))), strict_json.UnsafeIntegerError
+    )
     assert isinstance(outcome(lambda: loads(DEEP)), json.JSONDecodeError)
     refusal = outcome(lambda: loads(HUGE))
     assert isinstance(refusal, strict_json.UnsafeIntegerError)
     assert len(str(refusal)) < 300
 
 
-@pytest.mark.parametrize("value", [2**53, -(2**53)])
-def test_strict_ingest_keeps_the_canonical_bounds(value: int) -> None:
-    assert strict_json.loads(str(value)) == value
-    beyond = value + (1 if value > 0 else -1)
-    assert isinstance(
-        outcome(lambda: strict_json.loads(str(beyond))), strict_json.UnsafeIntegerError
-    )
-
-
 @pytest.mark.parametrize("loc", [[], None, 5, {}, "body"])
 def test_validation_entry_without_a_field_name(server: Server, loc: Any) -> None:
+    server.answer({"detail": [{"loc": ["body", "name"], "msg": "is wrong"}]}, 422)
+    assert str(outcome(CALLS["get_agent"])) == "name: is wrong"
     server.answer({"detail": [{"loc": loc, "msg": "is wrong"}]}, 422)
     error = outcome(CALLS["get_agent"])
     assert isinstance(error, asqav.APIError)
     assert error.status_code == 422
     assert str(error) == "?: is wrong"
-
-
-def test_validation_entry_names_its_field(server: Server) -> None:
-    server.answer({"detail": [{"loc": ["body", "name"], "msg": "is wrong"}]}, 422)
-    assert str(outcome(CALLS["get_agent"])) == "name: is wrong"
 
 
 @pytest.mark.parametrize("part", ["verification_detail", "execution_evidence"])
@@ -248,17 +240,14 @@ def test_urllib_route_maps_malformed_answers(
 
 @pytest.mark.parametrize("anchor", ["x", 1, True, [], [{}], ""])
 def test_a_bitcoin_anchor_that_is_no_object_is_refused(anchor):
+    assert _models._parse_bitcoin_anchor(None) is None
+    assert _models._parse_bitcoin_anchor({}) is None
     outcome = None
     try:
         outcome = _models._parse_bitcoin_anchor(anchor)
     except Exception as exc:
         outcome = type(exc).__name__
     assert outcome == "AsqavResponseError"
-
-
-@pytest.mark.parametrize("anchor", [None, {}])
-def test_an_absent_bitcoin_anchor_stays_absent(anchor):
-    assert _models._parse_bitcoin_anchor(anchor) is None
 
 
 @pytest.mark.parametrize("decision", [None, "", 1, True, [], ["permit"], {"x": 1}, "unknown"])
@@ -271,11 +260,14 @@ def test_a_policy_decision_outside_the_vocabulary_is_deny(decision):
     assert _vocabulary._map_policy_decision_to_decision("Permit") == "allow"
 
 
-def test_the_network_is_blocked() -> None:
-    with pytest.raises(AssertionError, match="network"):
-        socket.getaddrinfo("stub.invalid", 80)
-    with socket.socket() as sock, pytest.raises(AssertionError, match="network"):
-        sock.connect(("127.0.0.1", 9))
+def test_negctl_the_network_is_blocked() -> None:
+    # NEGCTL: a planted lookup and a planted connect must both be refused
+    with socket.socket() as sock:
+        lookup = outcome(lambda: socket.getaddrinfo("stub.invalid", 80))
+        connect = outcome(lambda: sock.connect(("127.0.0.1", 9)))
+    assert (type(lookup), type(connect)) == (AssertionError, AssertionError)
+    assert "network" in str(lookup)
+    assert "network" in str(connect)
 
 
 GROUP = {
@@ -425,6 +417,15 @@ def test_a_signature_is_valid_only_on_an_exact_true(label: str) -> None:
 
 
 POLICY = {"name": "p", "is_active": True, "action_pattern": "other:*", "action": "block"}
+#: A change to the policy above, and whether the action is then cleared.
+COMPLETE = [
+    ({}, True),
+    ({"action_pattern": "*"}, False),
+    ({"action_pattern": "*", "action": "block_and_alert"}, False),
+    ({"action_pattern": "*", "action": "alert"}, True),
+    ({"action_pattern": "*", "action": "suspend_agent"}, True),
+    ({"action_pattern": "*", "is_active": False}, True),
+]
 
 
 def _preflight(server: Server, make: Callable[[], Any], row: Any) -> Any:
@@ -452,28 +453,12 @@ def _preflight(server: Server, make: Callable[[], Any], row: Any) -> Any:
 def test_preflight_does_not_clear_on_a_malformed_policy(
     server: Server, make: Callable[[], Any], row: Any
 ) -> None:
+    for change, cleared in COMPLETE:
+        result = _preflight(server, make, {**POLICY, **change})
+        assert (result.cleared, result.policy_allowed) == (cleared, cleared), change
+        assert result.checks_complete is True, change
     result = _preflight(server, make, row)
     assert (result.cleared, result.checks_complete) == (False, False)
-
-
-@pytest.mark.parametrize("make", [_agent, _async_agent])
-@pytest.mark.parametrize(
-    "change, cleared",
-    [
-        ({}, True),
-        ({"action_pattern": "*"}, False),
-        ({"action_pattern": "*", "action": "block_and_alert"}, False),
-        ({"action_pattern": "*", "action": "alert"}, True),
-        ({"action_pattern": "*", "action": "suspend_agent"}, True),
-        ({"action_pattern": "*", "is_active": False}, True),
-    ],
-)
-def test_preflight_follows_a_complete_policy(
-    server: Server, make: Callable[[], Any], change: dict[str, Any], cleared: bool
-) -> None:
-    result = _preflight(server, make, {**POLICY, **change})
-    assert (result.cleared, result.policy_allowed) == (cleared, cleared)
-    assert result.checks_complete is True
 
 
 def test_command_line_reads_no_yes_from_truthiness(

@@ -38,7 +38,7 @@ KIND_NAMES = (
     "asqav flat hash mode",
     *FOREIGN,
 )
-#: Open gaps. A test below holds each one, so closing one forces its removal here.
+#: Open gaps. A test below holds each one, so a closed one must leave this list.
 KNOWN_GAPS = (
     (RULING, "python-standalone"),
     (RULING, "python-oracle"),
