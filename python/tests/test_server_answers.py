@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 import socket
+from dataclasses import fields, replace
 from types import SimpleNamespace
 from typing import Any, Callable
 
@@ -18,6 +19,7 @@ import asqav
 from asqav import async_client, cli, strict_json
 from asqav.client import _models, _transport, _verify, _vocabulary
 from tests import fuzz_targets
+from tests.test_client_hash_mode import _make_agent
 
 DEEP = "[" * 100_000 + "]" * 100_000
 HUGE = '{"n": ' + "9" * 5000 + "}"
@@ -88,27 +90,12 @@ def outcome(call: Callable[[], Any]) -> Any:
 
 
 def _agent() -> Any:
-    return asqav.Agent(
-        agent_id="agt_1",
-        name="a",
-        public_key="",
-        key_id="",
-        algorithm="ml-dsa-65",
-        capabilities=[],
-        created_at=0.0,
-    )
+    return replace(_make_agent(), agent_id="agt_1")
 
 
 def _async_agent() -> Any:
-    return async_client.AsyncAgent(
-        agent_id="agt_1",
-        name="a",
-        public_key="",
-        key_id="",
-        algorithm="ml-dsa-65",
-        capabilities=[],
-        created_at=0.0,
-    )
+    agent = _agent()
+    return async_client.AsyncAgent(**{f.name: getattr(agent, f.name) for f in fields(agent) if f.init})
 
 
 CALLS: dict[str, Callable[[], Any]] = {
