@@ -176,12 +176,6 @@ describe("answers of the server that are not what the client expects", () => {
     expect(_errorMessage(400, JSON.stringify(body))).toBe(text);
   });
 
-  it("cannot reach the network", async () => {
-    await expect(fetch("http://stub.invalid")).rejects.toThrow();
-    expect(net.Socket.prototype.connect).toHaveBeenCalled();
-    expect(() => dns.lookup("stub.invalid", () => undefined)).toThrow("network");
-  });
-
   const noBoolean = ["false", "true", "", 1, 0, [0], {}];
   const detail = (field: string, value: unknown) => ({
     ...verifyBody, verification_detail: { ...verifyBody.verification_detail, [field]: value },

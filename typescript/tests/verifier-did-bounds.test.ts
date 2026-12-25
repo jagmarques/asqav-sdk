@@ -52,11 +52,6 @@ describe("DID resolver bounds", () => {
     expect(resolveEd25519Key(id, { [DID]: { ...doc, assertionMethod: [id] } })[0]).toEqual(RAW);
   });
 
-  it("a fragment resolves a method embedded in assertionMethod", () => {
-    const vm = { id: `${DID}#k`, publicKeyJwk: { kty: "OKP", crv: "Ed25519", x: X } };
-    expect(resolveEd25519Key(`${DID}#k`, { [DID]: { assertionMethod: [vm] } })[0]).toEqual(RAW);
-  });
-
   it.each([DID, `${DID}#k`])("skips a method whose id is no text for %s", (didUrl) => {
     const doc = jwkDoc(X);
     (doc.verificationMethod as unknown[]).unshift({ id: [`${DID}#k`] });

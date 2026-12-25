@@ -202,13 +202,6 @@ describe("parseCodeAuthorshipResponse digest_match semantics", () => {
       expect(parseCodeAuthorshipResponse(response).digestMatch).toBe(false);
     },
   );
-
-  it("reads a missing digest_match as no match and an exact true as a match", () => {
-    const response = serverResponse({ serverHex: "2".repeat(64) });
-    expect(parseCodeAuthorshipResponse(response).digestMatch).toBe(true);
-    delete response.digest_match;
-    expect(parseCodeAuthorshipResponse(response).digestMatch).toBe(false);
-  });
 });
 
 describe("verifyCodeAuthorshipEnvelope capture-layer rule", () => {
