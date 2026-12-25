@@ -105,22 +105,20 @@ def _raw_from_verification_method(vm: object) -> bytes | None:
     return None
 
 
-    # Walk an injected DID document: exact fragment match, else (bare DID) only
-    # assertionMethod-authorized methods; keyAgreement keys never sign.
+    # Walk an injected DID document: only assertionMethod-authorized methods
+    # sign, and a DID URL with a fragment must also match their id.
 def _key_from_did_document(did_doc: dict, did_url: str) -> tuple[bytes | None, str]:
     methods = did_doc.get("verificationMethod")
     methods = [vm for vm in methods if isinstance(vm, dict)] if isinstance(methods, list) else []
     assertion = did_doc.get("assertionMethod")
     assertion = assertion if isinstance(assertion, list) else []
-    pool = methods + [vm for vm in assertion if isinstance(vm, dict)]
+    refs = {vm for vm in assertion if isinstance(vm, str)}
+    pool = [vm for vm in methods if isinstance(vm.get("id"), str) and vm["id"] in refs]
+    pool += [vm for vm in assertion if isinstance(vm, dict)]
     if "#" in did_url:
         pool = [vm for vm in pool if vm.get("id") == did_url]
         if not pool:
-            return None, f"no verificationMethod {did_url!r} in injected DID document"
-    else:
-        refs = {vm for vm in assertion if isinstance(vm, str)}
-        pool = [vm for vm in methods if vm.get("id") in refs]
-        pool += [vm for vm in assertion if isinstance(vm, dict)]
+            return None, f"no verificationMethod {did_url!r} under assertionMethod in injected DID document"
     for vm in pool:
         key = _raw_from_verification_method(vm)
         if key is not None:
