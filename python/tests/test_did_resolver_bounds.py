@@ -1,5 +1,5 @@
 """DID resolver bounds: base58 length cap, canonical base64url JWK only,
-and a DID resolving to assertionMethod keys alone, with or without a fragment."""
+and a DID that resolves to assertionMethod keys alone, fragment or not."""
 
 from __future__ import annotations
 
