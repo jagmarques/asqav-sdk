@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import ast
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -62,3 +64,16 @@ def test_negctl_a_verifier_that_passes_everything_is_found(monkeypatch):
     )
     result = fuzz_targets.fuzz("receipts", SEED, runs=200)
     assert [key for key in result["findings"] if "changed receipt answered verified" in key]
+
+
+def _test_functions(source: str) -> list[str]:
+    nodes = ast.walk(ast.parse(source))
+    found = (n for n in nodes if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)))
+    return [n.name for n in found if n.name.lower().startswith("test")]
+
+
+def test_negctl_the_fuzz_library_holds_no_test_of_its_own():
+    # NEGCTL: a planted test in the library must be seen
+    source = Path(fuzz_targets.__file__).read_text(encoding="utf-8")
+    assert _test_functions(source) == []
+    assert _test_functions(source + "\n\ndef test_planted():\n    pass\n") == ["test_planted"]

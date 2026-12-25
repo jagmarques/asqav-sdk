@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import socket
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -37,10 +38,20 @@ KIND_NAMES = (
     "asqav flat hash mode",
     *FOREIGN,
 )
-#: Open gaps, strict xfail below: closing one forces its removal here.
-KNOWN_GAPS = {(RULING, v) for v in VERIFIER_NAMES} | {
-    (k, "python-standalone") for k in ("asqav flat hash mode", *FOREIGN)
-}
+#: Open gaps. A test below holds each one, so closing one forces its removal here.
+KNOWN_GAPS = (
+    (RULING, "python-standalone"),
+    (RULING, "python-oracle"),
+    (RULING, "typescript"),
+    ("asqav flat hash mode", "python-standalone"),
+    ("acta", "python-standalone"),
+    ("aerf", "python-standalone"),
+    ("agentreceipts", "python-standalone"),
+    ("authproof", "python-standalone"),
+    ("pipelock-evidence-v2", "python-standalone"),
+    ("w3c-vc", "python-standalone"),
+)
+CELLS = [(kind, verifier) for kind in KIND_NAMES for verifier in VERIFIER_NAMES]
 
 
 @pytest.fixture(autouse=True)
@@ -73,12 +84,11 @@ def _only(tool, monkeypatch, **verifiers) -> None:
     monkeypatch.setattr(tool, "missing_tools", lambda: [])
 
 
-def _cells():
-    for kind in KIND_NAMES:
-        for verifier in VERIFIER_NAMES:
-            gap = (kind, verifier) in KNOWN_GAPS
-            marks = [pytest.mark.xfail(strict=True, raises=AssertionError, reason="open gap")] if gap else []
-            yield pytest.param(kind, verifier, marks=marks, id=f"{kind}-{verifier}")
+def _answer(kind: str, verifier: str) -> list[str]:
+    tool = _load()
+    _need(tool, verifier)
+    one = tool.load_kinds(kind)[0]
+    return tool.VERIFIERS[verifier]([json.dumps(one.receipt)], one.keys)
 
 
 def test_every_registered_type_and_corpus_format_is_a_kind() -> None:
@@ -88,18 +98,28 @@ def test_every_registered_type_and_corpus_format_is_a_kind() -> None:
     assert formats == {"asqav-native", *FOREIGN}
 
 
-@pytest.mark.parametrize(("kind", "verifier"), _cells())
+@pytest.mark.parametrize(("kind", "verifier"), [c for c in CELLS if c not in KNOWN_GAPS])
 def test_verifier_accepts_a_genuine_receipt_of_the_kind(kind, verifier) -> None:
-    tool = _load()
-    _need(tool, verifier)
-    one = tool.load_kinds(kind)[0]
     # The single-file verifier withholds "verified" until a time anchor is proven.
     want = "unanchored" if verifier == "python-standalone" else "verified"
-    got = tool.VERIFIERS[verifier]([json.dumps(one.receipt)], one.keys)
-    # A gap that turns into a crash must not hide behind the expected failure.
-    if got[0] not in (want, "unverified", "unchecked", "no-key"):
-        pytest.fail(f"{kind} by {verifier}: {got[0]}")
-    assert got == [want]
+    assert _answer(kind, verifier) == [want]
+
+
+@pytest.mark.parametrize(("kind", "verifier"), KNOWN_GAPS)
+def test_a_known_gap_is_still_open(kind, verifier) -> None:
+    """Red when the gap is closed, and red when it turns into a crash."""
+    assert (kind, verifier) in CELLS
+    assert _answer(kind, verifier) in (["unverified"], ["unchecked"], ["no-key"])
+
+
+def test_without_cryptography_the_tool_says_not_measured() -> None:
+    code = (
+        "import runpy, sys; sys.modules['cryptography'] = None; "
+        f"sys.argv = ['run_all']; runpy.run_path({str(_TOOL)!r}, run_name='__main__')"
+    )
+    run = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
+    assert (run.returncode, "Traceback" in run.stderr) == (2, False), run.stderr[-400:]
+    assert "not measured, missing: pip install cryptography" in run.stderr
 
 
 @pytest.mark.parametrize("verifier", VERIFIER_NAMES)

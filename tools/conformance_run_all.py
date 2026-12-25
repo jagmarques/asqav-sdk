@@ -21,8 +21,6 @@ from typing import Any, Callable
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "python" / "src"))
 sys.path.insert(1, str(Path(__file__).resolve().parent.parent / "verifier" / "conformance-vectors"))
 
-from gen_article_50_vectors import ISSUER
-
 from asqav import strict_json
 from asqav.verifier import verify_receipt as standalone
 from asqav.verifier.oracle import runner
@@ -100,6 +98,7 @@ def mint(receipt_type: str) -> Kind:
     """Sign a minimal payload-mode receipt of one registered type."""
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    from gen_article_50_vectors import ISSUER
 
     key = Ed25519PrivateKey.from_private_bytes(hashlib.sha256(SEED_PHRASE).digest())
     digest = hashlib.sha256(receipt_type.encode()).hexdigest()
