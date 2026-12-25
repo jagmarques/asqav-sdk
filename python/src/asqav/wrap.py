@@ -13,17 +13,20 @@ import sys
 import threading
 from collections.abc import Iterator
 from datetime import datetime, timezone
+from importlib import import_module
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 from uuid import uuid4
 
 from . import local
 from .strict_json import reject_duplicate_members
 
+fcntl: ModuleType | None
 try:
-    import fcntl
+    fcntl = import_module("fcntl")
 except ImportError:  # Windows: no advisory lock, so a chain is never resumed
-    fcntl = None  # type: ignore[assignment]
+    fcntl = None
 
 FORMAT = "asqav-local-chain"
 _TRAILER = b"\n]}\n"
@@ -410,7 +413,7 @@ def verify_chain(doc: dict[str, Any], public_key: str | None = None) -> dict[str
 def verify_file(path: str, *, strict: bool, public_key: str | None = None) -> dict[str, Any]:
     """Verify a chain file; strict also refuses what the file leaves open."""
     try:
-        import cryptography  # noqa: F401
+        import_module("cryptography")
     except ImportError as exc:
         raise ChainError(_NEEDS_CRYPTO) from exc
     try:
