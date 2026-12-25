@@ -32,9 +32,8 @@ def test_short_run_has_no_findings():
     ],
 )
 def test_negctl_signed_only(monkeypatch, vector, member, signed):
-    # NEGCTL: a planted verifier that answers verified to a changed receipt.
-    # Only a change in the signed part is a finding.
-    # Short name: the push gate reads no failure under a long test title
+    # NEGCTL: a planted verifier answers verified to a changed receipt.
+    # Only a changed signed part is a finding; the push gate needs a short name
     target = fuzz_targets.Receipts()
     source = next(i for n, _f, i in target.rows if n == vector)
     receipt = {**source[0], member: {"changed": 1}}
