@@ -35,12 +35,18 @@ _RETRY_DELAYS = [0.5, 1.0, 2.0, 4.0, 8.0]  # Exponential backoff
 # Strict ingest (419): API responses carrying receipts/records never parse
 # last-wins; a duplicated member name is a terminal failure, raised loud.
 def _strict_response_json(response: Any) -> dict[str, Any]:
+    return _strict_json_text(response.text)
+
+
+def _strict_json_text(raw: str | bytes) -> dict[str, Any]:
     from .. import strict_json
 
     try:
-        return strict_json.loads(response.text)
+        text = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+        result: dict[str, Any] = strict_json.loads(text)
     except (_json.JSONDecodeError, UnicodeDecodeError) as exc:
         raise _non_json_error(exc) from exc
+    return result
 
     # A 2xx body that is not JSON (e.g. a proxy page) is an AsqavResponseError.
 
@@ -280,7 +286,7 @@ def _handle_response(response: Any) -> None:
     elif response.status_code >= 400:
         try:
             body = response.json()
-        except ValueError:
+        except (ValueError, RecursionError):
             body = None
         text = response.text if isinstance(response.text, str) else ""
         raise APIError(_error_message(response.status_code, text, body), response.status_code)
@@ -311,14 +317,7 @@ def _urllib_request(
     def _do_request() -> dict[str, Any]:
         request = urllib.request.Request(url, data=body, headers=headers, method=method)
         with urllib.request.urlopen(request, timeout=_timeout) as response:
-            # Strict ingest (419): a duplicated member name fails the response.
-            from .. import strict_json
-
-            try:
-                result: dict[str, Any] = strict_json.loads(response.read().decode("utf-8"))
-            except (_json.JSONDecodeError, UnicodeDecodeError) as exc:
-                raise _non_json_error(exc) from exc
-            return result
+            return _strict_json_text(response.read())
 
     try:
         return _with_retry(_do_request)

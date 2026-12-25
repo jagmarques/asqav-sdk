@@ -1,5 +1,5 @@
 """DID resolver bounds: base58 length cap, canonical base64url JWK only,
-and a bare DID resolving to assertionMethod keys alone."""
+and a DID that resolves to assertionMethod keys alone, fragment or not."""
 
 from __future__ import annotations
 
@@ -51,3 +51,20 @@ def test_bare_did_ignores_key_agreement_method() -> None:
 
 def test_bare_did_resolves_assertion_method() -> None:
     assert resolve_ed25519_key(DID, {DID: _jwk_doc(X)})[0] == RAW
+
+@pytest.mark.parametrize("purpose", ["keyAgreement", "authentication"])
+def test_negctl_fragment_resolves_only_under_assertion_method(purpose: str) -> None:
+    # NEGCTL: the planted bad input must be refused by the code the other tests use
+    vm = {"id": f"{DID}#other", "publicKeyJwk": {"kty": "OKP", "crv": "Ed25519", "x": X}}
+    doc = {"verificationMethod": [vm], purpose: [vm["id"]], "assertionMethod": [f"{DID}#k"]}
+    key, note = resolve_ed25519_key(vm["id"], {DID: doc})
+    assert key is None and "no verificationMethod" in note
+    doc["assertionMethod"] = [vm["id"]]
+    assert resolve_ed25519_key(vm["id"], {DID: doc})[0] == RAW
+
+
+@pytest.mark.parametrize("did_url", [DID, f"{DID}#k"])
+def test_method_id_that_is_no_text_is_skipped(did_url: str) -> None:
+    doc = _jwk_doc(X)
+    doc["verificationMethod"].insert(0, {"id": [f"{DID}#k"]})
+    assert resolve_ed25519_key(did_url, {DID: doc})[0] == RAW

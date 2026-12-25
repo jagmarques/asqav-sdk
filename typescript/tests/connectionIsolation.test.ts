@@ -50,7 +50,7 @@ beforeEach(() => {
     calls.push(call);
     await intercept?.(call);
     if (url.pathname.endsWith("/policies")) return Response.json([]);
-    if (url.pathname.endsWith("/status")) return Response.json({ revoked: false });
+    if (url.pathname.endsWith("/status")) return Response.json({ revoked: false, suspended: false });
     return Response.json({ ...payload(tenant), ...signResponse,
       session_id: `ses_${tenant}`, status: "active", started_at: "2026-09-08" });
   });

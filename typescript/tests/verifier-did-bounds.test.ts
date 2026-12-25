@@ -41,4 +41,20 @@ describe("DID resolver bounds", () => {
   it("bare DID resolves an assertionMethod key", () => {
     expect(resolveEd25519Key(DID, { [DID]: jwkDoc(X) })[0]).toEqual(RAW);
   });
+
+  it.each(["keyAgreement", "authentication"])("NEGCTL a fragment of %s resolves only under assertionMethod", (purpose) => {
+    const id = `${DID}#other`;
+    const vm = { id, publicKeyJwk: { kty: "OKP", crv: "Ed25519", x: X } };
+    const doc = { verificationMethod: [vm], [purpose]: [id], assertionMethod: [`${DID}#k`] };
+    const [key, note] = resolveEd25519Key(id, { [DID]: doc });
+    expect(key).toBeNull();
+    expect(note).toContain("no verificationMethod");
+    expect(resolveEd25519Key(id, { [DID]: { ...doc, assertionMethod: [id] } })[0]).toEqual(RAW);
+  });
+
+  it.each([DID, `${DID}#k`])("skips a method whose id is no text for %s", (didUrl) => {
+    const doc = jwkDoc(X);
+    (doc.verificationMethod as unknown[]).unshift({ id: [`${DID}#k`] });
+    expect(resolveEd25519Key(didUrl, { [DID]: doc })[0]).toEqual(RAW);
+  });
 });

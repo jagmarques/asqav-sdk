@@ -6,7 +6,6 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
-from ._sql_match import matches_pattern as _matches_pattern
 from ._useragent import USER_AGENT
 from .client import (
     APIError,
@@ -16,10 +15,17 @@ from .client import (
     SessionResponse,
     SignatureResponse,
     VerificationResponse,
-    require_field,
 )
+from .client._agent_session import _blocking_policies
 from .client._common import _parse_timestamp
-from .client._errors import _connection_error, _error_message
+from .client._errors import (
+    _connection_error,
+    _error_message,
+    optional_bool,
+    require_bool,
+    require_field,
+    require_object,
+)
 from .client._models import _parse_bitcoin_anchor
 from .client._transport import _handle_response, _join_url, _strict_response_json
 from .client._vocabulary import _resolve_action_ref, _resolve_previous_receipt_hash
@@ -249,7 +255,7 @@ class AsyncAgent:
             required_co_signers=data.get("required_co_signers"),
             co_signatures=data.get("co_signatures"),
             countersign_url=data.get("countersign_url"),
-            user_intent_verified=data.get("user_intent_verified"),
+            user_intent_verified=optional_bool(data, "user_intent_verified"),
             action_ref=_resolve_action_ref(data),
             previous_receipt_hash=_resolve_previous_receipt_hash(data),
         )
@@ -300,20 +306,20 @@ class AsyncAgent:
             required_co_signers=data.get("required_co_signers"),
             co_signatures=data.get("co_signatures"),
             countersign_url=data.get("countersign_url"),
-            user_intent_verified=data.get("user_intent_verified"),
+            user_intent_verified=optional_bool(data, "user_intent_verified"),
         )
 
         # Start a new session (async).
     async def start_session(self) -> SessionResponse:
         data = await _async_post("/sessions/", {"agent_id": self.agent_id})
 
-        self._session_id = data["session_id"]
+        self._session_id = require_field(data, "session_id")
 
         return SessionResponse(
-            session_id=data["session_id"],
-            agent_id=data["agent_id"],
-            status=data["status"],
-            started_at=data["started_at"],
+            session_id=require_field(data, "session_id"),
+            agent_id=require_field(data, "agent_id"),
+            status=require_field(data, "status"),
+            started_at=require_field(data, "started_at"),
         )
 
         # End the current session (async); ``status``: completed/error/timeout.
@@ -331,9 +337,9 @@ class AsyncAgent:
 
         return SessionResponse(
             session_id=session_id,
-            agent_id=data["agent_id"],
-            status=data["status"],
-            started_at=data["started_at"],
+            agent_id=require_field(data, "agent_id"),
+            status=require_field(data, "status"),
+            started_at=require_field(data, "started_at"),
             ended_at=data.get("ended_at"),
         )
 
@@ -349,10 +355,10 @@ class AsyncAgent:
         # Check agent status (revoked / suspended).
         try:
             status_data = await _async_get(f"/agents/{self.agent_id}/status")
-            if status_data.get("revoked", False):
+            if require_bool(status_data, "revoked"):
                 agent_active = False
                 reasons.append("agent is revoked")
-            if status_data.get("suspended", False):
+            if require_bool(status_data, "suspended"):
                 agent_active = False
                 reasons.append("agent is suspended")
         except Exception as exc:
@@ -368,14 +374,9 @@ class AsyncAgent:
                 checks_complete = False
                 reasons.append("policy check failed (unexpected response) - could not verify")
             else:
-                for p in policies:
-                    if not p.get("is_active"):
-                        continue
-                    pattern = p.get("action_pattern", "")
-                    if _matches_pattern(pattern, action_type):
-                        if p.get("action") in ("block", "block_and_alert"):
-                            policy_allowed = False
-                            reasons.append(f"blocked by policy: {p.get('name', 'unknown')}")
+                for name in _blocking_policies(policies, action_type):
+                    policy_allowed = False
+                    reasons.append(f"blocked by policy: {name}")
         except Exception as exc:
             checks_complete = False
             reasons.append(f"policy check failed ({exc}) - could not verify")
@@ -424,7 +425,7 @@ class AsyncAgent:
             if response.status_code >= 400:
                 status = response.status_code
                 raise APIError(_error_message(status, response.text), status)
-            data: dict[str, Any] = _strict_response_json(response)
+            data = require_object(_strict_response_json(response))
 
         return VerificationResponse(
             signature_id=require_field(data, "signature_id"),
@@ -436,6 +437,6 @@ class AsyncAgent:
             signature=require_field(data, "signature"),
             algorithm=require_field(data, "algorithm"),
             signed_at=_parse_timestamp(require_field(data, "signed_at")),
-            verified=require_field(data, "verified"),
+            verified=require_bool(data, "verified"),
             verification_url=require_field(data, "verification_url"),
         )

@@ -113,7 +113,7 @@ class CodeAuthorshipResult:
             server_digest=(
                 data.get("server_digest") if isinstance(data.get("server_digest"), str) else None
             ),
-            digest_match=bool(data.get("digest_match")),
+            digest_match=data.get("digest_match") is True,
             subject_digest=subject_digest,
             capture_layer=capture_layer if isinstance(capture_layer, str) else None,
             asset_class=asset_class if isinstance(asset_class, str) else None,

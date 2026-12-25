@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from . import _transport
+from ._errors import require_bool, require_field, require_list
 from ._models import DelegationResponse
 
 # --- Delegations ---
@@ -57,7 +58,7 @@ def list_delegations() -> list[DelegationResponse]:
         List of DelegationResponse.
     """
     data = _transport._get("/signing-groups/delegations")
-    return [_parse_delegation(d) for d in data]
+    return [_parse_delegation(d) for d in require_list(data)]
 
 
 def get_delegation(delegation_id: str) -> DelegationResponse:
@@ -88,11 +89,11 @@ def revoke_delegation(delegation_id: str) -> dict[str, Any]:
     # Parse API response into a DelegationResponse.
 def _parse_delegation(data: dict[str, Any]) -> DelegationResponse:
     return DelegationResponse(
-        id=data["id"],
-        config_id=data["config_id"],
-        delegator_entity_id=data["delegator_entity_id"],
-        delegate_entity_id=data["delegate_entity_id"],
-        expires_at=data["expires_at"],
-        is_active=data["is_active"],
-        created_at=data["created_at"],
+        id=require_field(data, "id"),
+        config_id=require_field(data, "config_id"),
+        delegator_entity_id=require_field(data, "delegator_entity_id"),
+        delegate_entity_id=require_field(data, "delegate_entity_id"),
+        expires_at=require_field(data, "expires_at"),
+        is_active=require_bool(data, "is_active"),
+        created_at=require_field(data, "created_at"),
     )

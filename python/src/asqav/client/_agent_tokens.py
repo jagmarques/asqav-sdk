@@ -7,6 +7,7 @@ from typing import Any
 from ..counterparty import ACKNOWLEDGMENT_RECEIPT_TYPE, compute_counterparty_binding
 from . import _transport
 from ._common import _parse_timestamp
+from ._errors import require_field
 from ._models import SDTokenResponse, SignatureResponse, TokenResponse
 
 
@@ -36,9 +37,9 @@ class _AgentTokens:
         )
 
         return TokenResponse(
-            token=data["token"],
-            expires_at=_parse_timestamp(data["expires_at"]),
-            algorithm=data["algorithm"],
+            token=require_field(data, "token"),
+            expires_at=_parse_timestamp(require_field(data, "expires_at")),
+            algorithm=require_field(data, "algorithm"),
         )
 
     def issue_sd_token(
@@ -79,10 +80,10 @@ class _AgentTokens:
         )
 
         return SDTokenResponse(
-            token=data["token"],
-            jwt=data["jwt"],
-            disclosures=data["disclosures"],
-            expires_at=_parse_timestamp(data["expires_at"]),
+            token=require_field(data, "token"),
+            jwt=require_field(data, "jwt"),
+            disclosures=require_field(data, "disclosures"),
+            expires_at=_parse_timestamp(require_field(data, "expires_at")),
         )
 
     def acknowledge(

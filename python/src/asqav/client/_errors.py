@@ -77,10 +77,15 @@ def _reason_from_body(body: Any) -> str:
     # FastAPI validation list as "field: message; field: message".
 def _validation_list_text(items: list[Any]) -> str:
     return "; ".join(
-        f"{e.get('loc', ['?'])[-1]}: {e.get('msg', '')}".strip(": ")
+        f"{_location_name(e.get('loc'))}: {e.get('msg', '')}".strip(": ")
         for e in items
         if isinstance(e, dict)
     ) or str(items)
+
+
+    # Field name of a validation entry; "?" when the location names none.
+def _location_name(loc: Any) -> Any:
+    return loc[-1] if isinstance(loc, list) and loc else "?"
 
 
     # One-line APIError message for an HTTP error status and raw body text.
@@ -88,7 +93,7 @@ def _error_message(status: int, text: str, body: Any = None) -> str:
     if body is None:
         try:
             body = _json.loads(text)
-        except ValueError:
+        except (ValueError, RecursionError):
             body = None
     reason = _reason_from_body(body)
     if reason:
@@ -127,6 +132,37 @@ class AsqavResponseError(AsqavError):
 RESPONSE_ERROR_DOCS_URL: str = SDK_CONSTANTS["RESPONSE_ERROR_DOCS_URL"]
 
 
+def _wrong_shape(message: str) -> AsqavResponseError:
+    return AsqavResponseError(message, docs_url=RESPONSE_ERROR_DOCS_URL)
+
+
+def require_object(data: Any) -> dict[str, Any]:
+    """Return ``data`` if it is a JSON object, else raise a typed error."""
+    if not isinstance(data, dict):
+        raise _wrong_shape(f"response is not a JSON object but {type(data).__name__}")
+    return data
+
+
+def require_list(data: Any) -> list[Any]:
+    """Return ``data`` if it is a JSON array, else raise a typed error."""
+    if not isinstance(data, list):
+        raise _wrong_shape(f"response is not a JSON array but {type(data).__name__}")
+    return data
+
+
+def require_bool(data: Any, name: str) -> bool:
+    """Return the boolean ``data[name]``, never read from truthiness."""
+    value = require_field(data, name)
+    if not isinstance(value, bool):
+        raise _wrong_shape(f"response field '{name}' is not a boolean")
+    return value
+
+
+def optional_bool(data: Any, name: str) -> bool | None:
+    """Return the boolean ``data[name]``, or None if it is absent or null."""
+    return None if require_object(data).get(name) is None else require_bool(data, name)
+
+
 def require_field(data: dict[str, Any], name: str) -> Any:
     """Return ``data[name]`` or raise ``AsqavResponseError`` if absent.
 
@@ -134,9 +170,6 @@ def require_field(data: dict[str, Any], name: str) -> Any:
     missing e.g. ``action_id`` raises one typed, catchable error instead
     of a raw ``KeyError`` at a random dict index.
     """
-    if name not in data:
-        raise AsqavResponseError(
-            f"response missing required field '{name}'",
-            docs_url=RESPONSE_ERROR_DOCS_URL,
-        )
+    if name not in require_object(data):
+        raise _wrong_shape(f"response missing required field '{name}'")
     return data[name]
