@@ -28,6 +28,9 @@ __all__ = [
 #: One above Number.isSafeInteger; vector `number_2_to_53` pins 2**53.
 MAX_CANONICAL_INTEGER = 2**53
 
+#: Digits and sign of the longest integer literal inside that range.
+_MAX_INTEGER_LITERAL = 17
+
 #: Largest integer magnitude the Asqav profile admits: draft Section 4 ends the
 #: safe interval at 2**53 - 1, one below the shared generic bound above.
 MAX_PROFILE_INTEGER = 2**53 - 1
@@ -74,13 +77,23 @@ def reject_duplicate_members(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 
     # parse_int: refuse an integer literal with no exact double (finding 8).
 def reject_unsafe_integer(literal: str) -> int:
-    value = int(literal)
-    if not -MAX_CANONICAL_INTEGER <= value <= MAX_CANONICAL_INTEGER:
+    # int() raises a plain ValueError above sys.get_int_max_str_digits.
+    too_long = len(literal) > _MAX_INTEGER_LITERAL
+    if too_long or abs(int(literal)) > MAX_CANONICAL_INTEGER:
+        shown = f"{literal[:_MAX_INTEGER_LITERAL]}..." if too_long else literal
         raise UnsafeIntegerError(
-            f"integer outside the canonical integer range +/-2**53: {literal}; serialise it "
+            f"integer outside the canonical integer range +/-2**53: {shown}; serialise it "
             "as a JSON string or an integer-rational pair"
         )
-    return value
+    return int(literal)
+
+
+    # json.loads whose nesting limit is a decode error, like any malformed text.
+def _loads_bounded(text: str | bytes, **kwargs: Any) -> Any:
+    try:
+        return json.loads(text, **kwargs)
+    except RecursionError as exc:
+        raise json.JSONDecodeError("JSON nested too deeply", "", 0) from exc
 
 
     # Parse JSON rejecting duplicate members and unsafe integers at any depth.
@@ -88,7 +101,7 @@ def loads(text: str | bytes, **kwargs: Any) -> Any:
     for reserved in ("object_pairs_hook", "parse_int"):
         if reserved in kwargs:
             raise ValueError(f"{reserved} is reserved for strict ingest")
-    return json.loads(
+    return _loads_bounded(
         text,
         object_pairs_hook=reject_duplicate_members,
         parse_int=reject_unsafe_integer,
@@ -165,7 +178,7 @@ def loads_profile(text: str | bytes, **kwargs: Any) -> Any:
     for reserved in ("object_pairs_hook", "parse_int", "parse_float"):
         if reserved in kwargs:
             raise ValueError(f"{reserved} is reserved for strict ingest")
-    obj = json.loads(
+    obj = _loads_bounded(
         text,
         object_pairs_hook=reject_duplicate_members,
         parse_int=reject_unsafe_integer,

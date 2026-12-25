@@ -12,6 +12,20 @@ Both language halves version together; tags are independent (`py-v*`, `ts-v*`).
   `asqav verify FILE.json --strict` checks the chain offline. The limits are in the Python
   README and in `--help`.
 
+### Fixed
+
+- **Malformed API answers raise the SDK's own errors.** The Python and TypeScript clients refuse an
+  answer that is not the documented JSON shape with a typed error, where they used to fail with
+  a language error or hand back unusable values.
+- **Only an exact boolean counts as yes or no.** Both clients refuse a verdict, approval, active or
+  revoked field that is text, a number or missing. `preflight` no longer clears an action when a
+  policy row is cut or names an unknown action; it reports `checks_complete` false.
+- **`digest_match` is true only for an exact `true`.** Both clients took other values, such as the
+  text `"false"`, as agreement between the client digest and the server digest.
+- **`preflight` reads policy rules as whole-text globs.** Both clients compared only the start of a
+  rule, so `*` at the start or in the middle, `?` and `[..]` had no effect. They now match like the
+  API, still ignore case, and a rule without a `*` matches only the equal action.
+
 ## [0.10.15] - 2026-12-09
 
 ### Added

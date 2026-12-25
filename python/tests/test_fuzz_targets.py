@@ -1,0 +1,51 @@
+# Copyright 2026 Asqav
+# SPDX-License-Identifier: Apache-2.0
+"""A short seeded fuzz run of the server answers."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from tests import fuzz_targets
+
+SEED = 1224
+
+
+def test_short_run_has_no_findings():
+    result = fuzz_targets.fuzz("server-answers", SEED, runs=4000)
+    assert result["runs"] == 4000
+    assert list(result["findings"]) == []
+
+
+@pytest.mark.parametrize(
+    "vector, member, signed",
+    [
+        ("aerf-01-genesis", "action", True),
+        ("aerf-01-genesis", "signature", False),
+        ("acta-01-genesis", "payload", True),
+        ("pipelock-ev2-01-proxy-decision", "payload", True),
+        ("authproof-01-genesis-real-sdk", "signature", False),
+    ],
+)
+def test_a_verified_answer_is_a_finding_only_for_a_signed_change(
+    monkeypatch, vector, member, signed
+):
+    target = fuzz_targets.Receipts()
+    source = next(i for n, _f, i in target.rows if n == vector)
+    receipt = {**source[0], member: {"changed": 1}}
+    case = {
+        "vector": vector,
+        "slot": 0,
+        "inputs": [receipt, *source[1:]],
+        "engine": "oracle",
+    }
+    monkeypatch.setattr(
+        fuzz_targets.runner, "verify_inputs", lambda *_a: SimpleNamespace(verdict="verified")
+    )
+    if signed:
+        with pytest.raises(fuzz_targets.Finding, match=vector):
+            target.run(case)
+    else:
+        assert target.run(case) == "oracle verified"
