@@ -29,9 +29,10 @@ def test_short_run_has_no_findings():
         ("authproof-01-genesis-real-sdk", "signature", False),
     ],
 )
-def test_a_verified_answer_is_a_finding_only_for_a_signed_change(
+def test_negctl_a_verified_answer_is_a_finding_only_for_a_signed_change(
     monkeypatch, vector, member, signed
 ):
+    # NEGCTL: a planted verifier that answers verified to a changed receipt
     target = fuzz_targets.Receipts()
     source = next(i for n, _f, i in target.rows if n == vector)
     receipt = {**source[0], member: {"changed": 1}}

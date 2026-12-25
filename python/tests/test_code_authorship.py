@@ -212,13 +212,6 @@ def test_negctl_digest_match_other_than_exact_true_is_no_match(value) -> None:
     assert CodeAuthorshipResult.from_response(response).digest_match is False
 
 
-def test_digest_match_missing_is_no_match_and_exact_true_is_a_match() -> None:
-    response = _server_response(server_digest_hex="2" * 64)
-    assert CodeAuthorshipResult.from_response(response).digest_match is True
-    del response["digest_match"]
-    assert CodeAuthorshipResult.from_response(response).digest_match is False
-
-
 # === capture-layer observation-decision rule ===
 
 

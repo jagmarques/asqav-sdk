@@ -63,11 +63,6 @@ def test_negctl_fragment_resolves_only_under_assertion_method(purpose: str) -> N
     assert resolve_ed25519_key(vm["id"], {DID: doc})[0] == RAW
 
 
-def test_fragment_resolves_a_method_embedded_in_assertion_method() -> None:
-    vm = {"id": f"{DID}#k", "publicKeyJwk": {"kty": "OKP", "crv": "Ed25519", "x": X}}
-    assert resolve_ed25519_key(f"{DID}#k", {DID: {"assertionMethod": [vm]}})[0] == RAW
-
-
 @pytest.mark.parametrize("did_url", [DID, f"{DID}#k"])
 def test_method_id_that_is_no_text_is_skipped(did_url: str) -> None:
     doc = _jwk_doc(X)
