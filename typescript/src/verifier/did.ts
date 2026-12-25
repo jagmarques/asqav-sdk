@@ -149,8 +149,8 @@ function rawFromVerificationMethod(vm: unknown): Uint8Array | null {
 }
 
 /**
- * Walk an injected DID document: exact fragment match first, else (bare
- * DID) only assertionMethod-authorized methods; keyAgreement never signs.
+ * Walk an injected DID document: only assertionMethod-authorized methods
+ * sign, and a DID URL with a fragment must also match their id.
  */
 function keyFromDidDocument(
   didDoc: Record<string, unknown>,
@@ -162,8 +162,9 @@ function keyFromDidDocument(
       )
     : [];
   const assertion = Array.isArray(didDoc.assertionMethod) ? didDoc.assertionMethod : [];
+  const refs = new Set(assertion.filter((vm): vm is string => typeof vm === "string"));
   let pool: Array<Record<string, unknown>> = [
-    ...methods,
+    ...methods.filter((vm) => typeof vm.id === "string" && refs.has(vm.id)),
     ...assertion.filter(
       (vm): vm is Record<string, unknown> => vm !== null && typeof vm === "object" && !Array.isArray(vm),
     ),
@@ -171,16 +172,8 @@ function keyFromDidDocument(
   if (didUrl.includes("#")) {
     pool = pool.filter((vm) => vm.id === didUrl);
     if (pool.length === 0) {
-      return [null, `no verificationMethod '${didUrl}' in injected DID document`];
+      return [null, `no verificationMethod '${didUrl}' under assertionMethod in injected DID document`];
     }
-  } else {
-    const refs = new Set(assertion.filter((vm): vm is string => typeof vm === "string"));
-    pool = [
-      ...methods.filter((vm) => typeof vm.id === "string" && refs.has(vm.id)),
-      ...assertion.filter(
-        (vm): vm is Record<string, unknown> => vm !== null && typeof vm === "object" && !Array.isArray(vm),
-      ),
-    ];
   }
   for (const vm of pool) {
     const key = rawFromVerificationMethod(vm);
