@@ -126,6 +126,33 @@ asqav.init(api_key="sk_...")
 LocalQueue().sync()            # {"synced": N, "failed": M}
 ```
 
+## Sign the MCP tool calls of one stdio server
+
+`asqav wrap` goes before the server command in an MCP client's configuration. It needs
+`asqav[cli,verify]`, no account and no network. A call that cannot be signed is not passed on.
+
+```bash
+asqav wrap --local --out calls.json -- python my_server.py
+asqav verify calls.json --strict
+```
+
+What it does not do:
+
+- It reads newline-delimited stdio only, not HTTP servers or an agent's built-in tools.
+- A line that cannot be read safely is passed on, signed as unread, and makes
+  `verify --strict` fail. A server that prints logs with a brace to stdout causes that too.
+- A receipt holds the tool name and request id in clear and a SHA-256 of the line, not the
+  arguments. Its decision `allow` means no policy was checked.
+- A receipt proves that the call was seen and signed, not that it ran. A refused call leaves
+  no receipt; in a batch, the calls signed before the refused one do.
+- `--strict` refuses a run without an end receipt, also when later runs followed. After a
+  killed run, start a new file. No check finds a chain that was deleted, cut back to an
+  earlier end receipt, or rewritten by whoever holds the key.
+- Give each server its own file: a file in use is refused, so two sessions with the same
+  configuration do not run side by side. A new file is private to you, an existing file
+  keeps its mode.
+- The server runs as the same user and can read the key.
+
 ## Data handling modes
 
 The SDK picks the safer default for where you point it:
@@ -172,6 +199,7 @@ asqav agents list | create | revoke
 asqav replay-verify <agent_id> <session_id> [--strict]
 asqav audit-pack export --start ISO --end ISO --output-file bundle.json
 asqav payloads erase <signature_id>          # right-to-erasure
+asqav wrap --local --out calls.json -- COMMAND   # sign an MCP server's tool calls
 ```
 
 Full command reference: [asqav.com/docs/cli](https://asqav.com/docs/cli).
