@@ -41,6 +41,11 @@ jobs:
               - 'verifier/verdict-parity-cases/**'
               - 'verifier/generate_verdict_parity_cases.py'
               - 'verifier/generate_counterparty_vectors.py'
+              # test_conformance_run_all.py runs the tool on these inputs.
+              - 'tools/conformance_run_all.py'
+              - 'verifier/registry/**'
+              - 'verifier/conformance-vectors/**'
+              - 'typescript/src/verifier/**'
               - '.github/workflows/ci.yml'
             typescript:
               - 'typescript/**'

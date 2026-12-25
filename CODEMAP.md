@@ -148,6 +148,7 @@ names | tests: test files named after the module.
 - `check_action_pins.py` - Fail when a workflow or action file runs an outside action by a movable name | symbols: judge scan action_files tag_commit moved main
 - `check_python_conciseness.py` - Count over-long Python docstrings, comment lines and comment blocks | symbols: Counts python_files comment_blocks license_header_lines scan_file scan_tree main
 - `check_registry_versions.py` - Fail when a released SDK version is missing from, or behind on, its registry | symbols: parse fmt newest_tags repo_versions drift fetch registry_state git_tags main
+- `conformance_run_all.py` - Show which receipt kinds each offline verifier accepts, and try changes | symbols: Kind registered_types mint from_corpus load_kinds change changed_records python_standalone python_oracle typescript missing_tools is_accepted run summary report (+1 more) | tests: python/tests/test_conformance_run_all.py
 - `gen_codemap.py` - Write CODEMAP.md: each source file by folder, with purpose, symbols, tests | symbols: tracked_files python_facts comment_purpose script_facts stem_key tests_for entry render check main
 - `sync_wire_vocabulary.py` - Verify pinned reference sources before checking or writing their fixed outputs | symbols: unique_object reject_constant check_paths read_manifest verified_snapshot verify_upstream run_reference main
 
