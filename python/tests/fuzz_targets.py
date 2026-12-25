@@ -22,17 +22,17 @@ from pathlib import Path
 from typing import Any, Callable
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+import httpx
+
+import asqav
+from asqav import strict_json
+from asqav.client import _transport
+from asqav.verifier import pack_verify, vc_export, verify_receipt
+from asqav.verifier.oracle import runner
+
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "python" / "src"))
-
-import httpx  # noqa: E402
-
-import asqav  # noqa: E402
-from asqav import strict_json  # noqa: E402
-from asqav.client import _transport  # noqa: E402
-from asqav.verifier import pack_verify, vc_export, verify_receipt  # noqa: E402
-from asqav.verifier.oracle import runner  # noqa: E402
-
 VECTORS = ROOT / "verifier" / "conformance-vectors"
 FIXTURES = ROOT / "python" / "tests" / "fixtures"
 SLOW_SECONDS = 10.0

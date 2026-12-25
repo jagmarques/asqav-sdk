@@ -18,13 +18,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "python" / "src"))
+
+from asqav import strict_json
+from asqav.verifier import verify_receipt as standalone
+from asqav.verifier.oracle import runner
+
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "python" / "src"))
-
-from asqav import strict_json  # noqa: E402
-from asqav.verifier import verify_receipt as standalone  # noqa: E402
-from asqav.verifier.oracle import runner  # noqa: E402
-
 CORPUS = ROOT / "verifier" / "conformance-vectors"
 REGISTRY = ROOT / "verifier" / "registry" / "type-namespaces.json"
 FLAT_CONTRACT = ROOT / "contracts" / "flat-signed.json"
