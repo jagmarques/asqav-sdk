@@ -63,7 +63,7 @@ describe("preflight policy rule match", () => {
   it.each([
     ["env:[!a]", "env:A"],
     ["env:[A-z]", "env:_"],
-  ])("rule %s blocks %s", async (rule, action) => {
+  ])("NEGCTL rule %s blocks %s", async (rule, action) => {
     expect((await preflight(rule, action)).cleared).toBe(false);
   });
 });

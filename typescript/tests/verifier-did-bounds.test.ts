@@ -42,7 +42,7 @@ describe("DID resolver bounds", () => {
     expect(resolveEd25519Key(DID, { [DID]: jwkDoc(X) })[0]).toEqual(RAW);
   });
 
-  it.each(["keyAgreement", "authentication"])("a fragment of %s resolves only under assertionMethod", (purpose) => {
+  it.each(["keyAgreement", "authentication"])("NEGCTL a fragment of %s resolves only under assertionMethod", (purpose) => {
     const id = `${DID}#other`;
     const vm = { id, publicKeyJwk: { kty: "OKP", crv: "Ed25519", x: X } };
     const doc = { verificationMethod: [vm], [purpose]: [id], assertionMethod: [`${DID}#k`] };

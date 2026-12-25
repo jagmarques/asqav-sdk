@@ -196,7 +196,7 @@ describe("parseCodeAuthorshipResponse digest_match semantics", () => {
   });
 
   it.each([["false"], ["true"], [""], [1], [0], [[false]], [{ match: false }], [null]])(
-    "reads digest_match %j as no match",
+    "NEGCTL reads digest_match %j as no match",
     (value) => {
       const response = { ...serverResponse({ serverHex: "2".repeat(64) }), digest_match: value };
       expect(parseCodeAuthorshipResponse(response).digestMatch).toBe(false);

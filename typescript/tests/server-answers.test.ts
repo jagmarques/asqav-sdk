@@ -134,7 +134,7 @@ describe("answers of the server that are not what the client expects", () => {
   it.each([
     ["verifySignature", () => verifySignature("sig_1")],
     ["verify", () => verify("sig_1")],
-  ])("%s refuses a verdict that is no boolean", async (_name, run) => {
+  ])("NEGCTL %s refuses a verdict that is no boolean", async (_name, run) => {
     for (const verified of ["false", "true", 1, null, {}]) {
       answer(JSON.stringify({ ...verifyBody, verified }));
       expect(await outcome(run)).toBeInstanceOf(AsqavResponseError);
