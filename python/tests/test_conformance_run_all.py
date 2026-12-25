@@ -113,7 +113,8 @@ def test_no_changed_record_is_accepted(monkeypatch, verifier) -> None:
     assert [k.checked for k in able] == [{verifier: 40}] * len(able)
 
 
-def test_control_a_verifier_that_skips_the_signature_is_caught(monkeypatch, capsys) -> None:
+def test_negctl_a_verifier_that_skips_the_signature_is_caught(monkeypatch, capsys) -> None:
+    # NEGCTL: the planted bad input must be refused by the code the other tests use
     tool = _load()
     _only(tool, monkeypatch, blind=lambda texts, keys: ["verified"] * len(texts))
     assert tool.main(["--mutations", "91", "--json"]) == 1

@@ -49,3 +49,15 @@ def test_a_verified_answer_is_a_finding_only_for_a_signed_change(
             target.run(case)
     else:
         assert target.run(case) == "oracle verified"
+
+
+def test_negctl_a_verifier_that_passes_everything_is_found(monkeypatch):
+    # NEGCTL: the same run as the clean one, with both verifiers answering verified
+    monkeypatch.setattr(
+        fuzz_targets.runner, "verify_inputs", lambda *_a: SimpleNamespace(verdict="verified")
+    )
+    monkeypatch.setattr(
+        fuzz_targets.verify_receipt, "run_structured", lambda *_a, **_k: {"verdict": "verified"}
+    )
+    result = fuzz_targets.fuzz("receipts", SEED, runs=200)
+    assert [key for key in result["findings"] if "changed receipt answered verified" in key]

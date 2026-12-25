@@ -55,3 +55,9 @@ async def test_async_preflight(case):
     get = AsyncMock(side_effect=answers(case["rule"]))
     with patch("asqav.async_client._async_get", get):
         check(await AsyncAgent(**AGENT).preflight(case["action"]), case)
+
+
+def test_negctl_a_rule_that_covers_the_action_blocks():
+    # NEGCTL: a block rule that matches must never read as cleared
+    with patch("asqav.client._transport._get", side_effect=answers("data:*")):
+        check(Agent(**AGENT).preflight("data:read"), {"cleared": False})

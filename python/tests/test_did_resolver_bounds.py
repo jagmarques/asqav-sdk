@@ -53,7 +53,8 @@ def test_bare_did_resolves_assertion_method() -> None:
     assert resolve_ed25519_key(DID, {DID: _jwk_doc(X)})[0] == RAW
 
 @pytest.mark.parametrize("purpose", ["keyAgreement", "authentication"])
-def test_fragment_resolves_only_under_assertion_method(purpose: str) -> None:
+def test_negctl_fragment_resolves_only_under_assertion_method(purpose: str) -> None:
+    # NEGCTL: the planted bad input must be refused by the code the other tests use
     vm = {"id": f"{DID}#other", "publicKeyJwk": {"kty": "OKP", "crv": "Ed25519", "x": X}}
     doc = {"verificationMethod": [vm], purpose: [vm["id"]], "assertionMethod": [f"{DID}#k"]}
     key, note = resolve_ed25519_key(vm["id"], {DID: doc})

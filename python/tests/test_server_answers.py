@@ -197,7 +197,8 @@ def test_incomplete_verification_part_is_a_response_error(server: Server, part: 
 
 @pytest.mark.parametrize("verdict", ["false", "no", 1, [False], None])
 @pytest.mark.parametrize("name", ["verify_signature", "async verify"])
-def test_verdict_that_is_no_boolean_is_refused(server: Server, name: str, verdict: Any) -> None:
+def test_negctl_verdict_that_is_no_boolean_is_refused(server: Server, name: str, verdict: Any) -> None:
+    # NEGCTL: the planted bad input must be refused by the code the other tests use
     server.answer({**VERIFIED, "verified": verdict})
     assert isinstance(outcome(CALLS[name]), asqav.AsqavResponseError)
 

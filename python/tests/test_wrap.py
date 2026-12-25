@@ -217,7 +217,8 @@ def _reseed(receipts: list) -> None:
         (lambda r: r.pop(), "no end receipt"),
     ],
 )
-def test_a_changed_file_is_refused(bench: Bench, change, problem: str) -> None:
+def test_negctl_a_changed_file_is_refused(bench: Bench, change, problem: str) -> None:
+    # NEGCTL: the planted bad input must be refused by the code the other tests use
     run = bench.wrap(call(1), call(2), call(3))
     assert run.returncode == 0, run.stderr
     bench.edit(change)
