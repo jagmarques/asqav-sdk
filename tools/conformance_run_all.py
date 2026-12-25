@@ -19,6 +19,9 @@ from pathlib import Path
 from typing import Any, Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "python" / "src"))
+sys.path.insert(1, str(Path(__file__).resolve().parent.parent / "verifier" / "conformance-vectors"))
+
+from gen_article_50_vectors import ISSUER
 
 from asqav import strict_json
 from asqav.verifier import verify_receipt as standalone
@@ -33,7 +36,6 @@ TS_DIST = ROOT / "typescript" / "dist" / "verifier" / "index.js"
 
 SEED_PHRASE = b"asqav conformance corpus v1 run_all signing seed"
 KID = "asqav-run-all-key"
-ISSUER = "Asqav Ltd"
 HEX = "0123456789abcdef"
 ALNUM = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz123456789"
 CHUNK = 2000
