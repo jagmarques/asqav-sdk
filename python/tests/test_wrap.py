@@ -354,11 +354,11 @@ for event in ("tool_call", "end", "tool_call"):
     try:
         chain.append(event, "x", {"session": "s"})
     except OSError as exc:
-        print(exc)
+        print("refused:", exc)
 """
     run = bench.run(sys.executable, "-c", code, str(bench.out))
     assert [c["event"] for c in bench.contexts()] == ["tool_call", "end"], run.stderr
-    assert "the run has ended" in run.stdout
+    assert run.stdout.startswith("refused: ") and "the run has ended" in run.stdout
 
 
 def test_a_full_disk_refuses_the_call_and_keeps_the_file(bench: Bench) -> None:
