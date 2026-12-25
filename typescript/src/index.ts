@@ -2812,7 +2812,8 @@ export async function verify(signatureId: string): Promise<{
   }
   if (response.status === 404) throw new APIError("Signature not found", 404);
   if (response.status >= 400) {
-    throw new APIError(_errorMessage(response.status, await response.text().catch(() => "")), response.status);
+    const text = await response.text().catch((err: unknown) => "error body could not be read: " + String(err));
+    throw new APIError(_errorMessage(response.status, text), response.status);
   }
   const data = await responseJson<{
     signature_id: string;
