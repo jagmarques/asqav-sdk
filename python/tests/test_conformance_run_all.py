@@ -143,6 +143,23 @@ def test_negctl_a_verifier_that_skips_the_signature_is_caught(monkeypatch, capsy
     assert result["gaps"] == []
 
 
+def test_negctl_minting_leaves_no_bytecode_in_the_corpus_folder(monkeypatch, tmp_path) -> None:
+    # NEGCTL: bytecode is switched on, and a copy stands in for the corpus folder
+    tool = _load()
+    name = "gen_article_50_vectors"
+    shutil.copy(_CORPUS / f"{name}.py", tmp_path)
+    monkeypatch.syspath_prepend(tmp_path)
+    # Set before the delete, so that the undo also drops the copy.
+    monkeypatch.setitem(sys.modules, name, None)
+    del sys.modules[name]
+    monkeypatch.setattr(sys, "pycache_prefix", None)
+    monkeypatch.setattr(sys, "dont_write_bytecode", False)
+    tool.mint(RULING)
+    assert Path(sys.modules[name].__file__).parent == tmp_path
+    assert not (tmp_path / "__pycache__").exists(), "minting wrote bytecode beside the corpus"
+    assert sys.dont_write_bytecode is False, "minting did not restore the flag"
+
+
 def test_control_a_verifier_that_refuses_everything_is_a_gap_not_a_pass(monkeypatch, capsys) -> None:
     tool = _load()
     _only(tool, monkeypatch, wall=lambda texts, keys: ["unverified"] * len(texts))

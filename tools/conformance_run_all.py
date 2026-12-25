@@ -98,7 +98,14 @@ def mint(receipt_type: str) -> Kind:
     """Sign a minimal payload-mode receipt of one registered type."""
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
-    from gen_article_50_vectors import ISSUER
+
+    saved = sys.dont_write_bytecode
+    try:
+        # The corpus lock counts every file in that folder, bytecode too.
+        sys.dont_write_bytecode = True
+        from gen_article_50_vectors import ISSUER
+    finally:
+        sys.dont_write_bytecode = saved
 
     key = Ed25519PrivateKey.from_private_bytes(hashlib.sha256(SEED_PHRASE).digest())
     digest = hashlib.sha256(receipt_type.encode()).hexdigest()
