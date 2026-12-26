@@ -16,6 +16,7 @@ except ImportError as err:
     ) from err
 
 from .._detectors import DetectorBlockedError
+from ..client import UnsignableTextError
 from ._base import AsqavAdapter
 
 logger = logging.getLogger("asqav")
@@ -38,9 +39,9 @@ class GuardrailResult:
 class AsqavGuardrail(AsqavAdapter):
     """Guardrail that signs input/output events on OpenAI agent runs.
 
-    Asqav guardrails are audit-only: they sign governance events but never
-    block agent execution. Both ``run_input_guardrail`` and
-    ``run_output_guardrail`` always return ``GuardrailResult(passed=True)``.
+    Asqav guardrails are audit-only: they sign governance events and judge
+    nothing. Both ``run_input_guardrail`` and ``run_output_guardrail``
+    return ``GuardrailResult(passed=True)`` or raise as they say.
 
     Args:
         api_key: Optional API key override (uses ``asqav.init()`` default).
@@ -65,7 +66,7 @@ class AsqavGuardrail(AsqavAdapter):
 
         Called by the OpenAI Agents SDK before an agent processes input.
         Signing failures are swallowed (fail-open); a detector that blocks
-        raises.
+        raises, and so does text that cannot be signed.
         """
         try:
             agent_name = self._resolve_agent_name(agent)
@@ -82,7 +83,7 @@ class AsqavGuardrail(AsqavAdapter):
                     "input_preview": data_repr,
                 },
             )
-        except DetectorBlockedError:
+        except (DetectorBlockedError, UnsignableTextError):
             raise
         except Exception as exc:
             logger.warning("asqav input guardrail signing failed (fail-open): %s", exc)
@@ -127,7 +128,8 @@ class AsqavTracingProcessor(AsqavAdapter, TracingProcessor):
     ``add_trace_processor``. Each trace start/end and span start/end
     is signed as a governance event through asqav.
 
-    All signing is fail-open; a detector that blocks raises.
+    All signing is fail-open; a detector that blocks raises, and so does
+    a start whose text cannot be signed.
 
     Args:
         api_key: Optional API key override (uses ``asqav.init()`` default).
@@ -145,7 +147,7 @@ class AsqavTracingProcessor(AsqavAdapter, TracingProcessor):
                     "trace_name": trace.name,
                 },
             )
-        except DetectorBlockedError:
+        except (DetectorBlockedError, UnsignableTextError):
             raise
         except Exception as exc:
             logger.warning("asqav trace:start signing failed (fail-open): %s", exc)
@@ -177,7 +179,7 @@ class AsqavTracingProcessor(AsqavAdapter, TracingProcessor):
                     "span_type": type(span_data).__name__,
                 },
             )
-        except DetectorBlockedError:
+        except (DetectorBlockedError, UnsignableTextError):
             raise
         except Exception as exc:
             logger.warning("asqav span:start signing failed (fail-open): %s", exc)

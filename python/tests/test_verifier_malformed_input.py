@@ -275,9 +275,12 @@ def test_pack_group_key_keeps_mixed_wire_types_apart():
     assert dup == {i: ["duplicate entry: signature_id 5"] for i in (0, 1)}
 
 
-def test_a_pack_member_nested_too_deep_is_an_invalid_pack():
+# json.dumps in _group_key raises RecursionError on the deep one.
+# NEGCTL: a shallow list still groups the two entries.
+@pytest.mark.parametrize("depth, grouped", [(100_000, []), (3, [0, 1])])
+def test_a_pack_member_nested_too_deep_is_an_invalid_pack(depth, grouped):
     deep = []
-    for _ in range(100_000):
+    for _ in range(depth):
         deep = [deep]
     entries = [
         {"payload": {"agent_id": "a", "previousReceiptHash": [deep]}, "signature_id": [deep]}
@@ -285,7 +288,8 @@ def test_a_pack_member_nested_too_deep_is_an_invalid_pack():
     ]
     report = _answer(pack_verify.verify_pack, {"receipts": entries})
     assert (report["status"], len(report["receipts"])) == ("invalid", 2)
-    assert _answer(pack_verify.chain_issues, entries, dict(enumerate(entries)), {}) == {}
+    issues = _answer(pack_verify.chain_issues, entries, dict(enumerate(entries)), {})
+    assert sorted(issues) == grouped
 
 
 def test_pack_group_key_keeps_member_order_apart():

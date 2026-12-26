@@ -7,6 +7,7 @@ import asyncio
 import io
 import json
 import logging
+from functools import partial
 from types import SimpleNamespace
 
 import pytest
@@ -21,6 +22,7 @@ from asqav.extras._base import AsqavAdapter
 from asqav.extras.crewai import AsqavGuardrailProvider
 from asqav.local import LocalQueue
 
+from .test_detector_block_raises import load
 from .test_sign_failure_keeps_result import RECEIPT, outcome
 
 LONE = "cut \ud83d"
@@ -216,6 +218,56 @@ def test_crewai_gives_no_allow_for_a_call_it_cannot_record(agent, sent, monkeypa
     # NEGCTL: whole characters are signed and allowed
     assert evaluate("search", {"\U0001f600": 1})["verdict"] == "allow"
     assert types(sent) == ["tool:call"]
+
+
+def _tool(made, text, ran):
+    tool = SimpleNamespace(name="t", forward=ran.append)
+    made("smolagents", "AsqavSmolagentsHook").wrap_tool(tool).forward(text)
+
+
+def _memory(method, made, text, ran):
+    def real(label, **_kwargs):
+        ran.append(label)
+
+    blocks = SimpleNamespace(retrieve=real, update=real)
+    client = SimpleNamespace(agents=SimpleNamespace(blocks=blocks))
+    made("letta", "AsqavLettaHook").wrap_client(client)
+    if method == "update":
+        blocks.update("b", agent_id="a", value=text)
+    else:
+        blocks.retrieve(text, agent_id="a")
+
+
+def _guarded(made, text, ran):
+    guard = made("openai_agents", "AsqavGuardrail")
+    if asyncio.run(guard.run_input_guardrail(SimpleNamespace(name=text), "data")).passed:
+        ran.append(text)
+
+
+def _traced(method, made, text, ran):
+    item = SimpleNamespace(trace_id=text, span_id="s", name="n", span_data=1)
+    getattr(made("openai_agents", "AsqavTracingProcessor"), method)(item)
+    ran.append(text)
+
+
+BEFORE = {
+    "smolagents": _tool,
+    "letta-read": partial(_memory, "retrieve"),
+    "letta-write": partial(_memory, "update"),
+    "guardrail-input": _guarded,
+    "trace-start": partial(_traced, "on_trace_start"),
+    "span-start": partial(_traced, "on_span_start"),
+}
+
+
+@pytest.mark.parametrize("call", list(BEFORE.values()), ids=list(BEFORE))
+def test_an_adapter_does_not_start_work_it_cannot_record(agent, sent, monkeypatch, call):
+    made, ran = partial(load, monkeypatch, SimpleNamespace(agent=agent)), []
+    assert outcome(lambda: call(made, LONE, ran)) == ("UnsignableTextError", said("context"))
+    assert (ran, sent) == ([], [])
+    # NEGCTL: whole characters are signed and the work runs
+    call(made, "\U0001f600", ran)
+    assert (len(ran), bool(sent)) == (1, True)
 
 
 def _event(monkeypatch, **fields):
