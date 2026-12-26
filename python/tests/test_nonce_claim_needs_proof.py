@@ -50,8 +50,8 @@ def test_an_unproven_receipt_leaves_the_nonce_free(surface, case: str) -> None:
 
 
 @every_surface
-def test_an_unproven_receipt_is_still_compared(surface) -> None:
-    """A receipt that may not claim the nonce can still be a replay."""
+def test_negctl_an_unproven_receipt_is_still_compared(surface) -> None:
+    """NEGCTL: a receipt that may not claim the nonce can be a replay."""
     seen: set = set()
     assert surface(signed_receipt(), seen)[0] == "PASS"
     assert surface(UNPROVEN["revoked_key"], seen)[0] == "FAIL"

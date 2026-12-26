@@ -103,8 +103,12 @@ def test_fetch_stays_inside_the_https_origin(monkeypatch, location: str, reason:
 
 
 @pytest.mark.parametrize("port", ["", ":443"], ids=["no_port", "port_443"])
-def test_fetch_follows_a_redirect_inside_the_origin(monkeypatch, port: str) -> None:
+def test_negctl_fetch_follows_a_redirect_inside_the_origin(monkeypatch, port: str) -> None:
     """NEGCTL: an absent port and 443 name one origin, so the hop is taken."""
     server, url = _fetch_redirected(monkeypatch, f"https://issuer.example{port}/v2/keys")
-    assert fetch_jwks(url) == {"keys": []}
+    try:
+        got = fetch_jwks(url)
+    except VerifierInputError as exc:
+        got = str(exc)
+    assert got == {"keys": []}
     assert server.opened == [url, f"https://issuer.example{port}/v2/keys"]

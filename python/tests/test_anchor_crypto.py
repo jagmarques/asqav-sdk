@@ -374,6 +374,7 @@ def test_gen_time_rounded_past_the_last_year_is_refused() -> None:
 )
 def test_anchor_in_the_revocation_second(gen_time: str, revoked_at: str, expected: str) -> None:
     """A timestamp in the second of the revocation counts by its fraction."""
+    # NEGCTL: the anchors a quarter second after the revocation are no PASS
     pytest.importorskip("dilithium_py")
     env, jwks, tsa_pk = _signed_revoked_env(gen_time)
     jwks["keys"][0]["revoked_at"] = revoked_at

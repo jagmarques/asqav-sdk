@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from asqav.verifier.verify_receipt import run_structured
-from tests.nonce_testkit import JWKS, OTHER_ACTION, signed_receipt
+from tests.nonce_testkit import ISSUER, JWKS, OTHER_ACTION, signed_receipt
 
 _VECTOR = (
     Path(__file__).parent.parent.parent
@@ -63,10 +63,14 @@ class TestTheNonceAxisIsReported:
 
 
 class TestReplayIsActuallyDetected:
-    def test_a_different_receipt_reusing_the_pair_fails(self) -> None:
+    def test_a_different_receipt_reusing_the_pair_fails(self, receipt: dict, jwks: dict) -> None:
         """The axis is for a DIFFERENT receipt on the same (issuer, nonce)."""
         seen: set = set()
         first = signed_receipt()
+        # NEGCTL: a receipt changed after signing leaves the pair free
+        changed = _with_nonce(receipt, first["payload"]["nonce"], ISSUER)
+        axis = _nonce_axis(run_structured(changed, jwks, None, seen_nonces=seen))
+        assert axis["result"] == "PASS", axis
         replay = signed_receipt(action_ref=OTHER_ACTION)
 
         assert _nonce_axis(run_structured(first, JWKS, None, seen_nonces=seen))["result"] == "PASS"
@@ -74,9 +78,14 @@ class TestReplayIsActuallyDetected:
         assert axis["result"] == "FAIL", axis
         assert axis["failure_class"] == "invalid", axis
 
-    def test_re_verifying_the_identical_receipt_is_not_a_replay(self) -> None:
+    def test_re_verifying_the_identical_receipt_is_not_a_replay(
+        self, receipt: dict, jwks: dict
+    ) -> None:
         """Checking one receipt twice makes no duplicate-emission finding."""
         seen: set = set()
+        # NEGCTL: a receipt changed after signing leaves the pair free
+        nonce = signed_receipt()["payload"]["nonce"]
+        run_structured(_with_nonce(receipt, nonce, ISSUER), jwks, None, seen_nonces=seen)
         run_structured(signed_receipt(), JWKS, None, seen_nonces=seen)
         axis = _nonce_axis(run_structured(signed_receipt(), JWKS, None, seen_nonces=seen))
         assert axis["result"] == "PASS", axis

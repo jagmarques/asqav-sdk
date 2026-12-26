@@ -60,7 +60,8 @@ def altered_receipt() -> dict:
     return doc
 
 
-#: Each breaks one gate: signature, issuer_bind, key_status, key_binding.
+#: NEGCTL inputs: each breaks one gate, which is the signature,
+#: issuer_bind, key_status or key_binding.
 UNPROVEN = {
     "altered": altered_receipt(),
     "foreign_key": signed_receipt("foreign", action_ref=OTHER_ACTION),
