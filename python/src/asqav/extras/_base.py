@@ -13,7 +13,7 @@ import uuid
 
 from .. import client as _client
 from .._detectors import DetectorBlockedError
-from ..client import Agent, AsqavError, SignatureResponse
+from ..client import Agent, AsqavError, SignatureResponse, UnsignableTextError
 
 logger = logging.getLogger("asqav")
 
@@ -68,8 +68,8 @@ class AsqavAdapter:
         context: dict | None = None,
         **compliance_kwargs,
     ) -> SignatureResponse | None:
-        """Sign an action; ``None`` when signing fails (fail-open).
-        A detector that blocks the action always raises."""
+        """Sign an action; ``None`` when signing fails (fail-open). A detector that
+        blocks always raises; without a ``result``, text it cannot sign does too."""
         if self._observe:
             logger.info(
                 "OBSERVE: would sign %s with context %s", action_type, context
@@ -80,8 +80,9 @@ class AsqavAdapter:
             self._signatures.append(sig)
             return sig
         except Exception as exc:
+            fail_open = isinstance(exc, AsqavError) and not isinstance(exc, UnsignableTextError)
             if isinstance(exc, DetectorBlockedError) or (
-                "result" not in compliance_kwargs and not isinstance(exc, AsqavError)
+                "result" not in compliance_kwargs and not fail_open
             ):
                 raise
             _client._agents.warn_unsigned(action_type, exc)

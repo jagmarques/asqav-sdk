@@ -17,6 +17,7 @@ from asqav import async_client, cli_hook, decorators
 from asqav.client import Agent, _agents, _transport
 from asqav.extras import anthropic, openai
 from asqav.extras._base import AsqavAdapter
+from asqav.extras.crewai import AsqavGuardrailProvider
 from asqav.local import LocalQueue
 
 from .test_sign_failure_keeps_result import RECEIPT, outcome
@@ -177,6 +178,26 @@ def test_extras_return_the_response_and_warn(agent, sent, caplog):
         assert anthropic._SignedMessages(inner, agent).create(model="m") is response
     assert [said("result") in r.getMessage() for r in caplog.records] == [True] * 3
     assert sent == []
+
+
+@pytest.mark.parametrize(
+    "call", [("search", {LONE: 1}), (LONE, {"q": 1})], ids=["argument-name", "tool-name"]
+)
+def test_crewai_gives_no_allow_for_a_call_it_cannot_record(agent, sent, monkeypatch, call):
+    cleared = SimpleNamespace(cleared=True, explanation="ok")
+    monkeypatch.setattr(agent, "preflight", lambda _action: cleared)
+    provider = AsqavGuardrailProvider.__new__(AsqavGuardrailProvider)
+    provider._observe, provider._agent, provider._signatures = False, agent, []
+
+    def evaluate(tool_name, tool_input):
+        request = SimpleNamespace(tool_name=tool_name, tool_input=tool_input)
+        return outcome(lambda: provider.evaluate(request))
+
+    assert evaluate(*call) == ("UnsignableTextError", said("context"))
+    assert sent == []
+    # NEGCTL: whole characters are signed and allowed
+    assert evaluate("search", {"\U0001f600": 1})["verdict"] == "allow"
+    assert types(sent) == ["tool:call"]
 
 
 def _event(monkeypatch, **fields):

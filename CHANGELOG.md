@@ -45,7 +45,8 @@ Both language halves version together; tags are independent (`py-v*`, `ts-v*`).
   recorded.
 - **The Python extras and the `posttool` hook report the missing receipt.** The adapters, and the
   OpenAI and Anthropic wrappers, return the response and log a warning. The hook prints the reason
-  and lets the session go on.
+  and lets the session go on. Before an action, an adapter raises `UnsignableTextError` instead, so
+  `AsqavGuardrailProvider.evaluate` for CrewAI never answers `allow` for such a call.
 - **The TypeScript adapters no longer cut a character in half when they shorten a preview.** An
   emoji at the 200-character limit of a preview could make the LangChain, Mastra and OpenAI Agents
   adapters lose a receipt or refuse a tool call.
