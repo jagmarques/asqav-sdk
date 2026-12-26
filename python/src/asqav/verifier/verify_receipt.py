@@ -3010,7 +3010,7 @@ def check_controls_evaluated(payload: dict):
 
 def may_claim_nonce(rows) -> bool:
     """Whether the axis rows prove the issuer signed the receipt under a key in
-    good standing; any other receipt could burn a nonce the issuer still uses."""
+    good standing; any other receipt could burn a nonce still in use."""
     results = {name: res for name, res, _ in rows}
     proven = all(results.get(axis) == "PASS" for axis in ("signature", "issuer_bind", "key_status"))
     return proven and results.get("key_binding") != "FAIL"
