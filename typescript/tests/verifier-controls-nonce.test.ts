@@ -167,7 +167,7 @@ describe("AsqavNativeAdapter carries the nonce axis", () => {
     expect(results(unproven, receipt(), other)).toEqual(["PASS", "PASS", "FAIL"]);
   });
 
-  it("still compares a receipt that may not claim the nonce", () => {
+  it("NEGCTL: still compares a receipt that may not claim the nonce", () => {
     expect(results(receipt(), receipt({ action_ref: OTHER_ACTION }, "revoked"))).toEqual(["PASS", "FAIL"]);
   });
 
