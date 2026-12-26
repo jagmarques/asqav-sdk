@@ -77,11 +77,15 @@ describe("a name no signature covers", () => {
 
   it("compares a null algorithm beside a flat signature too", () => {
     const { doc, jwks } = signed();
+    const [entry] = jwks.keys;
+    const key = Buffer.from(entry.public_key, "base64");
     Object.assign(doc, { signature: doc.signature.sig, algorithm: null });
-    expect(outer(doc, jwks).axis?.result).toBe("FAIL");
+    const copies = () => checkOuterCopies(doc, Buffer.from(asqavJcs(doc.payload)), key, "key_one", entry, jwks);
+    expect([copies()[0], copies()[1].includes("signature.alg")]).toEqual(["FAIL", true]);
+    expect(outer(doc, jwks).verdict).toBe("unverified");
     // NEGCTL: the published algorithm name is accepted there
     doc.algorithm = "Ed25519";
-    expect(outer(doc, jwks).axis?.result).toBe("PASS");
+    expect([copies()[0], outer(doc, jwks).verdict]).toEqual(["PASS", "verified"]);
   });
 
   it("lists unsigned members in code point order, as Python does", () => {
