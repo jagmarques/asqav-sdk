@@ -16,6 +16,8 @@ from typing import Any, Callable
 from urllib.parse import quote
 from uuid import uuid4
 
+from .client._errors import refuse_lone_surrogate
+
 __all__ = ["LocalQueue", "local_sign"]
 
 _DEFAULT_QUEUE_DIR = os.path.join(os.path.expanduser("~"), ".asqav", "queue")
@@ -243,6 +245,9 @@ class LocalQueue:
     ) -> str:
         if not isinstance(agent_id, str) or not agent_id:
             raise ValueError("agent_id must be a non-empty string")
+        refuse_lone_surrogate(
+            {"agent_id": agent_id, "action_type": action_type, "context": context}
+        )
         now = datetime.now(timezone.utc)
         timestamp = now.strftime("%Y%m%d%H%M%S")
         short_id = uuid4().hex[:8]

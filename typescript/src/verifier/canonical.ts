@@ -418,7 +418,7 @@ function nfc(obj: unknown): unknown {
  * string `<` compares by UTF-16 code unit, which differs from code point on
  * supplementary-plane characters
  */
-function compareCodePoints(a: string, b: string): number {
+export function compareCodePoints(a: string, b: string): number {
   const ai = a[Symbol.iterator]();
   const bi = b[Symbol.iterator]();
   for (;;) {
@@ -512,17 +512,44 @@ function serialize(
   throw new TypeError(`unserialisable type in JCS input: ${typeof value}`);
 }
 
+const LONE_SURROGATE_RE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+/** True when a string, member name or nested value has a lone surrogate. */
+export function hasLoneSurrogate(value: unknown): boolean {
+  const seen = new Set<object>();
+  const stack: unknown[] = [value];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (typeof node === "string") {
+      if (LONE_SURROGATE_RE.test(node)) return true;
+    } else if (node !== null && typeof node === "object" && !ArrayBuffer.isView(node) && !seen.has(node)) {
+      seen.add(node);
+      for (const [name, item] of Object.entries(node)) stack.push(name, item);
+    }
+  }
+  return false;
+}
+
+/** UTF-8 bytes. TextEncoder writes U+FFFD for a lone surrogate, so two texts
+ *  would share one signature; throw as Python does */
+export function utf8Bytes(text: string): Uint8Array {
+  if (LONE_SURROGATE_RE.test(text)) {
+    throw new TypeError("lone surrogate not allowed in text to hash or sign: it has no UTF-8 form");
+  }
+  return new TextEncoder().encode(text);
+}
+
 const utf16CompareKeys = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /** AERF/ACTA-dialect JCS: NFC, code-point key sort, floats as Python repr */
 export function jcs(obj: unknown): Uint8Array {
-  return new TextEncoder().encode(serialize(nfc(obj), compareCodePoints, true));
+  return utf8Bytes(serialize(nfc(obj), compareCodePoints, true));
 }
 
 /** Asqav cloud JCS bytes, byte-identical to the cloud signer: no NFC, Python
  *  float repr, member names in UTF-16 code-unit order (JS string compare) */
 export function asqavJcs(obj: unknown): Uint8Array {
-  return new TextEncoder().encode(serialize(obj, utf16CompareKeys, true));
+  return utf8Bytes(serialize(obj, utf16CompareKeys, true));
 }
 
 /**
@@ -538,7 +565,7 @@ export const JCS_UTF16_CUTOVER = "2026-09-02T18:05:09+00:00";
  * these bytes is reported as the pre-cutover dialect, never as verified
  */
 export function asqavJcsPreCutover(obj: unknown): Uint8Array {
-  return new TextEncoder().encode(serialize(obj, compareCodePoints, true));
+  return utf8Bytes(serialize(obj, compareCodePoints, true));
 }
 
 // True when any object member name, at any depth, carries a character above
@@ -565,7 +592,7 @@ export function hasSupplementaryMemberName(obj: unknown): boolean {
  * with NFC
  */
 export function jcsRfc8785(obj: unknown): Uint8Array {
-  return new TextEncoder().encode(serialize(nfc(obj), utf16CompareKeys, false));
+  return utf8Bytes(serialize(nfc(obj), utf16CompareKeys, false));
 }
 
 export type { JsonValue };

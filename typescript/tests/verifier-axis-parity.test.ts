@@ -96,6 +96,8 @@ const TABLE = JSON.parse(readFileSync(CASES_FILE, "utf-8")) as {
   chain_prev_hash: ChainPrevCase[];
   anchors_divergence: DivergenceCase[];
   nesting_depth: NestingDepthTable;
+  refusal_codes: Array<{ junk: string; expect: Record<string, unknown> }>;
+  unknown_kid: { vector: string; cases: Array<{ kid: string | null; expect: Record<string, unknown> }> };
 };
 
 const PIPELOCK_VECTOR = resolve(
@@ -452,5 +454,50 @@ describe("nesting-depth gate parity", () => {
     (receipt.payload as Record<string, unknown>).junk = node;
     expect(() => verifyReceiptOffline(receipt, JWKS)).not.toThrow();
     expect(verifyReceiptOffline(receipt, JWKS).verdict).toBe("unverified");
+  });
+});
+
+// The wording is each verifier's own, the codes are not
+describe("refusal codes match Python", () => {
+  const parsers = { parseJsonPreservingFloats, "JSON.parse": (text: string): unknown => JSON.parse(text) };
+  for (const [name, parse] of Object.entries(parsers)) {
+    it.each(["receipt", "predecessor"])(`values without canonical bytes in the %s (${name})`, (part) => {
+      const envelope = JSON.stringify(TABLE.nesting_depth.envelope);
+      const code = (junk: string) => {
+        const changed = parse(`${envelope.slice(0, -1)},"junk":${junk}}`) as Record<string, unknown>;
+        const receipt = part === "receipt" ? changed : (parse(envelope) as Record<string, unknown>);
+        const r = verifyReceiptOffline(receipt, TABLE.nesting_depth.jwks, part === "receipt" ? null : changed);
+        const structure = r.axes.find((a) => a.axis === "structure");
+        const names = ["lone surrogate", "finite"].find((n) => structure?.note.includes(n)) ?? null;
+        return { structure: structure?.result, verdict: r.verdict, failure_class: r.failureClass, names };
+      };
+      expect(TABLE.refusal_codes.map((c) => code(c.junk))).toEqual(TABLE.refusal_codes.map((c) => c.expect));
+      // NEGCTL: the junk spelled out in a string is whole text and passes
+      const spelled = TABLE.refusal_codes.map((c) => code(JSON.stringify(c.junk)).structure);
+      expect(new Set(spelled)).toEqual(new Set(["PASS"]));
+    });
+  }
+
+  it("a kid that names no published key", () => {
+    const { vector, cases } = TABLE.unknown_kid;
+    const load = (file: string) =>
+      JSON.parse(readFileSync(resolve(CASES_FILE, "..", "conformance-vectors", vector, file), "utf-8"));
+    const receipt = load("receipt.json");
+    const jwks = load("jwks.json");
+    jwks.keys[0].agent_id = receipt.payload.agent_id;
+    const codes = (kid: string | null) => {
+      receipt.signature.kid = kid;
+      const r = verifyReceiptOffline(receipt, jwks);
+      const outer = r.axes.find((a) => a.axis === "outer_copies");
+      const listed = (outer?.note.split("not signed, do not rely on: ")[1] ?? "").split(";")[0];
+      return {
+        verdict: r.verdict, failure_class: r.failureClass,
+        outer_copies: outer?.result, listed: listed ? listed.split(", ") : [],
+      };
+    };
+    expect(cases.map((c) => codes(c.kid))).toEqual(cases.map((c) => c.expect));
+    // NEGCTL: once the key set publishes the unknown kid, it is not listed
+    jwks.keys[0].kid = "key_unknown";
+    expect(codes("key_unknown").listed).toEqual([]);
   });
 });

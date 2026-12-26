@@ -17,9 +17,9 @@ class AsqavCrewHook(AsqavAdapter):
     """Hook that signs CrewAI task lifecycle events.
 
     Provides callable methods that can be passed directly to CrewAI's
-    ``step_callback`` and ``task_callback`` parameters. All signing is
-    fail-open - governance failures are logged but never interrupt the
-    crew's execution.
+    ``step_callback`` and ``task_callback`` parameters.
+    Signing failures are fail-open; a detector that blocks raises,
+    and so does text that cannot be signed before an action.
 
     Args:
         api_key: Optional API key override (uses ``asqav.init()`` default).

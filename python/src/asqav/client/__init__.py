@@ -140,6 +140,12 @@ from ._errors import (
     RateLimitError as RateLimitError,
 )
 from ._errors import (
+    ResultNotSignedError as ResultNotSignedError,
+)
+from ._errors import (
+    UnsignableTextError as UnsignableTextError,
+)
+from ._errors import (
     require_field as require_field,
 )
 from ._models import (

@@ -2,9 +2,9 @@
 /** Verdict rules live in semantic.ts; proves only what the bytes prove */
 
 import type { FormatAdapter, KeyProvider, VerificationContext } from "./adapter.js";
-import { exceedsDepth } from "./canonical.js";
+import { compareCodePoints, exceedsDepth, hasLoneSurrogate } from "./canonical.js";
 import { FAIL, PASS, SKIPPED, verifySignature, type VerifyState } from "./crypto.js";
-import { REGISTRY_EDITION, REGISTRY_VERSION } from "./vrShim.js";
+import { REGISTRY_EDITION, REGISTRY_VERSION, hasNonFinite } from "./vrShim.js";
 import { notCheckedDeclaration, coverageDeclaration, type Coverage, type NotCheckedEntry } from "./not-checked.js";
 import { classifyFailure, foldIndependent } from "./semantic.js";
 
@@ -254,6 +254,9 @@ export const MAX_NESTING_DEPTH = 200;
 
 const TOO_DEEP_NOTE = `receipt nesting exceeds the supported depth (> ${MAX_NESTING_DEPTH} levels)`;
 
+const LONE_SURROGATE_NOTE = "receipt has a lone surrogate, so it has no canonical bytes";
+const NON_FINITE_NOTE = "receipt has a NaN or infinite number, so it has no canonical bytes";
+
 /** One-axis unverified result for a pre-axis refusal (depth, profile range) */
 function earlyUnverified(fmt: string, note: string): VerifyResult {
   const axes = [axis("structure", FAIL, note)];
@@ -303,6 +306,10 @@ export function verify(
     (predecessor !== null && exceedsDepth(predecessor, MAX_NESTING_DEPTH))
   ) {
     earlyNote = TOO_DEEP_NOTE;
+  } else if (hasLoneSurrogate(doc) || hasLoneSurrogate(predecessor)) {
+    earlyNote = LONE_SURROGATE_NOTE;
+  } else if (hasNonFinite(doc) || hasNonFinite(predecessor)) {
+    earlyNote = NON_FINITE_NOTE;
   } else {
     const predAd = predecessor === null ? null : detect(predecessor, adapters);
     earlyNote = ad.profilePrecheck(
@@ -338,6 +345,10 @@ export function verify(
   ];
   for (const [name, res, note] of ad.extraAxesWithContext(doc, keyProvider, context)) {
     axes.push(axis(name, res, note));
+  }
+  const unsigned = ad.unsignedMembers(doc);
+  if (unsigned.length > 0) {
+    axes.push(axis("outer_copies", PASS, `not signed, do not rely on: ${unsigned.sort(compareCodePoints).join(", ")}`));
   }
 
   // Expiry reports on its own axis and never folds the verdict;

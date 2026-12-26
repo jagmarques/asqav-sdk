@@ -141,7 +141,7 @@ def resolve_ed25519_key(
         if key is None:
             return None, "did:key identifier is not a base58btc Ed25519 multikey"
         return key, "resolved did:key inline (multicodec ed25519)"
-    keys = injected or {}
+    keys = injected if isinstance(injected, dict) else {}
     for candidate in (did_url, bare):
         if candidate in keys:
             material = keys[candidate]

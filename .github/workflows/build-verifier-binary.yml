@@ -26,11 +26,14 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Install build deps and the verifier package
+      - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4  # v10.1.0
+
+      - name: Install locked verifier deps and hash-locked PyInstaller
+        shell: bash
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install pyinstaller dilithium-py cryptography
-          python -m pip install --no-deps ./python
+          uv export --project ./python --frozen --no-dev --extra verify --no-emit-project --format requirements-txt -o verifier-reqs.txt
+          python -m pip install --no-deps --require-hashes -r verifier-reqs.txt
+          python -m pip install --no-deps --require-hashes -r tools/verifier-build-requirements.txt
 
       - name: Write the build entry point
         shell: bash
@@ -44,6 +47,8 @@ jobs:
       - name: Build the single-file binary
         run: >
           pyinstaller --onefile --name asqav-verify
+          --paths ./python/src
+          --add-data python/src/asqav/sdk_constants.json:asqav
           --collect-submodules asqav.verifier
           --collect-submodules dilithium_py
           --hidden-import cryptography
@@ -66,16 +71,20 @@ jobs:
           fi
           echo "tampered vector correctly returned nonzero on ${{ matrix.asset }}"
 
-      - name: Rename binary for upload
+      - name: Stage binary and SHA-256 checksum for upload
         shell: bash
         run: |
           mkdir -p out
           cp "dist/asqav-verify${{ matrix.ext }}" "out/${{ matrix.asset }}"
+          (cd out && sha256sum "${{ matrix.asset }}" > "${{ matrix.asset }}.sha256" && sha256sum -c "${{ matrix.asset }}.sha256")
 
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.asset }}
-          path: out/${{ matrix.asset }}
+          path: |
+            out/${{ matrix.asset }}
+            out/${{ matrix.asset }}.sha256
+          retention-days: 7
           if-no-files-found: error
 
   release:
@@ -85,11 +94,27 @@ jobs:
     runs-on: [self-hosted, hz-publish]
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
-      - name: Publish binaries to the tagged release
+      - name: Assemble release assets and SHA256SUMS
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          find artifacts -type f -exec cp {} release-assets/ \;
+          (
+            cd release-assets
+            sha256sum asqav-verify-* | grep -v '\.sha256$' > SHA256SUMS
+            sha256sum -c SHA256SUMS
+          )
+      - name: Attest build provenance for verifier binaries
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-path: release-assets/asqav-verify-*
+      - name: Publish binaries, SHA256SUMS, and checksums to the tagged release
         uses: softprops/action-gh-release@v2
         with:
-          files: artifacts/**/*
+          files: release-assets/*

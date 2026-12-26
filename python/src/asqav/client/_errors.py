@@ -6,6 +6,7 @@ import json as _json
 from typing import Any
 
 from .._sdk_constants import SDK_CONSTANTS
+from ..verifier.verify_receipt import _holds_lone_surrogate
 
 
     # Base exception for asqav errors.
@@ -40,6 +41,33 @@ class AsqavConnectionError(APIError):
 
     def __init__(self, message: str) -> None:
         super().__init__(message, 0)
+
+
+class UnsignableTextError(AsqavError, ValueError):
+    """Text to sign holds a lone surrogate, so no receipt was made or sent."""
+
+    def __init__(self, where: str) -> None:
+        super().__init__(
+            f"action not recorded: {where} holds a lone surrogate (a character cut in half), "
+            "which has no UTF-8 form; no receipt was made. Cut text between whole characters."
+        )
+
+
+class ResultNotSignedError(AsqavError):
+    """A ``strict=True`` function ran, but its result was not signed.
+    ``result`` holds what it returned; the cause is the signing error."""
+
+    def __init__(self, action_type: str, result: Any) -> None:
+        super().__init__(f"the function ran, but {action_type} is not recorded")
+        self.action_type = action_type
+        self.result = result
+
+
+def refuse_lone_surrogate(values: dict[str, Any]) -> None:
+    """Raise UnsignableTextError for the first entry with a lone surrogate."""
+    for where, value in values.items():
+        if _holds_lone_surrogate(value):
+            raise UnsignableTextError(where)
 
 
     # One-line connection error naming the URL and a next step.

@@ -300,6 +300,14 @@ integer past 2^53 anywhere in the origin makes the binding `unresolved` on raw t
 Python, and a `JSON.parse` origin that holds one outside the signed bytes reports `matches`.
 Pass raw text when you need Python's answer.
 
+Text with no UTF-8 form (a lone surrogate) in the acknowledgment outside the envelope hash does
+not change the outcome. `matches`, `mismatch` and `kid_mismatch` then carry a `note` that says
+the result does not cover that text.
+
+The chain checks (`verifyChain` in TypeScript, `ReplayTimeline.verify_chain` in Python) do not
+throw on a record that has no canonical form. That record and the one after it are invalid, and
+the record names the reason in `error` (Python: `chain_error`).
+
 For hosted signing, build the binding from the envelope supplied by the peer:
 
 ```python
@@ -333,7 +341,7 @@ order, and both languages report the same names on the same receipt. A receipt w
 | `chain` | The carried link rederives from the supplied predecessor |
 | `seq` | The signed counter advances past the predecessor's counter |
 | `expiry` | `expires_at` has not lapsed; this axis reports on its own and never folds the verdict |
-| `nonce` | A different receipt reusing this issuer's nonce is flagged as a replay candidate |
+| `nonce` | A different receipt reusing this issuer's nonce is flagged as a replay candidate. Only a receipt whose signature, issuer and key checks pass claims its nonce |
 | `key_binding` | The signed `key_thumbprint` rederives from the resolved signing key |
 | `counterparty` | A claimed cross-agent binding commits to the origin envelope's bytes |
 | `payload_digest` | `payload_digest` rederives from the context carried in the same receipt |
@@ -384,13 +392,17 @@ note as "not signed, do not rely on", on a pass as well as on a failure:
 action type), and any other name the receipt never signed (`verified`, `kid`, `agent_name`).
 The hosted response's own `type: "signature"` is listed the same way.
 
+The signature does not cover `signature.kid`. Once a key has verified the receipt, a `kid` that
+names another published key fails this axis. A `kid` that is missing or names no published key is
+listed as not signed, with that reason. The issuer id is accepted as a `kid`.
+
 Some copies cannot be judged and are listed rather than failed. An observation
 `signed_at` whose signed `context.ts` is withheld by the default export, or is written in
 a form this check does not read (basic ISO, hour-only, week dates, comma fractions), is
 listed. The digest and the key are listed when the signature did not verify, because
 until then the bytes compared need not be the signed bytes. A member that is absent or
 `null` is not compared, except `compliance_mode`, which must be `true` whenever it is
-present.
+present, and `signature.alg`, where only an absent member has the default.
 
 A flat hash-mode receipt (`mode: hash`, no `payload` object) signs its own fields, so it
 has no copies. Its signature covers `v`, `mode`, `hash`, `hash_algo`, `metadata`,
@@ -427,6 +439,11 @@ receipt. Three names differ, and these three are the whole difference:
 `python/tests/test_offline_entry_point_axis_declaration.py` executes both APIs and
 asserts both tables above against the axis names they return, so a drift in either
 direction fails the suite rather than aging quietly in this file.
+
+The structured result of the offline check (`run_structured()`) names the key id and the
+algorithm only when a key verified the receipt, otherwise both are null; the printed form
+marks them as not checked. The TypeScript result has neither field. Receipts with
+unexpected value types in the members the check reads end in a clear not verified answer.
 
 `python -m asqav.verifier.oracle receipt.json --keys jwks.json` (the neutral CLI) and
 the `@asqav/sdk/verifier` entry point run the same format-adapter pipeline. On the same
