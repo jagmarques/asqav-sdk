@@ -212,10 +212,8 @@ export function mayClaimNonce(
 }
 
 /**
- * Replay-candidate axis over the draft 5.7 nonce; a DIFFERENT receipt reusing
- * an (issuer_id, nonce) pair fails, re-verifying the identical receipt does not
- *
- * With `claim: false` the nonce is compared with the index and not recorded
+ * Replay check (draft 5.7): a DIFFERENT receipt with a seen (issuer_id, nonce)
+ * fails, the identical one passes; `claim: false` compares but records nothing
  */
 export function checkNonce(
   payload: Record<string, unknown>,
