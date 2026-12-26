@@ -340,3 +340,43 @@ def test_unverified_anchor_never_upgrades_a_revoked_key() -> None:
     ks = next(a for a in result["axes"] if a["name"] == "key_status")
     assert ks["result"] == "SKIPPED", ks
     assert result["verdict"] != "verified"
+
+
+@pytest.mark.parametrize(
+    ("gen_time", "expected"),
+    [
+        ("20260701000000Z", "2026-07-01T00:00:00+00:00"),
+        ("20260701000000.75Z", "2026-07-01T00:00:00.750000+00:00"),
+        ("20260701000000.1234560Z", "2026-07-01T00:00:00.123456+00:00"),
+        ("20260701000000.0000001Z", "2026-07-01T00:00:00.000001+00:00"),
+        ("20260701000000.9999991Z", "2026-07-01T00:00:01+00:00"),
+    ],
+    ids=["whole", "short", "exact", "round_up", "next_second"],
+)
+def test_gen_time_keeps_its_fraction(gen_time: str, expected: str) -> None:
+    """Digits below a microsecond round up, never to an earlier time."""
+    assert v._parse_generalized_time(gen_time.encode()).isoformat() == expected
+
+
+def test_gen_time_rounded_past_the_last_year_is_refused() -> None:
+    with pytest.raises(v._AnchorParseError, match="out of range"):
+        v._parse_generalized_time(b"99991231235959.9999991Z")
+
+
+@pytest.mark.parametrize(
+    ("gen_time", "revoked_at", "expected"),
+    [
+        ("20260701000000.25Z", "2026-07-01T00:00:00.5Z", "PASS"),
+        ("20260701000000.75Z", "2026-07-01T00:00:00.5Z", "SKIPPED"),
+        ("20260701000000.75Z", "2026-07-01T00:00:00.5000009Z", "SKIPPED"),
+    ],
+    ids=["before", "after", "after_long_fraction"],
+)
+def test_anchor_in_the_revocation_second(gen_time: str, revoked_at: str, expected: str) -> None:
+    """A timestamp in the second of the revocation counts by its fraction."""
+    pytest.importorskip("dilithium_py")
+    env, jwks, tsa_pk = _signed_revoked_env(gen_time)
+    jwks["keys"][0]["revoked_at"] = revoked_at
+    result = v.run_structured(env, jwks, None, trusted_tsa_keys=[tsa_pk])
+    ks = next(a for a in result["axes"] if a["name"] == "key_status")
+    assert ks["result"] == expected, ks

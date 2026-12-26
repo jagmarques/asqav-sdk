@@ -198,12 +198,28 @@ export function checkControlsEvaluated(
 }
 
 /**
+ * Whether the axis rows prove the issuer signed the receipt under a key in good
+ * standing; any other receipt could burn a nonce the issuer still uses
+ */
+export function mayClaimNonce(
+  rows: ReadonlyArray<readonly [name: string, result: string, note: string]>,
+): boolean {
+  const results = new Map(rows.map(([name, result]) => [name, result]));
+  const proven = ["signature", "issuer_bind", "key_status"].every(
+    (axis) => results.get(axis) === "PASS",
+  );
+  return proven && results.get("key_binding") !== "FAIL";
+}
+
+/**
  * Replay-candidate axis over the draft 5.7 nonce; a DIFFERENT receipt reusing
- * an (issuer_id, nonce) pair fails, re-verifying the identical receipt does not
+ * an (issuer_id, nonce) pair fails, re-verifying the identical receipt does not.
+ * `claim: false` compares the nonce with the index and records nothing
  */
 export function checkNonce(
   payload: Record<string, unknown>,
   seenNonces?: Set<string>,
+  { claim = true }: { claim?: boolean } = {},
 ): readonly ["PASS" | "FAIL", string] {
   const nonce = payload.nonce;
   if (nonce === undefined || nonce === null || nonce === "") {
@@ -232,6 +248,12 @@ export function checkNonce(
     return [
       "FAIL",
       `duplicate nonce ${JSON.stringify(nonce)} under issuer_id ${JSON.stringify(issuer)}: replay candidate (draft 5.7)`,
+    ];
+  }
+  if (!claim) {
+    return [
+      "PASS",
+      "no duplicate observed; nonce not recorded, because the receipt is not proven to come from its issuer",
     ];
   }
   seenNonces.add(pair);

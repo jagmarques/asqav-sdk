@@ -112,7 +112,7 @@ names | tests: test files named after the module.
 - `pack_verify.py` - Offline verification of a whole exported Audit Pack; every check | symbols: signed_bundle_payload pack_tsa_count mapping_issues check_bundle chain_issues chain_context verify_entry trusted_anchor_times verify_pack
 - `vc_export.py` - Export-only shim: an Asqav receipt in W3C VC 2.0 shape (EU-lane), not a wire | symbols: to_vc_envelope | tests: python/tests/test_vc_export.py
 - `verify_card.py` - Agent card checks: freshness, nonce binding, ML-DSA-65 signature | symbols: verify_card
-- `verify_receipt.py` - Standalone Asqav receipt verifier: stdlib, optional crypto deps. Offline: | symbols: canonical_json canonical_json_pre_cutover has_supplementary_member_name envelope_minus_anchors_jcs is_keyed_digest VerifierInputError DuplicateMemberError UnsafeIntegerError fetch_jwks key_bytes is_akp_public_key is_well_formed akp_jwk jwk_thumbprint thumbprint_for_key (+49 more) | tests: python/tests/test_verify_receipt.py python/tests/test_verify_receipt_failclean.py python/tests/test_verify_receipt_jcs_utf16.py
+- `verify_receipt.py` - Standalone Asqav receipt verifier: stdlib, optional crypto deps. Offline: | symbols: canonical_json canonical_json_pre_cutover has_supplementary_member_name envelope_minus_anchors_jcs is_keyed_digest VerifierInputError DuplicateMemberError UnsafeIntegerError fetch_jwks key_bytes is_akp_public_key is_well_formed akp_jwk jwk_thumbprint thumbprint_for_key (+50 more) | tests: python/tests/test_verify_receipt.py python/tests/test_verify_receipt_failclean.py python/tests/test_verify_receipt_jcs_utf16.py
 
 ## python/src/asqav/verifier/oracle/
 
@@ -201,7 +201,7 @@ names | tests: test files named after the module.
 - `retain.ts` - Retain live oracle assessments, TS half (488 C16) | symbols: contextDict axesDict recordVerifyResult reassessVerifyResult | tests: python/tests/test_retain_live.py typescript/tests/retain-live.test.ts
 - `runner.ts` - Conformance-vector runner driving the oracle over the corpus, a port of the | symbols: loadJson keyProviderFor runOne runCorpus tolerated
 - `semantic.ts` - Independent verdict semantics (oracle-independence slice) | symbols: classifyFailure foldIndependent | tests: python/tests/test_semantic_classify.py python/tests/test_semantic_oracle.py typescript/tests/semantic.test.ts
-- `vrShim.ts` - A focused port of the `verify_receipt.py` helpers the Asqav-native and ACTA | symbols: isRecognisedWireVersion isRecognisedMode b64decode normaliseEnvelope checkControlsEvaluated checkNonce checkStructure firstNonEmpty resolveSigningKey matchSigningKey keyIssuerOf keyOrgOf revokedAtOf resolveKey resolveKeyIssuer (+25 more)
+- `vrShim.ts` - A focused port of the `verify_receipt.py` helpers the Asqav-native and ACTA | symbols: isRecognisedWireVersion isRecognisedMode b64decode normaliseEnvelope checkControlsEvaluated mayClaimNonce checkNonce checkStructure firstNonEmpty resolveSigningKey matchSigningKey keyIssuerOf keyOrgOf revokedAtOf resolveKey (+26 more)
 
 ## typescript/src/verifier/adapters/
 

@@ -59,6 +59,16 @@ Both language halves version together; tags are independent (`py-v*`, `ts-v*`).
   UTF-8 form, end in a clear not verified answer.** The chain check marks a record it cannot hash
   and the record after it as invalid, and names the reason. The counterparty binding check keeps
   its outcome and adds a note when such text stands outside the envelope hash.
+- **The key directory fetch of the Python verifier stays on its https address.** It refuses a
+  redirect to plain http, to another port or to an unreadable address, and names the reason. It
+  used to compare the host name only.
+- **The Python verifier keeps the fraction of a second of an RFC 3161 timestamp.** It used to drop
+  it, so a timestamp up to one second after a revocation could count as made before it. A
+  fraction of any length in `revoked_at` is now read alike on every supported Python version.
+- **Only a receipt that is proven to come from its issuer claims its nonce, in both languages.** The
+  signature, issuer and key status checks must pass and the key binding check must not fail. An
+  altered receipt, or one signed with another issuer's key or a revoked key, could make the genuine
+  receipt look like a replay. The note says when a nonce is not recorded.
 
 ## [0.10.15] - 2026-12-09
 

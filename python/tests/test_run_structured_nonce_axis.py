@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from asqav.verifier.verify_receipt import run_structured
+from tests.nonce_testkit import JWKS, OTHER_ACTION, signed_receipt
 
 _VECTOR = (
     Path(__file__).parent.parent.parent
@@ -62,27 +63,24 @@ class TestTheNonceAxisIsReported:
 
 
 class TestReplayIsActuallyDetected:
-    def test_a_different_receipt_reusing_the_pair_fails(self, receipt: dict, jwks: dict) -> None:
+    def test_a_different_receipt_reusing_the_pair_fails(self) -> None:
         """The axis is for a DIFFERENT receipt on the same (issuer, nonce)."""
         seen: set = set()
-        first = _with_nonce(receipt, "n-1")
-        replay = copy.deepcopy(first)
-        replay["payload"]["action_id"] = "act_DIFFERENT"
+        first = signed_receipt()
+        replay = signed_receipt(action_ref=OTHER_ACTION)
 
-        assert _nonce_axis(run_structured(first, jwks, None, seen_nonces=seen))["result"] == "PASS"
-        axis = _nonce_axis(run_structured(replay, jwks, None, seen_nonces=seen))
+        assert _nonce_axis(run_structured(first, JWKS, None, seen_nonces=seen))["result"] == "PASS"
+        axis = _nonce_axis(run_structured(replay, JWKS, None, seen_nonces=seen))
         assert axis["result"] == "FAIL", axis
         assert axis["failure_class"] == "invalid", axis
 
-    def test_re_verifying_the_identical_receipt_is_not_a_replay(
-        self, receipt: dict, jwks: dict
-    ) -> None:
+    def test_re_verifying_the_identical_receipt_is_not_a_replay(self) -> None:
         """Checking one receipt twice makes no duplicate-emission finding."""
         seen: set = set()
-        doc = _with_nonce(receipt, "n-2")
-        run_structured(doc, jwks, None, seen_nonces=seen)
-        axis = _nonce_axis(run_structured(copy.deepcopy(doc), jwks, None, seen_nonces=seen))
+        run_structured(signed_receipt(), JWKS, None, seen_nonces=seen)
+        axis = _nonce_axis(run_structured(signed_receipt(), JWKS, None, seen_nonces=seen))
         assert axis["result"] == "PASS", axis
+        assert "identical receipt" in axis["note"], axis
 
     def test_a_receipt_with_no_nonce_passes(self, receipt: dict, jwks: dict) -> None:
         """Most receipts declare no nonce; the axis must not punish them."""

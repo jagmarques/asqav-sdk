@@ -341,7 +341,7 @@ order, and both languages report the same names on the same receipt. A receipt w
 | `chain` | The carried link rederives from the supplied predecessor |
 | `seq` | The signed counter advances past the predecessor's counter |
 | `expiry` | `expires_at` has not lapsed; this axis reports on its own and never folds the verdict |
-| `nonce` | A different receipt reusing this issuer's nonce is flagged as a replay candidate |
+| `nonce` | A different receipt reusing this issuer's nonce is flagged as a replay candidate. Only a receipt whose signature, issuer and key checks pass claims its nonce |
 | `key_binding` | The signed `key_thumbprint` rederives from the resolved signing key |
 | `counterparty` | A claimed cross-agent binding commits to the origin envelope's bytes |
 | `payload_digest` | `payload_digest` rederives from the context carried in the same receipt |

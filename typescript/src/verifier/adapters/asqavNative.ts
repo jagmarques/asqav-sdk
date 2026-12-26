@@ -21,7 +21,7 @@ import {
   isCurrentProfileVersion,
   profileRangeNote,
 } from "../canonical.js";
-import { PASS, sha256Hex, verifySignature } from "../crypto.js";
+import { FAIL, PASS, sha256Hex, verifySignature } from "../crypto.js";
 import { isLowerHex } from "./acta.js";
 import {
   AMBIGUOUS_KID_NOTE,
@@ -35,6 +35,7 @@ import {
   checkKeyStatus,
   checkPayloadDigest,
   firstNonEmpty,
+  mayClaimNonce,
   checkSkew,
   checkNonce,
   checkOrgBinding,
@@ -253,11 +254,9 @@ export class AsqavNativeAdapter extends FormatAdapter {
 
   /** outer_copies, weighed against the verifying key and its kid. */
   private outerCopies(
-    doc: Record<string, unknown>, pk: Uint8Array | null, entry: Record<string, unknown> | null,
-    jwks: Record<string, unknown>,
+    doc: Record<string, unknown>, msg: Uint8Array, verifying: Uint8Array | null,
+    entry: Record<string, unknown> | null, jwks: Record<string, unknown>,
   ): readonly ["PASS" | "FAIL", string] {
-    const msg = this.signingInput(doc);
-    const verifying = this.verifyingKey(doc, pk, msg);
     const signer = verifying === null ? null : entry;
     const kid = typeof signer?.kid === "string" ? signer.kid : null;
     return checkOuterCopies(doc, msg, verifying, kid, signer, jwks);
@@ -392,10 +391,7 @@ export class AsqavNativeAdapter extends FormatAdapter {
   extraAxes(doc: Record<string, unknown>, keyProvider: KeyProvider, context: VerificationContext = {}): ExtraAxis[] {
     const hashMode = isHashMode(doc);
     const nowMs = resolveEvaluationNowMs(context.evaluationTime);
-    // Expiry reads only the signed bytes, so no key is needed. Hash mode signs
-    // no expires_at, and reading the flat doc would gate on an uncovered field
-    const axes: ExtraAxis[] = [["expiry", ...checkExpiry(hashMode ? {} : payloadOf(doc), nowMs)]];
-    axes.push(["nonce", ...checkNonce(hashMode ? {} : payloadOf(doc), this.seenNonces)]);
+    const axes: ExtraAxis[] = [];
     const jwks = (keyProvider ?? { keys: [] }) as Record<string, unknown>;
     const entry = this.signingKeyEntry(doc, jwks);
     // Reported before the no-entry return, so a receipt binding no thumbprint
@@ -416,8 +412,23 @@ export class AsqavNativeAdapter extends FormatAdapter {
     axes.push(["skew", ...checkSkew(stamp, nowMs)]);
     // Plain copies beside the signed payload are weighed against it; the key is
     // the one the signature verified under
-    axes.push(["outer_copies", ...this.outerCopies(doc, boundPk, entry, jwks)]);
-    if (entry === null) return axes;
+    const msg = this.signingInput(doc);
+    const verifying = this.verifyingKey(doc, boundPk, msg);
+    axes.push(["outer_copies", ...this.outerCopies(doc, msg, verifying, entry, jwks)]);
+    if (entry !== null) axes.push(...this.keyAxes(doc, entry));
+    const claim = mayClaimNonce([["signature", verifying === null ? FAIL : PASS, ""], ...axes]);
+    // Expiry reads only the signed bytes, so no key is needed. Hash mode signs
+    // no expires_at, and reading the flat doc would gate on an uncovered field
+    return [
+      ["expiry", ...checkExpiry(signedUnit, nowMs)],
+      ["nonce", ...checkNonce(signedUnit, this.seenNonces, { claim })],
+      ...axes,
+    ];
+  }
+
+  /** key_status and issuer_bind of the resolved directory entry. */
+  private keyAxes(doc: Record<string, unknown>, entry: Record<string, unknown>): ExtraAxis[] {
+    const hashMode = isHashMode(doc);
     // Both wire shapes name their issuer inside the signed bytes: issuer_id in
     // compliance mode, org_id in hash mode.
     const issuedAt = hashMode
@@ -434,7 +445,6 @@ export class AsqavNativeAdapter extends FormatAdapter {
       ? checkOrgBinding(keyIssuer, keyOrgOf(entry), doc.org_id)
       : checkIssuerBinding(keyIssuer, payloadOf(doc).issuer_id);
     return [
-      ...axes,
       ["key_status", res, note],
       ["issuer_bind", bindRes, bindNote],
     ];

@@ -1,7 +1,9 @@
 // Criterion 435: closed controls_evaluated key set, duplicate-nonce replay flag
+import { type KeyObject, generateKeyPairSync, sign } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
 import { AsqavNativeAdapter } from "../src/verifier/adapters/asqavNative.js";
+import { asqavJcs } from "../src/verifier/canonical.js";
 import { checkNonce, checkStructure } from "../src/verifier/vrShim.js";
 
 function basePayload(): Record<string, unknown> {
@@ -19,12 +21,30 @@ function basePayload(): Record<string, unknown> {
   };
 }
 
-function doc(nonce: string): Record<string, unknown> {
-  return {
-    payload: { ...basePayload(), nonce },
-    signature: { alg: "ML-DSA-65", kid: "k", sig: "QUFB" },
-    anchors: [],
-  };
+const OTHER_ACTION = "sha256:" + "9".repeat(64);
+const privateKeys = new Map<string, KeyObject>();
+
+function published(kid: string, members: Record<string, unknown> = {}): Record<string, unknown> {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  privateKeys.set(kid, privateKey);
+  const raw = publicKey.export({ format: "der", type: "spki" }).subarray(-32);
+  return { kid, issuer_id: "org-1", alg: "Ed25519", status: "active", public_key: raw.toString("base64"), ...members };
+}
+
+const jwks = {
+  keys: [
+    published("own"),
+    published("foreign", { issuer_id: "org-2" }),
+    published("leaked", { status: "compromised" }),
+    published("revoked", { status: "revoked", revoked_at: "2026-08-01T00:00:00Z" }),
+  ],
+};
+
+/** A receipt over one shared nonce, signed by the directory key kid. */
+function receipt(claims: Record<string, unknown> = {}, kid = "own") {
+  const payload: Record<string, unknown> = { ...basePayload(), nonce: "ab".repeat(12), ...claims };
+  const sig = sign(null, Buffer.from(asqavJcs(payload)), privateKeys.get(kid)!).toString("base64");
+  return { payload, signature: { alg: "Ed25519", kid, sig }, anchors: [] };
 }
 
 describe("checkStructure enforces the controls_evaluated closed key set", () => {
@@ -117,34 +137,42 @@ describe("checkNonce replay-candidate axis", () => {
 });
 
 describe("AsqavNativeAdapter carries the nonce axis", () => {
-  const axisResults = (adapter: AsqavNativeAdapter, d: Record<string, unknown>) =>
-    Object.fromEntries(
-      adapter.extraAxes(d, { keys: [] } as never).map(([name, res]) => [name, res]),
-    );
+  const nonceRows = (...receipts: Record<string, unknown>[]) => {
+    const adapter = new AsqavNativeAdapter();
+    return receipts.map((doc) => adapter.extraAxes(doc, jwks).find(([name]) => name === "nonce")!);
+  };
+  const results = (...receipts: Record<string, unknown>[]) => nonceRows(...receipts).map((row) => row[1]);
+  const other = receipt({ action_ref: OTHER_ACTION });
 
   it("flags a duplicate nonce across different receipts through its shared index", () => {
-    const adapter = new AsqavNativeAdapter();
-    const first = axisResults(adapter, doc("ab".repeat(12)));
-    const other = doc("ab".repeat(12));
-    (other.payload as Record<string, unknown>).action_ref = "sha256:" + "9".repeat(64);
-    const second = axisResults(adapter, other);
-    expect(first.nonce).toBe("PASS");
-    expect(second.nonce).toBe("FAIL");
+    expect(results(receipt(), other)).toEqual(["PASS", "FAIL"]);
   });
 
   it("re-verifying the identical receipt is not a duplicate", () => {
-    const adapter = new AsqavNativeAdapter();
-    const first = axisResults(adapter, doc("ab".repeat(12)));
-    const second = axisResults(adapter, doc("ab".repeat(12)));
-    expect(first.nonce).toBe("PASS");
-    expect(second.nonce).toBe("PASS");
+    // NEGCTL: the third receipt FAILs, so the first one did claim the nonce
+    expect(results(receipt(), receipt(), other)).toEqual(["PASS", "PASS", "FAIL"]);
+  });
+
+  const altered = receipt();
+  altered.payload.action_ref = OTHER_ACTION;
+  it.each([
+    ["altered after signing", altered],
+    ["signed by another issuer", receipt({ action_ref: OTHER_ACTION }, "foreign")],
+    ["signed by a leaked key", receipt({ action_ref: OTHER_ACTION }, "leaked")],
+    ["signed by a revoked key", receipt({ action_ref: OTHER_ACTION }, "revoked")],
+    ["bound to another key", receipt({ action_ref: OTHER_ACTION, key_thumbprint: "sha256:none" })],
+  ])("a receipt %s leaves the nonce free", (_name, unproven) => {
+    expect(nonceRows(unproven)[0][2]).toContain("not recorded");
+    // NEGCTL: the genuine receipt did claim it, so a second use is a replay
+    expect(results(unproven, receipt(), other)).toEqual(["PASS", "PASS", "FAIL"]);
+  });
+
+  it("still compares a receipt that may not claim the nonce", () => {
+    expect(results(receipt(), receipt({ action_ref: OTHER_ACTION }, "revoked"))).toEqual(["PASS", "FAIL"]);
   });
 
   it("rejects an unknown controls_evaluated key in the schema axis", () => {
-    const adapter = new AsqavNativeAdapter();
-    const d = doc("ef".repeat(12));
-    (d.payload as Record<string, unknown>).controls_evaluated = { bogus: {} };
-    const [res, note] = adapter.schema(d);
+    const [res, note] = new AsqavNativeAdapter().schema(receipt({ controls_evaluated: { bogus: {} } }));
     expect(res).toBe("FAIL");
     expect(note).toContain("bogus");
   });

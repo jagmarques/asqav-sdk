@@ -255,8 +255,7 @@ class AsqavNativeAdapter(FormatAdapter):
         hash_mode = _is_hash_mode(doc)
         signed = {} if hash_mode else _payload(doc)
         now = resolve_evaluation_now(getattr(context, "evaluation_time", None))
-        axes: list[tuple[str, str, str]] = [("expiry", *_vr.check_expiry(signed, now=now))]
-        axes.append(("nonce", *_vr.check_nonce(signed, self._seen_nonces)))
+        axes: list[tuple[str, str, str]] = []
         jwks = key_provider or {"keys": []}
         entry = self._signing_key_entry(doc, jwks)
         # Reported before the no-entry return, so a receipt with no thumbprint
@@ -282,8 +281,18 @@ class AsqavNativeAdapter(FormatAdapter):
         axes.append(("outer_copies", *_vr.check_outer_copies(doc, msg, verifying, kid, signer, jwks)))
         # Key axes weigh in only once a key resolves; with none, the
         # signature axis already reports the missing key.
-        if entry is None:
-            return axes
+        if entry is not None:
+            axes += self._key_axes(doc, entry)
+        signature = ("signature", crypto.PASS if verifying is not None else crypto.FAIL, "")
+        claim = _vr.may_claim_nonce([signature, *axes])
+        return [
+            ("expiry", *_vr.check_expiry(signed, now=now)),
+            ("nonce", *_vr.check_nonce(signed, self._seen_nonces, claim=claim)),
+            *axes,
+        ]
+
+    def _key_axes(self, doc: dict, entry: dict) -> list[tuple[str, str, str]]:
+        """key_status and issuer_bind of the resolved directory entry."""
         key_issuer = _vr.key_issuer_of(entry)
         # The resolved key is bound back to the issuer the signed bytes name:
         # issuer_id in compliance mode, org_id in hash mode.
@@ -300,7 +309,7 @@ class AsqavNativeAdapter(FormatAdapter):
             entry.get("status"), issued_at, _vr.revoked_at_of(entry), False,
             entry.get("revocation_reason"),
         )
-        return axes + [("key_status", res, note), ("issuer_bind", *bind)]
+        return [("key_status", res, note), ("issuer_bind", *bind)]
 
     def seq_of(self, doc: dict) -> Any:
         # Hash mode signs the flat fields only, so a seq there binds nothing.

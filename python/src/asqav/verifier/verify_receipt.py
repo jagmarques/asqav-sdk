@@ -27,6 +27,7 @@ import base64
 import binascii
 import calendar
 import hashlib
+import http.client
 import json
 import math
 import re
@@ -36,7 +37,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import namedtuple
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 API_BASE = "https://api.asqav.com/api/v1"
 JWKS_URL = "https://api.asqav.com/.well-known/jwks.json"
@@ -565,14 +566,23 @@ def _parse_object(text: str, source: str) -> dict:
     return value
 
 
+def _https_port(parts: urllib.parse.SplitResult) -> int:
+    """The port of an https address; only an absent one means the default."""
+    return http.client.HTTPS_PORT if parts.port is None else parts.port
+
+
 class _SameHostRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Refuse cross-host redirects; a hop elsewhere is not the issuer."""
+    """Refuse a redirect that leaves the https origin of the request."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if urllib.parse.urlsplit(newurl).hostname != urllib.parse.urlsplit(
-            req.full_url
-        ).hostname:
+        here = urllib.parse.urlsplit(req.full_url)
+        there = urllib.parse.urlsplit(newurl)
+        if there.hostname is None or there.hostname != here.hostname:
             raise VerifierInputError(f"{req.full_url}: refusing cross-host redirect")
+        if there.scheme != "https":
+            raise VerifierInputError(f"{req.full_url}: refusing non-https redirect")
+        if _https_port(there) != _https_port(here):
+            raise VerifierInputError(f"{req.full_url}: refusing cross-port redirect")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -593,6 +603,10 @@ def _get_json(url: str, *, timeout: int = 30) -> dict:
     except urllib.error.URLError as exc:
         raise VerifierInputError(
             f"{url}: could not reach the server ({exc.reason})"
+        ) from exc
+    except ValueError as exc:
+        raise VerifierInputError(
+            f"{url}: unreadable redirect address or answer ({exc})"
         ) from exc
     return _parse_object(body, url)
 
@@ -818,14 +832,16 @@ _ECDSA_SIG_OIDS = {
 
 def _parse_generalized_time(content: bytes):
     """GeneralizedTime -> aware datetime; RFC 3161 pins the Z (UTC) form."""
-    m = re.fullmatch(rb"(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(?:\.\d+)?Z", content)
+    m = re.fullmatch(rb"(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(?:\.(\d+))?Z", content)
     if m is None:
         raise _AnchorParseError("unparseable genTime")
+    *fields, fraction = m.groups(default=b"")
+    # Digits below a microsecond round up: a trusted time never moves earlier.
+    micros = int(fraction[:6].ljust(6, b"0")) + bool(fraction[6:].strip(b"0"))
     try:
-        return datetime(
-            *(int(g) for g in m.groups()), tzinfo=timezone.utc
-        )
-    except ValueError as exc:
+        whole = datetime(*(int(g) for g in fields), tzinfo=timezone.utc)
+        return whole + timedelta(microseconds=micros)
+    except (ValueError, OverflowError) as exc:
         raise _AnchorParseError(f"genTime out of range: {exc}") from exc
 
 
@@ -1995,12 +2011,17 @@ _EXTENDED_STAMP_RE = re.compile(
 )
 
 
+#: Digits of a second; 3.10 fromisoformat reads three or six of them only.
+_FRACTION_RE = re.compile(r"\.(\d+)")
+
+
 def _parse_stamp(value: object):
     """Parse an ISO-8601 stamp, or None when it is unreadable. One parser
     for every time axis; a stamp with no zone reads as UTC."""
     text = str(value)
     if _EXTENDED_STAMP_RE.match(text) is None:
         return None
+    text = _FRACTION_RE.sub(lambda m: f".{m[1][:6]:0<6}", text)
     try:
         ts = datetime.fromisoformat(_extended_offset(text.replace("Z", "+00:00")))
     except (ValueError, AttributeError, TypeError):
@@ -2987,9 +3008,18 @@ def check_controls_evaluated(payload: dict):
     return "PASS", "controls_evaluated block conforms to the closed key set"
 
 
-def check_nonce(payload: dict, seen_nonces: set | None = None):
+def may_claim_nonce(rows) -> bool:
+    """Whether the axis rows prove the issuer signed the receipt under a key in
+    good standing; any other receipt could burn a nonce the issuer still uses."""
+    results = {name: res for name, res, _ in rows}
+    proven = all(results.get(axis) == "PASS" for axis in ("signature", "issuer_bind", "key_status"))
+    return proven and results.get("key_binding") != "FAIL"
+
+
+def check_nonce(payload: dict, seen_nonces: set | None = None, *, claim: bool = True):
     """Replay-candidate axis over the draft 5.7 nonce: a DIFFERENT receipt
-    reusing an (issuer_id, nonce) pair fails; an identical one does not."""
+    reusing an (issuer_id, nonce) pair fails; an identical one does not.
+    claim=False compares the nonce with the index and records nothing."""
     nonce = payload.get("nonce")
     if nonce is None or nonce == "":
         return "PASS", "receipt declares no nonce; nothing to flag"
@@ -3016,8 +3046,12 @@ def check_nonce(payload: dict, seen_nonces: set | None = None):
             f"duplicate nonce {nonce!r} under issuer_id {issuer!r}: replay "
             f"candidate (draft 5.7)"
         )
-    seen_nonces.add(pair)
-    seen_nonces.add(entry)
+    if not claim:
+        return "PASS", (
+            "no duplicate observed; nonce not recorded, because the receipt is "
+            "not proven to come from its issuer"
+        )
+    seen_nonces.update((pair, entry))
     return "PASS", "nonce recorded in the seen-nonce index; no duplicate observed"
 
 
@@ -3449,9 +3483,6 @@ def run(
         print("\n  => unverified (failure_class: unverifiable; receipt not canonicalisable)")
         return 2
 
-    results = []
-    results.append(("structure", *check_structure(payload)))
-    results.append(("nonce", *check_nonce(payload, seen_nonces)))
     # Evaluated once, up front: the anchors axis reports it, and the key_status
     # axis weighs its cryptographically-proven timing against any revoked_at.
     anchor_eval = evaluate_anchors(
@@ -3464,11 +3495,14 @@ def run(
         status_cutoff=status_cutoff,
     )
     signer = _verified_signer(rows, eff_pk, eff_alg, signer_names)
-    results.extend(rows)
-
     # Outside the else on purpose: a receipt binding no thumbprint still reports
     # the axis, so the report says the binding was not checked, not silent.
-    results.append(("key_binding", *check_key_binding(payload, eff_alg, eff_pk)))
+    rows.append(("key_binding", *check_key_binding(payload, eff_alg, eff_pk)))
+    results = [
+        ("structure", *check_structure(payload)),
+        ("nonce", *check_nonce(payload, seen_nonces, claim=may_claim_nonce(rows))),
+        *rows,
+    ]
     results.append(("counterparty", *check_counterparty_binding(payload, counterparty, acknowledging_kid=acknowledging_kid)))
     results.append(("payload_digest", *check_payload_digest(payload)[:2]))
     if policy_digest is not None:
@@ -3708,9 +3742,6 @@ def run_structured(
             "trust_bundle": _tb_identity,
         }
 
-    axes: list[dict] = []
-    axes.append(_struct_axis("structure", *check_structure(payload)))
-    axes.append(_struct_axis("nonce", *check_nonce(payload, seen_nonces)))
     # Evaluated once, up front: the anchors axis reports it, and the key_status
     # axis weighs its cryptographically-proven timing against any revoked_at.
     anchor_eval = evaluate_anchors(
@@ -3723,14 +3754,18 @@ def run_structured(
         prior_jwks=prior_jwks, status_cutoff=status_cutoff,
     )
     signer = _verified_signer(rows, eff_pk, eff_alg, signer_names)
-    axes.extend(_struct_axis(*row) for row in rows)
-
     # Outside the else on purpose: a receipt binding no thumbprint still reports
     # the axis, so the report says the binding was not checked, not silent.
     _kb = check_directory_substitution(payload, jwks, prior_jwks)
     if _kb is None:
         _kb = check_key_binding(payload, eff_alg, eff_pk)
-    axes.append(_struct_axis("key_binding", *_kb))
+    rows.append(("key_binding", *_kb))
+    nonce = check_nonce(payload, seen_nonces, claim=may_claim_nonce(rows))
+    axes = [
+        _struct_axis("structure", *check_structure(payload)),
+        _struct_axis("nonce", *nonce),
+        *(_struct_axis(*row) for row in rows),
+    ]
     axes.append(
         _struct_axis("counterparty", *check_counterparty_binding(payload, counterparty, acknowledging_kid=acknowledging_kid))
     )
