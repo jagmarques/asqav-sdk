@@ -29,9 +29,8 @@ class AsqavLettaHook(AsqavAdapter):
     Wraps a letta ``Letta`` client instance to intercept memory block
     operations. Signs ``memory:read``, ``memory:read.end``,
     ``memory:read.error``, ``memory:write``, ``memory:write.end``, and
-    ``memory:write.error`` events on every memory block access. All
-    signing is fail-open - governance failures are logged but never
-    interrupt client or agent execution.
+    ``memory:write.error`` events on every memory block access.
+    Signing is fail-open; a detector that blocks raises.
 
     Args:
         api_key: Optional API key override (uses ``asqav.init()`` default).

@@ -59,7 +59,8 @@ Both language halves version together; tags are independent (`py-v*`, `ts-v*`).
 - **Receipts with unexpected value types in the members the check reads, or with text that has no
   UTF-8 form, end in a clear not verified answer.** The chain check marks a record it cannot hash
   and the record after it as invalid, and names the reason. The counterparty binding check keeps
-  its outcome and adds a note when such text stands outside the envelope hash.
+  its outcome and adds a note when such text stands outside the envelope hash. A pack member that is
+  nested too deep to read makes the pack invalid instead of ending the check with an error.
 - **The key directory fetch of the Python verifier stays on its https address.** It refuses a
   redirect to plain http, to another port or to an unreadable address, and names the reason. It
   used to compare the host name only.

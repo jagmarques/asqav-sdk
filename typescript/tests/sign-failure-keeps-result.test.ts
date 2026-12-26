@@ -25,7 +25,6 @@ const RECEIPT = {
   signature_id: "sig_fixture", action_id: "act_fixture",
   timestamp: "2026-09-08", verification_url: "https://fixture.invalid",
 };
-const settle = () => new Promise((r) => setTimeout(r, 20));
 /** A server error is retried first, so wait for the report itself */
 const reports = (count: number) =>
   vi.waitFor(() => expect(warned.length).toBe(count), { timeout: 20_000 });
@@ -119,15 +118,14 @@ describe.each(adapters)("%s", (_name, before, after, error, run) => {
     const value = bare();
     const got = await run(() => value).catch((e) => `threw ${(e as Error).name}`);
     expect(got).toBe(value);
-    await settle();
-    expect([types(), warned]).toEqual([[before, after], []]);
+    await vi.waitFor(() => expect(types()).toEqual([before, after]));
+    expect(warned).toEqual([]);
   });
 
   it("keeps a thrown value that has no text form", async () => {
     const value = bare();
     expect(await run(() => { throw value; }).catch((e) => e === value)).toBe(true);
-    await settle();
-    expect(types()).toEqual([before, error]);
+    await vi.waitFor(() => expect(types()).toEqual([before, error]));
   });
 });
 
@@ -175,8 +173,10 @@ describe("an outcome call", () => {
       fetched.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
       let waits = true;
       const signed = Promise.resolve(new AsqavMastraHook({ agent }).after({ output: 1 })).then(() => { waits = false; });
-      await settle();
-      expect([gated, waits, fetched.mock.calls.length > 0]).toEqual([gated, gated, true]);
+      await vi.waitFor(() => expect(fetched).toHaveBeenCalled());
+      // The answer is still open, so one turn of the loop runs all that is due
+      await new Promise((resolve) => setImmediate(resolve));
+      expect([gated, waits]).toEqual([gated, gated]);
       answer(Response.json(RECEIPT));
       await signed;
     }

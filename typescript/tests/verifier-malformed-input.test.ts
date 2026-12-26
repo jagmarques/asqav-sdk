@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import SDK_CONSTANTS from "../../python/src/asqav/sdk_constants.json";
 import { computeCounterpartyBinding, verifyCounterpartyBinding } from "../src/counterparty.js";
 import { FIRST_RECEIPT_SEED, deriveChainHash, verifyChain, type ChainRecord } from "../src/replay.js";
 import { verify } from "../src/verifier/core.js";
@@ -85,6 +86,22 @@ describe("malformed receipts and keys end in a verdict", () => {
   });
 });
 
+describe("a hash-mode receipt with a member of a wrong type", () => {
+  it.each([["hash_algo", 7], ["metadata", []]])("names %s = %j", (member, value) => {
+    const i = inputs("asqav-05-hash-mode-prod");
+    const structure = () => {
+      const result = verify(i.receipt as Doc, ADAPTERS, i.keys as Doc);
+      const axis = result.axes.find((a) => a.axis === "structure");
+      return [axis?.result, axis?.note, result.verdict];
+    };
+    // NEGCTL: the unchanged receipt passes the same structure check
+    expect(structure()[0]).toBe("PASS");
+    put(i.receipt, [member], value);
+    const note = `hash-mode receipt members of a wrong type: ${member}`;
+    expect(structure()).toEqual(["FAIL", note, "unverified"]);
+  });
+});
+
 const LONE = String.fromCharCode(0xd800);
 
 describe("a chain record without a hash", () => {
@@ -121,6 +138,6 @@ describe("a binding over an acknowledgment with text its hash does not cover", (
     const ack = { payload: { counterparty_binding: computeCounterpartyBinding(origin), extra: [text] }, signature: { kid: "b" } };
     const result = verifyCounterpartyBinding(ack, origin);
     expect(result.label).toBe("matches");
-    expect("note" in result).toBe(noted);
+    expect(result.note).toBe(noted ? SDK_CONSTANTS.UNCOVERED_TEXT_NOTE : undefined);
   });
 });

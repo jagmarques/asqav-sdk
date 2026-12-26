@@ -2,7 +2,7 @@
 /** Verdict rules live in semantic.ts; proves only what the bytes prove */
 
 import type { FormatAdapter, KeyProvider, VerificationContext } from "./adapter.js";
-import { exceedsDepth, hasLoneSurrogate } from "./canonical.js";
+import { compareCodePoints, exceedsDepth, hasLoneSurrogate } from "./canonical.js";
 import { FAIL, PASS, SKIPPED, verifySignature, type VerifyState } from "./crypto.js";
 import { REGISTRY_EDITION, REGISTRY_VERSION, hasNonFinite } from "./vrShim.js";
 import { notCheckedDeclaration, coverageDeclaration, type Coverage, type NotCheckedEntry } from "./not-checked.js";
@@ -348,7 +348,7 @@ export function verify(
   }
   const unsigned = ad.unsignedMembers(doc);
   if (unsigned.length > 0) {
-    axes.push(axis("outer_copies", PASS, `not signed, do not rely on: ${unsigned.sort().join(", ")}`));
+    axes.push(axis("outer_copies", PASS, `not signed, do not rely on: ${unsigned.sort(compareCodePoints).join(", ")}`));
   }
 
   // Expiry reports on its own axis and never folds the verdict;

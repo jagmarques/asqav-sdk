@@ -418,7 +418,7 @@ function nfc(obj: unknown): unknown {
  * string `<` compares by UTF-16 code unit, which differs from code point on
  * supplementary-plane characters
  */
-function compareCodePoints(a: string, b: string): number {
+export function compareCodePoints(a: string, b: string): number {
   const ai = a[Symbol.iterator]();
   const bi = b[Symbol.iterator]();
   for (;;) {

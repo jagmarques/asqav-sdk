@@ -64,8 +64,8 @@ class AsqavGuardrail(AsqavAdapter):
         """Sign an agent:input governance event.
 
         Called by the OpenAI Agents SDK before an agent processes input.
-        Signing failures are swallowed (fail-open) so the agent run
-        is never interrupted by governance issues.
+        Signing failures are swallowed (fail-open); a detector that blocks
+        raises.
         """
         try:
             agent_name = self._resolve_agent_name(agent)
@@ -94,8 +94,8 @@ class AsqavGuardrail(AsqavAdapter):
         """Sign an agent:output governance event.
 
         Called by the OpenAI Agents SDK after an agent produces output.
-        Signing failures are swallowed (fail-open) so the agent run
-        is never interrupted by governance issues.
+        Signing failures are swallowed (fail-open); a detector that blocks
+        raises.
         """
         try:
             agent_name = self._resolve_agent_name(agent)
@@ -127,8 +127,7 @@ class AsqavTracingProcessor(AsqavAdapter, TracingProcessor):
     ``add_trace_processor``. Each trace start/end and span start/end
     is signed as a governance event through asqav.
 
-    All signing is fail-open - tracing failures are logged but never
-    raise, so the agent pipeline is never interrupted.
+    All signing is fail-open; a detector that blocks raises.
 
     Args:
         api_key: Optional API key override (uses ``asqav.init()`` default).

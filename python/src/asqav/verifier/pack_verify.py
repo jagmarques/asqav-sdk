@@ -74,11 +74,7 @@ def pack_tsa_count(pack: dict) -> int:
 def _key_bytes(entry) -> bytes | None:
     if not isinstance(entry, dict):
         return None
-    value = entry.get("public_key") or entry.get("pub")
-    try:
-        return vr._b64decode(value) if isinstance(value, str) else None
-    except ValueError:
-        return None
+    return vr.key_bytes(entry.get("public_key") or entry.get("pub")) or None
 
 
 def _jwks_keys(jwks) -> list:
@@ -269,11 +265,14 @@ def _index(envelopes: dict) -> tuple:
     return by_seq, by_hash
 
 
-    # A malformed member groups with its equals; lists and objects do not hash.
+    # A malformed member groups with its equals; one nested too deep, with none.
 def _group_key(value):
     if value is None or isinstance(value, str):
         return value
-    return ("json", json.dumps(value))
+    try:
+        return ("json", json.dumps(value))
+    except (ValueError, TypeError, RecursionError):
+        return ("unreadable", id(value))
 
 
 def _duplicates(pairs) -> dict:

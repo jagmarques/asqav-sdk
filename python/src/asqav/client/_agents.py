@@ -235,7 +235,7 @@ def secure(func: None = None, *, strict: bool = False) -> Callable[[F], F]: ...
 
 def secure(func: F | None = None, *, strict: bool = False) -> F | Callable[[F], F]:
     """Sign each call before the body runs; an unsigned call never runs.
-    After it a failure warns, or raises ResultNotSignedError if strict."""
+    After it a failure warns; strict raises ResultNotSignedError on a result."""
     return _secured(func, strict, _run_signed)
 
 

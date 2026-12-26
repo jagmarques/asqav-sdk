@@ -17,9 +17,8 @@ type JsonValue =
   | { [key: string]: JsonValue };
 
 /**
- * Canonicalize a JSON-serializable value into UTF-8 bytes. Throws on values
- * JSON cannot represent, on non-finite numbers and on a lone surrogate, as
- * Python's ``json.dumps(allow_nan=False)`` and its UTF-8 encoder do
+ * Canonicalize a JSON value to UTF-8 bytes; throws on values JSON cannot hold,
+ * non-finite numbers and lone surrogates, as Python does
  */
 export function canonicalize(value: unknown): Uint8Array {
   return utf8Bytes(canonicalString(value));

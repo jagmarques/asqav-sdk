@@ -98,7 +98,7 @@ async def async_session() -> AsyncGenerator[Session, None]:
 
 def sign(func: Any = None, *, action_type: str | None = None, strict: bool = False) -> Any:
     """Sign each call BEFORE the body runs (fail-closed; sync and async).
-    After it a failure warns, or raises ResultNotSignedError if strict."""
+    After it a failure warns; strict raises ResultNotSignedError on a result."""
 
     def decorator(fn: Any) -> Any:
         call_type = action_type or "function:call"

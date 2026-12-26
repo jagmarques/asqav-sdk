@@ -1,5 +1,5 @@
 """Strands Agents integration for asqav (pip install asqav[strands]).
-Signs each model call via the typed hooks API; signing is fail-open."""
+Signs each model call, fail-open; a detector that blocks raises."""
 
 from __future__ import annotations
 

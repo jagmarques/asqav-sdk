@@ -15,6 +15,7 @@ import typer
 import asqav
 from asqav import async_client, cli_hook, decorators
 from asqav.client import Agent, _agents, _transport
+from asqav.counterparty import ACKNOWLEDGMENT_RECEIPT_TYPE, CounterpartyBinding
 from asqav.extras import anthropic, openai
 from asqav.extras._base import AsqavAdapter
 from asqav.extras.crewai import AsqavGuardrailProvider
@@ -84,6 +85,23 @@ def test_sign_refuses_and_sends_nothing(agent, sent, where, kwargs):
     # NEGCTL: whole characters are signed
     agent.sign("a:b", {"note": "\U0001f600"}, result="\U0001f600")
     assert types(sent) == ["a:b"]
+
+
+@pytest.mark.parametrize(
+    "fields", [{"receipt_ref": LONE}, {"transport_label": LONE}, {"terms": {"rows": [LONE]}}]
+)
+def test_sign_refuses_the_text_of_a_binding_object(agent, sent, fields):
+    def acknowledge(**given):
+        binding = CounterpartyBinding(**{"envelope_hash": "h", "receipt_ref": "r", **given})
+        return agent.sign(
+            "a:b", {}, receipt_type=ACKNOWLEDGMENT_RECEIPT_TYPE, counterparty_binding=binding
+        )
+
+    refused = ("UnsignableTextError", said("counterparty_binding"))
+    assert (outcome(lambda: acknowledge(**fields)), sent) == (refused, [])
+    # NEGCTL: a binding of whole characters is sent
+    acknowledge(receipt_ref="\U0001f600")
+    assert [body["counterparty_binding"]["receipt_ref"] for body in sent] == ["\U0001f600"]
 
 
 def test_local_queue_refuses(tmp_path):

@@ -45,8 +45,9 @@ class AsqavGuardrail(AsqavAdapter):
     """Guardrail that signs LiteLLM calls via Asqav governance.
 
     Registers as a LiteLLM callback to sign pre-call, post-call,
-    error, and moderation events. Signing failures are fail-open -
-    they never block LLM requests.
+    error, and moderation events. Signing failures are fail-open; a
+    detector that blocks raises, and so does text that cannot be signed
+    before a call.
 
     Args:
         api_key: Optional API key override (uses asqav.init() default).
@@ -222,8 +223,7 @@ class AsqavSigningLogger(CustomLogger):
     redacted prompt/response content.
 
     Honesty: this is signing, not enforcement. Signing or network errors
-    never raise into the LLM call (fail-soft, reusing the base adapter's
-    fail-open signing path).
+    never raise into the LLM call (fail-soft); a detector that blocks does.
 
     Caveats:
         Streamed calls expose no aggregated response object to the logger,
@@ -324,7 +324,7 @@ class AsqavSigningLogger(CustomLogger):
     ) -> None:
         """Sign the call via the cloud then append the local index line.
 
-        Fully fail-soft: any error is swallowed so the LLM call completes.
+        Fail-soft: errors are logged; a detector that blocks raises.
         """
         if self._adapter is None:
             self._warn_no_key()

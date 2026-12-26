@@ -292,6 +292,24 @@ _LONE_SURROGATE_RE = re.compile("[\ud800-\udfff]")
 _UNPRINTABLE_RE = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]")
 
 
+def _holds_lone_surrogate(value) -> bool:
+    """True when text in ``value``, a member name too, holds a lone surrogate.
+    Each container is read once, so one that holds itself ends the walk."""
+    seen: set[int] = set()
+    stack = [value]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, str):
+            if _LONE_SURROGATE_RE.search(node):
+                return True
+        elif isinstance(node, (dict, list, tuple)) and id(node) not in seen:
+            seen.add(id(node))
+            stack.extend(node)
+            if isinstance(node, dict):
+                stack.extend(node.values())
+    return False
+
+
 def _scan_shape(obj, max_depth: int | None = None) -> str | None:
     """Iteratively walk ``obj``; returns a _SHAPE_MESSAGES key, or None (ok).
     Explicit stack, no recursion: depth alone cannot crash this walk."""
@@ -3408,11 +3426,9 @@ def _verifying_key(rows, eff_pk):
     return eff_pk if passed else None
 
 
-def _verified_signer(rows, eff_pk, eff_alg, signer_names) -> dict | None:
+def _verified_signer(rows, eff_pk, signer_names) -> dict | None:
     """Verified names of the key the signature verified under, else None."""
-    if _verifying_key(rows, eff_pk) is None:
-        return None
-    return {**signer_names, "alg": eff_alg or signer_names.get("alg")}
+    return signer_names if _verifying_key(rows, eff_pk) is not None else None
 
 
 def run(
@@ -3494,7 +3510,7 @@ def run(
         jwks, kid, alg, sig_obj, payload, envelope, msg, anchor_eval, acknowledging_kid,
         status_cutoff=status_cutoff,
     )
-    signer = _verified_signer(rows, eff_pk, eff_alg, signer_names)
+    signer = _verified_signer(rows, eff_pk, signer_names)
     # Outside the else on purpose: a receipt binding no thumbprint still reports
     # the axis, so the report says the binding was not checked, not silent.
     rows.append(("key_binding", *check_key_binding(payload, eff_alg, eff_pk)))
@@ -3753,7 +3769,7 @@ def run_structured(
         jwks, kid, alg, sig_obj, payload, envelope, msg, anchor_eval, acknowledging_kid,
         prior_jwks=prior_jwks, status_cutoff=status_cutoff,
     )
-    signer = _verified_signer(rows, eff_pk, eff_alg, signer_names)
+    signer = _verified_signer(rows, eff_pk, signer_names)
     # Outside the else on purpose: a receipt binding no thumbprint still reports
     # the axis, so the report says the binding was not checked, not silent.
     _kb = check_directory_substitution(payload, jwks, prior_jwks)

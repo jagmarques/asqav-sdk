@@ -11,7 +11,6 @@ const FACE = "\ud83d\ude00";
 const said = (where: string): string =>
   `action not recorded: ${where} holds a lone surrogate (a character cut in half), ` +
   "which has no UTF-8 form; no receipt was made. Cut text between whole characters.";
-const settle = () => new Promise((r) => setTimeout(r, 20));
 
 let agent: sdk.Agent;
 let bodies: Array<Record<string, any>>;
@@ -83,7 +82,7 @@ describe("adapters", () => {
     const tool = new AsqavOpenAIAgentsAdapter({ agent, onError })
       .wrapTool({ name: "t", execute: async () => LONE });
     expect(await tool.execute!({})).toBe(LONE);
-    await settle();
+    await vi.waitFor(() => expect(onError).toHaveBeenCalledTimes(1));
     expect(onError.mock.calls.map(([e, c]) => [e.name, c.actionType]))
       .toEqual([["UnsignableTextError", "tool:end"]]);
     expect(bodies.map((b) => b.action_type)).toEqual(["tool:start"]);
@@ -94,7 +93,7 @@ describe("adapters", () => {
     new AsqavMastraHook({ agent, onError }).after({ stepId: "s", output: LONE });
     createAsqavExporter({ agent, onError })
       .startSpan("ai.toolCall", { attributes: { out: LONE } }).end();
-    await settle();
+    await vi.waitFor(() => expect(onError).toHaveBeenCalledTimes(2));
     expect(onError.mock.calls.map(([e]) => e.name))
       .toEqual(["UnsignableTextError", "UnsignableTextError"]);
     expect(bodies).toEqual([]);
@@ -109,7 +108,7 @@ describe("a preview the SDK shortens itself", () => {
     const tool = new AsqavOpenAIAgentsAdapter({ agent, onError })
       .wrapTool({ name: "t", invoke: execute });
     const out = await Promise.resolve(tool.invoke!({}, long)).catch((e: Error) => e.name);
-    await settle();
+    await vi.waitFor(() => expect(bodies).toHaveLength(2));
     expect(out).toBe(long);
     expect(onError).not.toHaveBeenCalled();
     expect(bodies.map((b) => b.context.input_preview ?? b.context.output_preview))
@@ -118,7 +117,7 @@ describe("a preview the SDK shortens itself", () => {
     bodies.length = 0;
     const hook = new AsqavMastraHook({ agent });
     for (const n of [198, 200]) hook.after({ stepId: "s", output: "x".repeat(n) + FACE + "tail" });
-    await settle();
+    await vi.waitFor(() => expect(bodies).toHaveLength(2));
     expect(bodies.map((b) => b.context.output_preview))
       .toEqual(["x".repeat(198) + FACE, "x".repeat(200)]);
   });

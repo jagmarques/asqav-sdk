@@ -127,7 +127,7 @@ export function normaliseEnvelope(raw: Record<string, unknown>): Record<string, 
       sigObj = sig;
     } else {
       sigObj = {
-        alg: raw.algorithm ?? "ML-DSA-65",
+        alg: raw.algorithm === undefined ? "ML-DSA-65" : raw.algorithm,
         kid: payload.issuer_id ?? "",
         sig: typeof sig === "string" ? sig : "",
       };
@@ -992,24 +992,15 @@ function namesAnotherKey(jwks: Record<string, unknown> | null, kid: string, veri
   return named.length > 0 && !named.some(isVerifying);
 }
 
-// The key names beside the signature, derived from a flat string as Python does
-function keyNamesOf(raw: Record<string, unknown>, payload: Record<string, unknown>): Record<string, unknown> {
-  const sig = normaliseEnvelope(raw).signature;
-  if (typeof sig === "string") {
-    return { alg: raw.algorithm === undefined ? "ML-DSA-65" : raw.algorithm, kid: payload.issuer_id };
-  }
-  return isRecord(sig) ? sig : {};
-}
-
 // signature.kid and signature.alg against the published key that verified;
 // a missing or unknown kid is listed, since agent resolution verifies it
 function keyNameOutcomes(
-  payload: Record<string, unknown>, keyNames: Record<string, unknown>, signer: Record<string, unknown> | null,
+  payload: Record<string, unknown>, sigObj: Record<string, unknown>, signer: Record<string, unknown> | null,
   verifying: Uint8Array | null, jwks: Record<string, unknown> | null,
 ): CopyOutcome[] {
   if (signer === null) return [];
   const out: CopyOutcome[] = [];
-  const { kid, alg } = keyNames;
+  const { kid, alg } = sigObj;
   if (kid === undefined || kid === null || kid === "") {
     out.push(["signature.kid", null]);
   } else if (typeof kid !== "string") {
@@ -1033,7 +1024,7 @@ function outerCopyOutcomes(
     ...envelopeCopyOutcomes(raw, sigObj), ...byteCopyOutcomes(raw, msg, keyBytes),
   ];
   if (hasMember(raw, "compliance_mode")) out.push(["compliance_mode", raw.compliance_mode === true]);
-  out.push(...keyNameOutcomes(payload, keyNamesOf(raw, payload), signer, keyBytes, jwks));
+  out.push(...keyNameOutcomes(payload, sigObj, signer, keyBytes, jwks));
   return [...out, ...strayOutcomes(raw, payload, sigObj)];
 }
 

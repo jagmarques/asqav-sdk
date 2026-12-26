@@ -162,6 +162,17 @@ def test_a_record_without_a_hash_breaks_itself_and_its_successor(broken):
         assert _answer(timeline.verify_chain) is False
 
 
+def test_the_binding_note_is_the_shared_one():
+    from asqav._sdk_constants import SDK_CONSTANTS
+
+    signature = {"alg": "Ed25519", "kid": "k", "sig": "AA=="}
+    origin = {"payload": {"action_id": "o"}, "signature": signature}
+    binding = compute_counterparty_binding(origin).to_wire()
+    ack = {"payload": {"counterparty_binding": binding, "extra": LONE}}
+    note = verify_counterparty_binding(ack, origin).note
+    assert note == SDK_CONSTANTS.get("UNCOVERED_TEXT_NOTE")
+
+
 # NEGCTL: the same acknowledgment with whole text carries no note
 @pytest.mark.parametrize("text, note", [(LONE, True), ("x", False)])
 def test_a_binding_notes_text_its_hash_does_not_cover(text, note):
@@ -262,6 +273,19 @@ def test_pack_group_key_keeps_mixed_wire_types_apart():
     dup = _answer(pack_verify.chain_issues, same_id, dict(enumerate(same_id)), {})
     assert sorted(dup) == [0, 1]
     assert dup == {i: ["duplicate entry: signature_id 5"] for i in (0, 1)}
+
+
+def test_a_pack_member_nested_too_deep_is_an_invalid_pack():
+    deep = []
+    for _ in range(100_000):
+        deep = [deep]
+    entries = [
+        {"payload": {"agent_id": "a", "previousReceiptHash": [deep]}, "signature_id": [deep]}
+        for _ in range(2)
+    ]
+    report = _answer(pack_verify.verify_pack, {"receipts": entries})
+    assert (report["status"], len(report["receipts"])) == ("invalid", 2)
+    assert _answer(pack_verify.chain_issues, entries, dict(enumerate(entries)), {}) == {}
 
 
 def test_pack_group_key_keeps_member_order_apart():

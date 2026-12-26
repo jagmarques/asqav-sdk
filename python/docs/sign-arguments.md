@@ -116,8 +116,10 @@
 fails, the error is raised and the function does not run.
 
 After the function has run, a signing failure does not cost the caller its result or its own error.
-The SDK logs a warning that names the action that is not recorded. With `strict=True` it raises
-`asqav.ResultNotSignedError` instead; its `result` holds what the function returned.
+The SDK logs a warning that names the action that is not recorded. With `strict=True` a result
+that is not signed raises `asqav.ResultNotSignedError` instead; its `result` holds what the function
+returned. An error of the function is raised as it is, and a failure to sign it only warns.
+A detector that blocks always raises `asqav.DetectorBlockedError`.
 
 ```python
 @asqav.secure(strict=True)

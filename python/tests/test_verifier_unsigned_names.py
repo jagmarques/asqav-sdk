@@ -125,6 +125,22 @@ def test_a_null_algorithm_is_a_mismatch():
     assert runner.verify_inputs(doc, None, None, jwks).verdict == "unverified"
 
 
+def test_a_null_algorithm_beside_a_flat_signature_is_a_mismatch():
+    doc, jwks = _signed()
+    doc["signature"], doc["algorithm"] = doc["signature"]["sig"], None
+    assert _outer(vr.run_structured(doc, jwks))["result"] == "FAIL"
+    # NEGCTL: the published algorithm name is accepted there
+    doc["algorithm"] = "Ed25519"
+    assert _outer(vr.run_structured(doc, jwks))["result"] == "PASS"
+
+
+def test_unsigned_members_are_listed_in_code_point_order():
+    doc = json.loads((VECTORS / "acta-01-genesis" / "receipt.json").read_text())
+    doc.update({"\U0001f600": 1, "\ue000": 1})
+    axes = {a.axis: a.note for a in runner.verify_inputs(doc, None, None, None).axes}
+    assert axes.get("outer_copies") == "not signed, do not rely on: \ue000, \U0001f600"
+
+
 @pytest.mark.parametrize("mark", ["\n", "\x85", "\u2028"])
 @pytest.mark.parametrize("place", ["kid", "member"])
 def test_receipt_text_cannot_add_a_printed_verdict_line(mark, place, capsys):

@@ -6,7 +6,7 @@ import json as _json
 from typing import Any
 
 from .._sdk_constants import SDK_CONSTANTS
-from ..verifier.verify_receipt import _LONE_SURROGATE_RE
+from ..verifier.verify_receipt import _holds_lone_surrogate
 
 
     # Base exception for asqav errors.
@@ -66,18 +66,8 @@ class ResultNotSignedError(AsqavError):
 def refuse_lone_surrogate(values: dict[str, Any]) -> None:
     """Raise UnsignableTextError for the first entry with a lone surrogate."""
     for where, value in values.items():
-        seen: set[int] = set()
-        stack = [value]
-        while stack:
-            node = stack.pop()
-            if isinstance(node, str):
-                if _LONE_SURROGATE_RE.search(node):
-                    raise UnsignableTextError(where)
-            elif isinstance(node, (dict, list, tuple)) and id(node) not in seen:
-                seen.add(id(node))
-                stack.extend(node)
-                if isinstance(node, dict):
-                    stack.extend(node.values())
+        if _holds_lone_surrogate(value):
+            raise UnsignableTextError(where)
 
 
     # One-line connection error naming the URL and a next step.

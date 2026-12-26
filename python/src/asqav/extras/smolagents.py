@@ -26,9 +26,8 @@ class AsqavSmolagentsHook(AsqavAdapter):
     """Hook that signs smolagents tool call events.
 
     Wraps smolagents Tool instances to sign ``tool:start``, ``tool:end``,
-    and ``tool:error`` governance events on every tool invocation. All
-    signing is fail-open - governance failures are logged but never
-    interrupt tool or agent execution.
+    and ``tool:error`` governance events on every tool invocation.
+    Signing is fail-open; a detector that blocks raises.
 
     Args:
         api_key: Optional API key override (uses ``asqav.init()`` default).

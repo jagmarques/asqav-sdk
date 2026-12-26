@@ -2,6 +2,7 @@ import { generateKeyPairSync, sign } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import SDK_CONSTANTS from "../../python/src/asqav/sdk_constants.json";
 import { verifyReceiptOffline } from "../src/index.js";
 import { AsqavNativeAdapter } from "../src/verifier/adapters/asqavNative.js";
 import { asqavJcs } from "../src/verifier/canonical.js";
@@ -74,10 +75,24 @@ describe("a name no signature covers", () => {
     expect([result, note.includes("signature.alg")]).toEqual(["FAIL", true]);
   });
 
+  it("compares a null algorithm beside a flat signature too", () => {
+    const { doc, jwks } = signed();
+    Object.assign(doc, { signature: doc.signature.sig, algorithm: null });
+    expect(outer(doc, jwks).axis?.result).toBe("FAIL");
+    // NEGCTL: the published algorithm name is accepted there
+    doc.algorithm = "Ed25519";
+    expect(outer(doc, jwks).axis?.result).toBe("PASS");
+  });
+
+  it("lists unsigned members in code point order, as Python does", () => {
+    const doc = { ...load("acta-01-genesis", "receipt.json"), "\u{1f600}": 1, "\ue000": 1 };
+    expect(outer(doc, null).axis?.note).toBe(`${LISTED}\ue000, \u{1f600}`);
+  });
+
   it.each(["key_unknown", "", null])("lists the kid %j that names no published key", (value) => {
     const { doc, jwks } = signed();
     doc.signature.kid = value;
-    const reason = "signature.kid is missing or names no published key, and the signature does not cover it"; // retype-ok: private note, pinned
+    const reason = SDK_CONSTANTS.KID_NOT_COVERED_NOTE;
     expect(outer(doc, jwks).axis?.note).toBe(`${LISTED}signature.kid; ${reason}`);
     jwks.keys[0].status = "revoked";
     expect(outer(doc, jwks).verdict).toBe("unverified");

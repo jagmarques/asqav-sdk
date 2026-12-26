@@ -217,6 +217,8 @@ def _check_sign_params(p: dict[str, Any]) -> None:
         result_digest=p["result_digest"],
     )
     _check_receipt_extensions(p)
+    # A CounterpartyBinding shows its text only in the wire form made above.
+    refuse_lone_surrogate({"counterparty_binding": p["counterparty_binding"]})
     p["valid_seconds"] = _valid_seconds(p["valid_seconds"], p["expires_at"])
     # Rule 11 lockstep: tokens mirror cloud <field>_not_sha256_wire_form.
     _validate_sign_extensions(

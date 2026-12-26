@@ -6,6 +6,7 @@
 
 import { createHash } from "node:crypto";
 
+import SDK_CONSTANTS from "../../python/src/asqav/sdk_constants.json";
 import { canonicalJson } from "./jcs.js";
 import {
   exceedsDepth,
@@ -46,9 +47,6 @@ export interface CounterpartyBindingVerification {
   /** What the outcome does not cover; absent when there is nothing to add. */
   note?: string;
 }
-
-const UNCOVERED_TEXT_NOTE =
-  "the acknowledgment holds text with no UTF-8 form outside the envelope hash; this result does not cover it";
 
 export const BINDING_SCOPE = "envelope_minus_anchors";
 
@@ -274,7 +272,7 @@ export function verifyCounterpartyBinding(
     kidMatches = ackKid === expectAckFrom;
   }
 
-  const note = hasLoneSurrogate(acknowledgmentEnvelope) ? { note: UNCOVERED_TEXT_NOTE } : {};
+  const note = hasLoneSurrogate(acknowledgmentEnvelope) ? { note: SDK_CONSTANTS.UNCOVERED_TEXT_NOTE } : {};
   if (!envelopeHashMatches) {
     return { valid: false, envelopeHashMatches: false, kidMatches, label: "mismatch", ...note };
   }
