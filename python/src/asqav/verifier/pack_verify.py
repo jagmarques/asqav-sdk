@@ -4,6 +4,7 @@ reuses verify_receipt. Nothing here reaches the network."""
 from __future__ import annotations
 
 import hashlib
+import json
 from typing import Any
 
 from asqav.verifier import verify_receipt as vr
@@ -73,11 +74,7 @@ def pack_tsa_count(pack: dict) -> int:
 def _key_bytes(entry) -> bytes | None:
     if not isinstance(entry, dict):
         return None
-    value = entry.get("public_key") or entry.get("pub")
-    try:
-        return vr._b64decode(value) if isinstance(value, str) else None
-    except ValueError:
-        return None
+    return vr.key_bytes(entry.get("public_key") or entry.get("pub")) or None
 
 
 def _jwks_keys(jwks) -> list:
@@ -246,7 +243,7 @@ def _link(i: int, entry: dict, by_seq: dict, by_hash: dict, envelopes: dict) -> 
         return None, None
     if seq is not None and len(by_seq.get((agent, seq - 1), [])) == 1:
         return envelopes[by_seq[(agent, seq - 1)][0]]["payload"], None
-    j = by_hash.get((agent, prev))
+    j = by_hash.get((agent, _group_key(prev)))
     if j is not None:
         pred = envelopes[j]
         return (None if pred.get("signed_bytes_withheld") else pred["payload"]), None
@@ -268,6 +265,16 @@ def _index(envelopes: dict) -> tuple:
     return by_seq, by_hash
 
 
+    # A malformed member groups with its equals; one nested too deep, with none.
+def _group_key(value):
+    if value is None or isinstance(value, str):
+        return value
+    try:
+        return ("json", json.dumps(value))
+    except (ValueError, TypeError, RecursionError):
+        return ("unreadable", id(value))
+
+
 def _duplicates(pairs) -> dict:
     groups: dict = {}
     for i, key in pairs:
@@ -281,16 +288,17 @@ def chain_issues(receipts: list, envelopes: dict, by_seq: dict) -> dict:
     issues: dict[int, list[str]] = {}
     forks = {i: k for k, idxs in by_seq.items() if len(idxs) > 1 for i in idxs}
     prevs = _duplicates(
-        (i, (_agent(e), e["payload"].get("previousReceiptHash"))) for i, e in envelopes.items()
+        (i, (_agent(e), _group_key(e["payload"].get("previousReceiptHash")))) for i, e in envelopes.items()
     )
     ids = _duplicates(
-        (i, e.get("signature_id")) for i, e in enumerate(receipts) if isinstance(e, dict)
+        (i, _group_key(e.get("signature_id"))) for i, e in enumerate(receipts) if isinstance(e, dict)
     )
     for i, (agent, seq) in forks.items():
         issues.setdefault(i, []).append(f"chain: fork, seq {seq} appears twice for agent {agent}")
     for i, (agent, _) in prevs.items():
         issues.setdefault(i, []).append(f"chain: fork, two receipts of {agent} share a predecessor")
-    for i, sid in ids.items():
+    for i, key in ids.items():
+        sid = key if isinstance(key, str) else key[1]
         issues.setdefault(i, []).append(f"duplicate entry: signature_id {sid}")
     return issues
 

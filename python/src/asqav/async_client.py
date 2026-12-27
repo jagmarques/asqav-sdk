@@ -197,6 +197,7 @@ class AsyncAgent:
         action_ref: str | None = None,
         compliance_mode: bool | None = None,
     ) -> SignatureResponse:
+        from .client._errors import refuse_lone_surrogate
         from .client._sign_body import _build_sign_body, _digest_result_value
 
         if tool_name or model_name or parent_id:
@@ -208,6 +209,16 @@ class AsyncAgent:
             if parent_id:
                 context["_parent_id"] = parent_id
 
+        refuse_lone_surrogate(
+            {
+                "action_type": action_type,
+                "context": context,
+                "user_intent": user_intent,
+                "co_signers": co_signers,
+                "receipt_type": receipt_type,
+                "action_ref": action_ref,
+            }
+        )
         # Default-send the outcome (criterion 787): explicit digest wins.
         if result_digest is None and result is not None:
             result_digest = _digest_result_value(result)

@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import inspect
 import os
 import sys
 import threading
 from collections.abc import Callable, Iterator
-from typing import Any, cast
+from typing import Any, cast, overload
 
+from .._detectors import DetectorBlockedError
 from . import _transport
 from ._agent import Agent
-from ._common import F, _parse_timestamp
+from ._common import F, _parse_timestamp, logger
+from ._errors import ResultNotSignedError
 
 
 def emergency_halt(org_id: str, reason: str = "emergency") -> dict:
@@ -130,11 +133,55 @@ def _auto_generate_name() -> str:
     return "asqav-agent"
 
 
+def warn_unsigned(action_type: str, exc: Exception) -> None:
+    """Say that an action which already ran has no receipt."""
+    logger.warning(
+        "asqav signing failed (fail-open), %s is not recorded: %s", action_type, exc
+    )
+
+
+def sign_error(agent: Agent, action_type: str, exc: Exception, **context: Any) -> None:
+    """Sign the error of a body; only a blocking detector replaces it."""
+    try:
+        text = str(exc)
+        agent.sign(action_type=action_type, context={**context, "error": text}, result=text)
+    except DetectorBlockedError:
+        raise
+    except Exception as failure:
+        warn_unsigned(action_type, failure)
+
+
 @contextlib.contextmanager
-def _signed_call(
-    func: Callable[..., Any], args: tuple[Any, ...], kwargs: dict[str, Any]
+def signed_body(
+    agent: Agent, func: Callable[..., Any], strict: bool
 ) -> Iterator[Callable[[Any], Any]]:
-    """Sign a call before its body runs; yield the signer of its result, sign an error."""
+    """Sign an error of the body; yield the signer of its result."""
+
+    def signed(result: Any) -> Any:
+        action_type = "function:result"
+        try:
+            agent.sign(
+                action_type=action_type,
+                context={"function": func.__name__, "success": True},
+                result=result,
+            )
+        except DetectorBlockedError:
+            raise
+        except Exception as exc:
+            if strict:
+                raise ResultNotSignedError(action_type, result) from exc
+            warn_unsigned(action_type, exc)
+        return result
+
+    try:
+        yield signed
+    except Exception as e:
+        sign_error(agent, "function:error", e, function=func.__name__)
+        raise
+
+
+def _sign_call(func: Callable[..., Any], args: tuple[Any, ...], kwargs: dict[str, Any]) -> Agent:
+    """Sign a call before its body runs."""
     agent = get_agent()
     if agent._session_id is None:
         agent.start_session()
@@ -147,85 +194,59 @@ def _signed_call(
             "kwargs_keys": list(kwargs.keys()),
         },
     )
-
-    def signed(result: Any) -> Any:
-        agent.sign(
-            action_type="function:result",
-            context={"function": func.__name__, "success": True},
-            result=result,
-        )
-        return result
-
-    try:
-        yield signed
-    except Exception as e:
-        agent.sign(
-            action_type="function:error",
-            context={"function": func.__name__, "error": str(e)},
-            result=str(e),
-        )
-        raise
+    return agent
 
 
-def secure(func: F) -> F:
-    """Decorator to secure function calls with cryptographic signing.
-
-    Wraps the function in an asqav session, signing the call as an action.
-    All ML-DSA cryptography happens server-side.
-
-    Trust contract (fail-closed): the call is signed BEFORE the wrapped body runs.
-    If signing is refused (a blocked policy, a non-2xx response, or a network error),
-    the error propagates and the body never executes. Unsigned actions abort by
-    default - the caller does not need to inspect a return value to stay safe.
-
-    Args:
-        func: The function to secure.
-
-    Returns:
-        The wrapped function.
-
-    Example:
-        import asqav
-
-        asqav.init(api_key="sk_...")
-
-        @asqav.secure
-        def process_data(data: dict) -> dict:
-            # This call is signed with cryptographic proof
-            return {"processed": True}
-    """
-
-    @functools.wraps(func)
-    def wrapper(*args: Any, **kwargs: Any) -> Any:
-        with _signed_call(func, args, kwargs) as signed:
-            return signed(func(*args, **kwargs))
-
-    return cast(F, wrapper)
+def _run_signed(fn: F, strict: bool, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
+    with signed_body(_sign_call(fn, args, kwargs), fn, strict) as signed:
+        result = fn(*args, **kwargs)
+    return signed(result)
 
 
-def secure_async(func: F) -> F:
-    """Async version of the @secure decorator.
+async def _arun_signed(fn: F, strict: bool, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
+    with signed_body(_sign_call(fn, args, kwargs), fn, strict) as signed:
+        result = await fn(*args, **kwargs)
+    return signed(result)
 
-    Args:
-        func: The async function to secure.
 
-    Returns:
-        The wrapped async function.
+def _secured(func: F | None, strict: bool, run: Callable[..., Any]) -> F | Callable[[F], F]:
+    """Wrap func in run; without func, return the decorator."""
 
-    Example:
-        import asqav
+    def decorator(fn: F) -> F:
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            return run(fn, strict, args, kwargs)
 
-        asqav.init(api_key="sk_...")
+        async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
+            return await run(fn, strict, args, kwargs)
 
-        @asqav.secure_async
-        async def fetch_data(url: str) -> dict:
-            # This call is signed with cryptographic proof
-            return {"data": "..."}
-    """
+        chosen = async_wrapper if inspect.iscoroutinefunction(run) else wrapper
+        return cast(F, functools.wraps(fn)(chosen))
 
-    @functools.wraps(func)
-    async def wrapper(*args: Any, **kwargs: Any) -> Any:
-        with _signed_call(func, args, kwargs) as signed:
-            return signed(await func(*args, **kwargs))
+    return decorator if func is None else decorator(func)
 
-    return cast(F, wrapper)
+
+@overload
+def secure(func: F, *, strict: bool = False) -> F: ...
+
+
+@overload
+def secure(func: None = None, *, strict: bool = False) -> Callable[[F], F]: ...
+
+
+def secure(func: F | None = None, *, strict: bool = False) -> F | Callable[[F], F]:
+    """Sign each call before the body runs; an unsigned call never runs.
+    After it a failure warns; strict raises ResultNotSignedError on a result."""
+    return _secured(func, strict, _run_signed)
+
+
+@overload
+def secure_async(func: F, *, strict: bool = False) -> F: ...
+
+
+@overload
+def secure_async(func: None = None, *, strict: bool = False) -> Callable[[F], F]: ...
+
+
+def secure_async(func: F | None = None, *, strict: bool = False) -> F | Callable[[F], F]:
+    """Async version of the ``secure`` decorator."""
+    return _secured(func, strict, _arun_signed)

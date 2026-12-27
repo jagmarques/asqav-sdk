@@ -38,8 +38,9 @@ class AsqavDSPyCallback(AsqavAdapter, BaseCallback):  # type: ignore[misc]
 
     Implements ``dspy.utils.callback.BaseCallback`` and records signed
     governance events for every module execution, LM call, and tool
-    invocation. Signing is fail-open: Asqav failures are logged but never
-    raised, so DSPy pipelines keep running even when Asqav is unreachable.
+    invocation.
+    Signing failures are fail-open; a detector that blocks raises,
+    and so does text that cannot be signed before an action.
 
     Args:
         api_key: Optional API key override (uses ``asqav.init()`` default).

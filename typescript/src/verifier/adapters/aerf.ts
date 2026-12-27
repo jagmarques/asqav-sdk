@@ -1,6 +1,7 @@
 /**
- * AERF adapter: Ed25519 over RFC 8785 JCS of the receipt with the non-payload fields stripped, signed
- * directly. Non-empty `impact_tags` makes the parent counter-signature and PDP binding REQUIRED.
+ * AERF adapter: Ed25519 over RFC 8785 JCS of the receipt with the non-payload
+ * fields stripped, signed directly. Non-empty `impact_tags` makes the parent
+ * counter-signature and PDP binding REQUIRED
  */
 
 import {
@@ -14,7 +15,10 @@ import {
 import { jcs } from "../canonical.js";
 import { FAIL, PASS, SKIPPED, sha256Hex, verifySignature } from "../crypto.js";
 
-/** Fields removed before canonicalising for both the signature and the chain hash. */
+/**
+ * Fields removed before canonicalising for both the signature and the chain
+ * hash
+ */
 const STRIP = new Set([
   "signature",
   "timestamp",
@@ -83,6 +87,11 @@ export class AerfAdapter extends FormatAdapter {
     }
     const raw = rawEd25519(material instanceof Uint8Array ? material : safeHex(material));
     return [raw, `resolved key_id ${kid}`];
+  }
+
+  unsignedMembers(doc: Record<string, unknown>): string[] {
+    const names = ["timestamp", "log_inclusion_proof", ...(doc.parent_signature ? [] : ["parent_key_id"])];
+    return names.filter((k) => k in doc);
   }
 
   signingInput(doc: Record<string, unknown>): Uint8Array {

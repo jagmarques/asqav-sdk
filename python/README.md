@@ -14,6 +14,16 @@ Zero native dependencies. Cryptography runs server-side.
 pip install asqav
 ```
 
+## Try locally (no API key)
+
+Try offline Ed25519 signing or the local governance dashboard with no signup, no Docker, and no API key:
+
+```bash
+pip install "asqav[cli,verify]"
+asqav init --local           # offline Ed25519 cryptographic demo
+asqav demo                   # local dashboard at http://localhost:3030
+```
+
 ## Quick start
 
 ```bash
@@ -48,15 +58,21 @@ Run this right now, with no key and no signup:
 ```python
 import asqav
 
-result = asqav.verify("sig_example_regulator_cold_verify_2026")
-print(result["verified"])     # False -- and that is the point, see below
-print(result["chain_hash"])   # recomputed on your machine from the canonical bytes
+# Live public receipt (valid ML-DSA-65 signature + confirmed witness anchor)
+ok = asqav.verify("sig_V1mf-cgmdP1okMv8ib6qTA")
+print(ok["verified"])         # True
+print(ok["chain_hash"])       # recomputed on your machine from the canonical bytes
+
+# Negative shape example (placeholder bytes, unknown kid -> fails closed)
+bad = asqav.verify("sig_example_regulator_cold_verify_2026")
+print(bad["verified"])        # False -- fails closed when evidence is absent
 ```
 
-That id is a **shape example**: its signature bytes are placeholders and its `kid` resolves
-to no key, so the verifier returns `verified: false` instead of waving it through. Swap in a
-`signature_id` of your own for a receipt that passes. A verifier that says no when the
-evidence is absent is the only kind worth having.
+`sig_V1mf-cgmdP1okMv8ib6qTA` is a live public receipt that verifies end to end.
+`sig_example_regulator_cold_verify_2026` is a deliberate **negative shape example**: its signature
+bytes are placeholders and its `kid` resolves to no key, so the verifier returns `verified: false`
+instead of waving it through. A verifier that says no when the evidence is absent is the only kind
+worth having.
 
 From the shell (the `cli` extra provides the `asqav` command):
 
@@ -82,20 +98,30 @@ json.dump(jwks, open("jwks.json", "w"))
 
 receipt = json.load(open("receipt.json"))     # offline from here
 result  = asqav.verify_receipt_offline(receipt, json.load(open("jwks.json")))
-assert result["verdict"] == "PASS", result["axes"]
+assert result["verdict"] == "verified", result["axes"]
 ```
 
 Pass `predecessor=prev_receipt` to check the hash-chain link too.
 Guide: [offline and air-gapped verification](https://asqav.com/docs/offline-air-gapped-verification).
 
-## No account? Queue locally
+## No account? Sign locally and verify offline
+
+Install `asqav[verify]` for local Ed25519 self-signed receipts that verify offline with zero
+API key or network call. Consecutive local receipts for the same agent hash-chain across
+pending items in the queue (`previousReceiptHash` resets to `0*64` once `sync()` drains the
+queue). Without `cryptography`, `local_sign` queues unsigned (`signed=False`)
+until you run `LocalQueue().sync()` with an API key.
 
 ```python
+import asqav
 from asqav.local import local_sign, LocalQueue
 
-local_sign("my-agent", "api:openai:chat", {"model": "gpt-4o"})  # -> ~/.asqav/queue/
+r = local_sign("my-agent", "api:openai:chat", {"model": "gpt-4o"})  # -> ~/.asqav/queue/
+assert r.self_signed is True
+res = asqav.verify_receipt_offline(r.receipt, r.jwks)
+assert res["verdict"] == "verified"
 
-import asqav
+# Later, optionally sync the queued actions to the cloud for ML-DSA-65 + witness anchors:
 asqav.init(api_key="sk_...")
 LocalQueue().sync()            # {"synced": N, "failed": M}
 ```

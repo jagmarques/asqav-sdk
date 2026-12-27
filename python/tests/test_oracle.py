@@ -906,6 +906,19 @@ def test_hash_mode_schema_absent_version_fails_naming_v() -> None:
         assert "missing fields: v" in note
 
 
+    # NEGCTL: the unchanged receipt passes the same structure check.
+@pytest.mark.parametrize("member, value", [("hash_algo", 7), ("metadata", [])])
+def test_hash_mode_member_of_a_wrong_type_is_named(member, value) -> None:
+    provider = _provider("asqav-05-hash-mode-prod", "asqav-native")
+    doc = _load("asqav-05-hash-mode-prod", "receipt.json")
+    assert verify(doc, ADAPTERS, key_provider=provider).axis("structure").result == "PASS"
+    doc[member] = value
+    res = verify(doc, ADAPTERS, key_provider=provider)
+    structure = res.axis("structure")
+    assert (structure.result, res.verdict) == ("FAIL", "unverified")
+    assert structure.note == f"hash-mode receipt members of a wrong type: {member}"
+
+
 def test_hash_mode_v99_unverifiable_end_to_end() -> None:
     """The corpus vector with v flipped to 99 is refused unverified, while the
     v=1 original keeps verifying (dilithium-gated, as the signature runs)."""

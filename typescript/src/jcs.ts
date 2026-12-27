@@ -1,7 +1,7 @@
 /** JCS bytes the cloud signs and the chain hashes over; canonicalize.ts
  *  writes small fractions differently */
 
-import { isRawFloatLeaf, pythonFloatRepr, writesAsFloat } from "./verifier/canonical.js";
+import { isRawFloatLeaf, pythonFloatRepr, utf8Bytes, writesAsFloat } from "./verifier/canonical.js";
 
 type JsonValue =
   | null
@@ -12,11 +12,21 @@ type JsonValue =
   | { [key: string]: JsonValue };
 
 /**
- * Canonicalize a JSON-serializable value to JCS bytes. Throws TypeError for values JSON cannot
- * represent (functions, undefined, BigInt, Symbol) and for non-finite numbers.
+ * Canonicalize a JSON-serializable value to JCS bytes. Throws TypeError for
+ * values JSON cannot represent (functions, undefined, BigInt, Symbol), for
+ * non-finite numbers and for a lone surrogate, which has no UTF-8 form
  */
 export function canonicalJson(value: unknown): Uint8Array {
-  return new TextEncoder().encode(canonicalString(value));
+  return utf8Bytes(canonicalString(value));
+}
+
+/** String(value) that never throws, also for an object without a prototype. */
+export function safeString(value: unknown): string {
+  try {
+    return String(value);
+  } catch {
+    return Object.prototype.toString.call(value);
+  }
 }
 
 /** JSON-safe projection so digests never throw on host objects. */
@@ -24,9 +34,9 @@ export function toJsonSafeResult(value: unknown): unknown {
   if (value === undefined) return undefined;
   try {
     const roundTripped: unknown = JSON.parse(JSON.stringify(value) ?? "null");
-    return roundTripped === undefined ? String(value) : roundTripped;
+    return roundTripped === undefined ? safeString(value) : roundTripped;
   } catch {
-    return String(value);
+    return safeString(value);
   }
 }
 
@@ -34,9 +44,9 @@ export function toJsonSafeResult(value: unknown): unknown {
 export function safeStringify(value: unknown): string {
   if (typeof value === "string") return value;
   try {
-    return JSON.stringify(value) ?? String(value);
+    return JSON.stringify(value) ?? safeString(value);
   } catch {
-    return String(value);
+    return safeString(value);
   }
 }
 
@@ -59,7 +69,8 @@ function canonicalString(value: unknown): string {
   }
   if (typeof value === "object") {
     const obj = value as Record<string, unknown>;
-    // Sort by UTF-16 code unit; JS default Array.prototype.sort on strings already does this.
+    // Sort by UTF-16 code unit; JS default Array.prototype.sort on strings
+    // already does this
     const keys = Object.keys(obj).sort();
     const parts: string[] = [];
     for (const k of keys) {

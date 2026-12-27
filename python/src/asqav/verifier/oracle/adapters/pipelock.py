@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..adapter import ChainStep, FormatAdapter, SignatureMaterial
+from ..adapter import ChainStep, FormatAdapter, SignatureMaterial, key_material
 from ..canonical import jcs_rfc8785
 from ..core import sha256_hex
 
@@ -132,8 +132,7 @@ class PipelockEvidenceAdapter(FormatAdapter):
         """Return the raw 32-byte Ed25519 key from the caller's key provider.
         No key is embedded, so a missing map entry SKIPs it (INCOMPLETE)."""
         kid = doc.get("signature", {}).get("signer_key_id", "")
-        provider = key_provider or {}
-        material = provider.get(kid)
+        material = key_material(key_provider, kid)
         if material is None:
             return None, f"signer_key_id {kid!r} not in key provider"
         if isinstance(material, bytes):
@@ -143,6 +142,10 @@ class PipelockEvidenceAdapter(FormatAdapter):
         if len(raw) != 32:
             return None, f"signer_key_id {kid!r} key is {len(raw)} bytes, expected 32"
         return raw, f"resolved signer_key_id {kid!r}"
+
+    def unsigned_members(self, doc: dict) -> list[str]:
+        checked = ("signer_key_id", "key_purpose", "algorithm", "signature")
+        return [f"signature.{k}" for k in doc["signature"] if k not in checked]
 
         # JCS preimage: full receipt with signature object zeroed out.
     def signing_input(self, doc: dict) -> bytes:
@@ -173,7 +176,7 @@ class PipelockEvidenceAdapter(FormatAdapter):
             return "FAIL", f"receipt_version must be {_RECEIPT_VERSION}"
 
         payload_kind = doc.get("payload_kind", "")
-        if payload_kind not in _PAYLOAD_KINDS:
+        if not isinstance(payload_kind, str) or payload_kind not in _PAYLOAD_KINDS:
             return "FAIL", f"unknown payload_kind: {payload_kind!r}"
 
         sig_proof = doc.get("signature", {})
