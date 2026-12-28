@@ -63,6 +63,11 @@ export function registerDetector(
   _registry.push({ detector, failOpen });
 }
 
+/** True when at least one detector is registered. */
+export function hasDetectors(): boolean {
+  return _registry.length > 0;
+}
+
 /** Remove all registered detectors. Useful in tests. */
 export function clearDetectors(): void {
   _registry = [];

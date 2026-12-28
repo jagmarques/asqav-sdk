@@ -83,6 +83,11 @@ export class AgentReceiptsAdapter extends FormatAdapter {
     return resolveEd25519Key(kid, keyProvider);
   }
 
+  unsignedMembers(doc: Record<string, unknown>): string[] {
+    const checked = ["type", "verificationMethod", "proofValue"];
+    return Object.keys(asRecord(doc.proof)).filter((k) => !checked.includes(k)).map((k) => `proof.${k}`);
+  }
+
   signingInput(doc: Record<string, unknown>): Uint8Array {
     // Strict-JCS bytes of the receipt minus proof, signed directly (no
     // pre-hash)
@@ -128,7 +133,8 @@ export class AgentReceiptsAdapter extends FormatAdapter {
       issuer !== null && typeof issuer === "object" && !Array.isArray(issuer)
         ? (issuer as Record<string, unknown>).id
         : issuer;
-    const vmDid = ((asRecord(doc.proof).verificationMethod as string) ?? "").split("#")[0];
+    const method = asRecord(doc.proof).verificationMethod;
+    const vmDid = typeof method === "string" ? method.split("#")[0] : "";
     if (!vmDid || vmDid !== issuerDid) {
       return ["FAIL", "proof.verificationMethod is not controlled by issuer (signing-key DID != issuer DID)"];
     }

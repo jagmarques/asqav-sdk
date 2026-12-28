@@ -139,6 +139,11 @@ export class PipelockEvidenceAdapter extends FormatAdapter {
     return [raw, `resolved signer_key_id '${kid}'`];
   }
 
+  unsignedMembers(doc: Record<string, unknown>): string[] {
+    const checked = ["signer_key_id", "key_purpose", "algorithm", "signature"];
+    return Object.keys(doc.signature as object).filter((k) => !checked.includes(k)).map((k) => `signature.${k}`);
+  }
+
   signingInput(doc: Record<string, unknown>): Uint8Array {
     return signablePreimage(doc);
   }

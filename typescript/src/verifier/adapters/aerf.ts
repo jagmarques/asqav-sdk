@@ -89,6 +89,11 @@ export class AerfAdapter extends FormatAdapter {
     return [raw, `resolved key_id ${kid}`];
   }
 
+  unsignedMembers(doc: Record<string, unknown>): string[] {
+    const names = ["timestamp", "log_inclusion_proof", ...(doc.parent_signature ? [] : ["parent_key_id"])];
+    return names.filter((k) => k in doc);
+  }
+
   signingInput(doc: Record<string, unknown>): Uint8Array {
     // AERF signs the JCS canonical bytes of the stripped payload directly.
     return jcs(signable(doc));

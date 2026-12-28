@@ -14,6 +14,8 @@ except ImportError as err:
         "Install with: pip install asqav[smolagents]"
     ) from err
 
+from .._detectors import DetectorBlockedError
+from ..client import UnsignableTextError
 from ._base import AsqavAdapter
 
 logger = logging.getLogger("asqav")
@@ -25,9 +27,9 @@ class AsqavSmolagentsHook(AsqavAdapter):
     """Hook that signs smolagents tool call events.
 
     Wraps smolagents Tool instances to sign ``tool:start``, ``tool:end``,
-    and ``tool:error`` governance events on every tool invocation. All
-    signing is fail-open - governance failures are logged but never
-    interrupt tool or agent execution.
+    and ``tool:error`` governance events on every tool invocation.
+    Signing is fail-open; a detector that blocks raises, and so does a call
+    whose text cannot be signed, before the tool runs.
 
     Args:
         api_key: Optional API key override (uses ``asqav.init()`` default).
@@ -68,6 +70,8 @@ class AsqavSmolagentsHook(AsqavAdapter):
                     "tool:start",
                     {"tool": tool_name, "input": input_preview},
                 )
+            except (DetectorBlockedError, UnsignableTextError):
+                raise
             except Exception as exc:
                 logger.warning("asqav tool:start signing failed (fail-open): %s", exc)
 
@@ -84,6 +88,8 @@ class AsqavSmolagentsHook(AsqavAdapter):
                         },
                         result=str(exc),
                     )
+                except DetectorBlockedError:
+                    raise
                 except Exception as sign_exc:
                     logger.warning(
                         "asqav tool:error signing failed (fail-open): %s", sign_exc
@@ -100,6 +106,8 @@ class AsqavSmolagentsHook(AsqavAdapter):
                     },
                     result=result,
                 )
+            except DetectorBlockedError:
+                raise
             except Exception as exc:
                 logger.warning("asqav tool:end signing failed (fail-open): %s", exc)
 

@@ -66,19 +66,26 @@ export class ActaAdapter extends FormatAdapter {
     keyProvider: KeyProvider,
   ): readonly [Uint8Array | null, string] {
     const kid = (asRecord(doc.signature).kid as string) ?? "";
-    const jwkKeys = ((keyProvider?.keys as Array<Record<string, unknown>>) ?? []);
+    const keys = keyProvider?.keys;
+    const jwkKeys = Array.isArray(keys) ? keys.map(asRecord) : [];
     for (const jwk of jwkKeys) {
       if (jwk.kid !== kid) continue;
       if (jwk.kty !== "OKP" || jwk.crv !== "Ed25519") {
         return [null, `kid '${kid}' is not an OKP/Ed25519 JWK`];
       }
-      const raw = b64decode((jwk.x as string) ?? "");
+      const raw = b64decode(typeof jwk.x === "string" ? jwk.x : "");
       if (raw.length !== 32) {
         return [null, `kid '${kid}' Ed25519 key is ${raw.length} bytes, expected 32`];
       }
       return [raw, `resolved kid ${kid} from ACTA JWK Set`];
     }
     return [null, `kid '${kid}' not in ACTA JWK Set`];
+  }
+
+  unsignedMembers(doc: Record<string, unknown>): string[] {
+    const checked = ["alg", "kid", "sig"];
+    const top = Object.keys(doc).filter((k) => k !== "payload" && k !== "signature");
+    return [...top, ...Object.keys(asRecord(doc.signature)).filter((k) => !checked.includes(k)).map((k) => `signature.${k}`)];
   }
 
   signingInput(doc: Record<string, unknown>): Uint8Array {

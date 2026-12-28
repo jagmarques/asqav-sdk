@@ -16,6 +16,7 @@ import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 from typing import Any, Callable
 
 import pytest
@@ -257,6 +258,34 @@ def test_a_permit_signed_by_the_gated_agents_own_key_exits_zero(
     result, _platform = _gate(cast, tmp_path, make_receipt)
     assert result.returncode == 0, result.stderr
     assert "permit sig_741" in result.stderr
+
+
+def _renamed(member, value):
+    def make(body, cast):
+        receipt = _genuine_with_thumbprint(body, cast)
+        receipt["signature"][member] = value
+        return receipt
+    return make
+
+
+def test_a_changed_algorithm_name_blocks(cast, tmp_path) -> None:
+    result, _platform = _gate(cast, tmp_path, _renamed("alg", None))
+    assert result.returncode == 2, result.stderr
+    # NEGCTL: the same receipt with its real algorithm name does not block
+    result, _platform = _gate(cast, tmp_path, _genuine_with_thumbprint)
+    assert result.returncode == 0, result.stderr
+
+
+def test_the_reason_names_the_key_that_verified(cast, monkeypatch) -> None:
+    body = {"hash": "a" * 64, "invocation_ref": "ref-1"}
+    receipt = SimpleNamespace(**_renamed("kid", "key-invented")(body, cast))
+    monkeypatch.setattr(cli_hook, "_agent_key_set", lambda *_: ({"keys": [cast["gated"].row()]}, ""))
+    ok, reason = cli_hook._verify_returned_receipt(
+        receipt, 5, sent_hash=body["hash"], expected_agent_id=GATED_ID, expected_invocation_ref="ref-1"
+    )
+    assert (ok, reason) == (
+        True, f"signature verified against the published JWK Set (kid {cast['gated'].kid})"
+    )
 
 
 # Receipts that name the gated agent but verify against a key it does not own.

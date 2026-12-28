@@ -21,7 +21,7 @@ class AsqavComponent(AsqavAdapter):
     """Haystack pipeline component that signs data through Asqav governance.
 
     Signs each pipeline run with data length and metadata keys.
-    Signing failures are fail-open - data always flows through.
+    Signing failures are fail-open; a detector that blocks stops the data.
 
     Args:
         api_key: Optional API key override (uses asqav.init() default).
