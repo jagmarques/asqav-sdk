@@ -538,6 +538,29 @@ function requireField<T = unknown>(obj: object, key: string): T {
   return rec[key] as T;
 }
 
+function sessionString(data: object, key: string): string {
+  const value = requireField(data, key);
+  if (typeof value !== "string") throw wrongShape(`response field '${key}' is not a string`);
+  return value;
+}
+
+function sessionResponse(data: object, fallbackId?: string): SessionResponse {
+  const row = requireObject(data) as Record<string, unknown>;
+  const endedAt = row.ended_at;
+  if (endedAt !== undefined && endedAt !== null && typeof endedAt !== "string") {
+    throw wrongShape("response field 'ended_at' is not a string or null");
+  }
+  const sessionId = row.session_id === undefined && fallbackId !== undefined
+    ? fallbackId : sessionString(row, "session_id");
+  return {
+    sessionId: fallbackId ?? sessionId,
+    agentId: sessionString(row, "agent_id"),
+    status: sessionString(row, "status"),
+    startedAt: sessionString(row, "started_at"),
+    endedAt,
+  };
+}
+
 // === Public types ===
 
 export interface InitOptions {
@@ -990,7 +1013,7 @@ export interface SessionResponse {
   agentId: string;
   status: string;
   startedAt: string;
-  endedAt?: string;
+  endedAt?: string | null;
 }
 
 /** Detailed sub-checks beside `verified`; `validationLabel` is the main
@@ -1290,6 +1313,7 @@ async function requestWithConnection<T>(
   method: string,
   path: string,
   body?: unknown,
+  emptyResponse?: T,
 ): Promise<T> {
   ensureInitialized(connection);
 
@@ -1339,14 +1363,10 @@ async function requestWithConnection<T>(
     }
 
     if (response.status === 204) {
-      return undefined as T;
+      return emptyResponse as T;
     }
 
-    try {
-      return (await response.json()) as T;
-    } catch {
-      return undefined as T;
-    }
+    return responseJson<T>(response);
   }
 
   throw new APIError(`Request failed after ${MAX_ATTEMPTS} attempts`, 0);
@@ -2534,18 +2554,10 @@ export class Agent {
   }
 
   async startSession(): Promise<SessionResponse> {
-    const data = await requestWithConnection<{
-      session_id: string;
-      agent_id: string;
-      status: string;
-      started_at: string;
-    }>(this.#connection, "POST", "/sessions/", { agent_id: this.agentId });
-    const session = {
-      sessionId: requireField<string>(data, "session_id"),
-      agentId: requireField<string>(data, "agent_id"),
-      status: requireField<string>(data, "status"),
-      startedAt: requireField<string>(data, "started_at"),
-    };
+    const data = await requestWithConnection<object>(
+      this.#connection, "POST", "/sessions/", { agent_id: this.agentId },
+    );
+    const session = sessionResponse(data);
     this.sessionId = session.sessionId;
     return session;
   }
@@ -2555,20 +2567,12 @@ export class Agent {
       throw new AsqavError("No active session");
     }
     const sessionId = this.sessionId;
-    const data = await requestWithConnection<{
-      agent_id: string;
-      status: string;
-      started_at: string;
-      ended_at?: string;
-    }>(this.#connection, "PATCH", `/sessions/${sessionId}`, { status: options.status ?? "completed" });
+    const data = await requestWithConnection<object>(
+      this.#connection, "PATCH", `/sessions/${sessionId}`, { status: options.status ?? "completed" },
+    );
+    const session = sessionResponse(data, sessionId);
     this.sessionId = null;
-    return {
-      sessionId,
-      agentId: requireField<string>(data, "agent_id"),
-      status: requireField<string>(data, "status"),
-      startedAt: requireField<string>(data, "started_at"),
-      endedAt: data.ended_at,
-    };
+    return session;
   }
 
   async revoke(options: { reason?: string } = {}): Promise<void> {
@@ -3001,23 +3005,8 @@ export async function listSessions(
 
   const query = params.toString();
   const path = query ? `/sessions/?${query}` : "/sessions/";
-  const data = await request<
-    Array<{
-      session_id: string;
-      agent_id: string;
-      status: string;
-      started_at: string;
-      ended_at?: string;
-    }>
-  >("GET", path);
-
-  return requireList(data ?? []).map((s) => ({
-    sessionId: requireField<string>(s, "session_id"),
-    agentId: requireField<string>(s, "agent_id"),
-    status: requireField<string>(s, "status"),
-    startedAt: requireField<string>(s, "started_at"),
-    endedAt: s.ended_at,
-  }));
+  const data = await requestWithConnection<object[]>(config, "GET", path, undefined, []);
+  return requireList(data).map((row) => sessionResponse(row));
 }
 
 export async function exportAuditJson(

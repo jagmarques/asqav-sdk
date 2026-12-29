@@ -16,6 +16,7 @@ import {
   listRejectedAttempts,
   listSessions,
   postAppliedAttestation,
+  request,
   verify,
   verifySignature,
 } from "../src/index.js";
@@ -126,7 +127,7 @@ describe("answers of the server that are not what the client expects", () => {
     expect(raw).toEqual([]);
   });
 
-  it.each(calls.filter(([name]) => name !== "listSessions"))("%s refuses a body that is not JSON", async (_name, _body, run) => {
+  it.each(calls)("%s refuses a body that is not JSON", async (_name, _body, run) => {
     answer("<html>gateway</html>");
     expect(await outcome(run)).toBeInstanceOf(AsqavResponseError);
   });
@@ -271,4 +272,119 @@ describe("answers of the server that are not what the client expects", () => {
       rmSync(dir, { recursive: true });
     }
   });
+});
+
+describe("session responses", () => {
+  it("keeps the requested session id when ending a session", async () => {
+    const one = agent();
+    answer(JSON.stringify(sessionBody));
+    await one.startSession();
+    answer(JSON.stringify({ ...sessionBody, session_id: "different" }));
+    await expect(one.endSession()).resolves.toMatchObject({ sessionId: "ses_1" });
+  });
+
+  const calls: Array<[string, () => Promise<unknown>]> = [
+    ["listSessions", () => listSessions()],
+    ["startSession", () => agent().startSession()],
+    ["request", () => request("GET", "/sessions/")],
+  ];
+
+  it.each(calls)("%s refuses a body that is not JSON", async (_name, run) => {
+    answer("<html>gateway</html>");
+    await expect(run()).rejects.toBeInstanceOf(AsqavResponseError);
+  });
+
+  it("NEGCTL never converts a malformed session response into an empty list", async () => {
+    for (const text of ["<html>gateway</html>", "[{", "null"]) {
+      answer(text);
+      await expect(listSessions()).rejects.toBeInstanceOf(AsqavResponseError);
+    }
+    answer("[]");
+    await expect(listSessions()).resolves.toEqual([]);
+  });
+
+  const malformed = [null, undefined, {}, true, 1, "sessions", [null], [sessionBody, {}]];
+  it.each(malformed.map((body) => ({ body })))(
+    "listSessions refuses the malformed list %j", async ({ body }) => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValue({
+        status: 200, json: async () => body,
+      } as Response);
+      await expect(listSessions()).rejects.toBeInstanceOf(AsqavResponseError);
+    },
+  );
+
+  it.each(["[]", "204"])("listSessions accepts the empty response %s", async (body) => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      body === "204" ? new Response(null, { status: 204 }) : Response.json([]));
+    await expect(listSessions()).resolves.toEqual([]);
+  });
+
+  const sessionChanges: Record<string, unknown>[] = [
+    ...["session_id", "agent_id", "status", "started_at"].flatMap((key) =>
+      [null, undefined, 1, false, {}, []].map((value) => ({ [key]: value }))),
+    ...[1, false, {}, []].map((ended_at) => ({ ended_at })),
+  ];
+
+  it.each(sessionChanges)("session start and list refuse wrong fields %j", async (change) => {
+    const one = agent();
+    const body = { ...sessionBody, ...change };
+    answer(JSON.stringify(body));
+    await expect(one.startSession()).rejects.toBeInstanceOf(AsqavResponseError);
+    await expect(one.endSession()).rejects.toThrow("No active session");
+    answer(JSON.stringify([body]));
+    await expect(listSessions()).rejects.toBeInstanceOf(AsqavResponseError);
+  });
+
+  it.each(sessionChanges.filter((change) => change.session_id !== undefined
+    || !Object.hasOwn(change, "session_id")))(
+    "a malformed end %j keeps the session available for retry", async (change) => {
+      const one = agent();
+      answer(JSON.stringify(sessionBody));
+      await one.startSession();
+      answer(JSON.stringify({ ...sessionBody, ...change }));
+      await expect(one.endSession()).rejects.toBeInstanceOf(AsqavResponseError);
+      answer(JSON.stringify({ ...sessionBody, status: "completed", session_id: undefined, ended_at: null }));
+      await expect(one.endSession()).resolves.toMatchObject({ sessionId: "ses_1", endedAt: null });
+      expect(vi.mocked(fetch).mock.calls.at(-1)).toMatchObject([
+        "http://stub.invalid/api/v1/sessions/ses_1", { method: "PATCH", body: '{"status":"completed"}' },
+      ]);
+      await expect(one.endSession()).rejects.toThrow("No active session");
+    },
+  );
+
+  it.each(["<html>gateway</html>", "null", "undefined"])(
+    "a malformed end body %s preserves the active session", async (body) => {
+      const one = agent();
+      answer(JSON.stringify(sessionBody));
+      await one.startSession();
+      answer(body);
+      await expect(one.endSession()).rejects.toBeInstanceOf(AsqavResponseError);
+      answer(JSON.stringify({ ...sessionBody, session_id: undefined, ended_at: null }));
+      await expect(one.endSession()).resolves.toMatchObject({ sessionId: "ses_1" });
+    },
+  );
+
+  it("a malformed second start preserves the first session", async () => {
+    const one = agent();
+    answer(JSON.stringify(sessionBody));
+    await one.startSession();
+    answer(JSON.stringify({ ...sessionBody, session_id: "ses_2", started_at: false }));
+    await expect(one.startSession()).rejects.toBeInstanceOf(AsqavResponseError);
+    answer(JSON.stringify({ ...sessionBody, session_id: undefined }));
+    await expect(one.endSession()).resolves.toMatchObject({ sessionId: "ses_1" });
+    expect(vi.mocked(fetch).mock.calls.at(-1)?.[0]).toBe("http://stub.invalid/api/v1/sessions/ses_1");
+  });
+
+  it.each([undefined, null, "2026-01-01T01:00:00Z"])(
+    "sessions accept the ended_at value %j", async (ended_at) => {
+      const one = agent();
+      answer(JSON.stringify({ ...sessionBody, ended_at }));
+      await expect(one.startSession()).resolves.toMatchObject({ sessionId: "ses_1", endedAt: ended_at });
+      await expect(listSessions()).rejects.toBeInstanceOf(AsqavResponseError);
+      answer(JSON.stringify([{ ...sessionBody, ended_at }]));
+      await expect(listSessions()).resolves.toMatchObject([{ endedAt: ended_at }]);
+      answer(JSON.stringify({ ...sessionBody, ended_at, session_id: undefined }));
+      await expect(one.endSession()).resolves.toMatchObject({ sessionId: "ses_1", endedAt: ended_at });
+    },
+  );
 });

@@ -1,7 +1,7 @@
 import { createHash, createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  Agent, AuthenticationError, DetectorBlockedError, _resetForTests, clearDetectors,
+  Agent, AsqavResponseError, AuthenticationError, DetectorBlockedError, _resetForTests, clearDetectors,
   clearHooks, govern, init, registerBefore, registerDetector, request,
   type InitOptions,
 } from "../src/index.js";
@@ -250,7 +250,7 @@ it.each([undefined, "fixture suspension"])("preserves suspended-agent preflight:
     expect(new Headers(options?.headers).get("x-api-key")).toBe(tenants.A.apiKey);
     expect(String(input)).toMatch(/^https:\/\/tenant-a\.invalid\//);
     return String(input).endsWith("/status")
-      ? Response.json({ suspended: true, suspended_reason: reason }) : Response.json([]);
+      ? Response.json({ revoked: false, suspended: true, suspended_reason: reason }) : Response.json([]);
   });
   const result = await agent.preflight("api:call");
   expect(result).toMatchObject({ cleared: false, agentActive: false, checksComplete: true });
@@ -289,5 +289,5 @@ it("preserves non-JSON error details and empty successful responses", async () =
   vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 204 }));
   await expect(agent.revoke()).resolves.toBeUndefined();
   vi.mocked(fetch).mockResolvedValueOnce(new Response("not-json", { status: 200 }));
-  await expect(request("GET", "/fixture")).resolves.toBeUndefined();
+  await expect(request("GET", "/fixture")).rejects.toBeInstanceOf(AsqavResponseError);
 });
