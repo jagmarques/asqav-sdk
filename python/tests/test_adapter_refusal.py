@@ -16,7 +16,6 @@ from asqav import _sdk_constants, client
 from asqav.client import APIError, AsqavConnectionError
 from asqav.extras._base import AsqavAdapter
 
-
 SPEC_REFUSALS = (400, 403, 412)
 HTTP_ERRORS = range(400, 600)
 
