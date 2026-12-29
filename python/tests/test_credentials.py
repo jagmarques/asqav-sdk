@@ -20,17 +20,6 @@ from asqav.cli import app  # noqa: E402
 runner = CliRunner()
 
 
-    # Use the default ~/.asqav path under a temp HOME (drop the env override).
-@pytest.fixture
-def home(tmp_path, monkeypatch):
-    monkeypatch.delenv("ASQAV_CREDENTIALS_PATH", raising=False)
-    monkeypatch.delenv("ASQAV_API_KEY", raising=False)
-    monkeypatch.delenv("ASQAV_API_BASE", raising=False)
-    monkeypatch.delenv("ASQAV_API_URL", raising=False)
-    monkeypatch.setenv("HOME", str(tmp_path))
-    return tmp_path
-
-
 # === credentials module ===
 
 
