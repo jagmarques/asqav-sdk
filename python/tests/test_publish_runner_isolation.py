@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import yaml
@@ -142,3 +143,47 @@ def test_yaml_extension_workflows_are_checked(tmp_path: Path) -> None:
     assert sorted(found) == ["a.yml", "b.yaml"]
     assert found["a.yml"] == []
     assert found["b.yaml"]
+
+
+def _job_problems(job: dict) -> list[str]:
+    problems = []
+    timeout = job.get("timeout-minutes")
+    if type(timeout) is not int or timeout <= 0:
+        problems.append("missing or invalid timeout")
+    for step in [job, *job.get("steps", [])]:
+        if "uses" in step and not re.fullmatch(r"[^@]+@[0-9a-f]{40}", step["uses"]):
+            problems.append(f"mutable action: {step['uses']}")
+    return problems
+
+
+def _workflow_problems(doc: dict) -> list[str]:
+    problems = [error for job in doc["jobs"].values() for error in _job_problems(job)]
+    policy = doc.get("concurrency") or {}
+    group = policy.get("group", "")
+    if "github.workflow" not in group or "github.ref" not in group:
+        problems.append("missing workflow or ref grouping")
+    if policy.get("cancel-in-progress") != "${{ github.event_name == 'pull_request' }}":
+        problems.append("unsafe cancellation")
+    triggers = _triggers(doc)
+    if "push" in triggers and not _tag_only_push(triggers["push"]):
+        if "github.event_name == 'pull_request' && github.ref || github.run_id" not in group:
+            problems.append("push runs share a pending slot")
+    return problems
+
+
+def test_NEGCTL_workflow_pins_timeouts_and_concurrency() -> None:
+    docs = {p.name: yaml.safe_load(p.read_text()) for p in _workflow_files(WORKFLOWS)}
+    ci = docs["ci.yml"]
+    planted = {"steps": [{"uses": "actions/checkout@v4"}]}
+    assert _job_problems(planted) == [
+        "missing or invalid timeout",
+        "mutable action: actions/checkout@v4",
+    ]
+    shared = dict(ci.get("concurrency", {}), group="${{ github.workflow }}-${{ github.ref }}")
+    assert "push runs share a pending slot" in _workflow_problems(dict(ci, concurrency=shared))
+    assert "missing workflow or ref grouping" in _workflow_problems(dict(ci, concurrency={}))
+    failures = {name: errors for name, doc in docs.items() if (errors := _workflow_problems(doc))}
+    assert failures == {}
+    steps = ci["jobs"]["changes"]["steps"]
+    filters = next(step["with"]["filters"] for step in steps if step.get("id") == "filter")
+    assert ".github/workflows/**" in yaml.safe_load(filters)["python"]
