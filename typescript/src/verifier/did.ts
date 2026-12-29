@@ -148,10 +148,8 @@ function rawFromVerificationMethod(vm: unknown): Uint8Array | null {
   return null;
 }
 
-/**
- * Walk an injected DID document: only assertionMethod-authorized methods
- * sign, and a DID URL with a fragment must also match their id.
- */
+/** Walk an injected DID document: only assertionMethod-authorized methods
+ * sign, and a DID URL with a fragment must also match their id */
 function keyFromDidDocument(
   didDoc: Record<string, unknown>,
   didUrl: string,

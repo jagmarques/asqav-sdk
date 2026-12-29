@@ -31,16 +31,35 @@ def test_integer_literal_limit_tracks_canonical_bound(bound):
 
 
 @pytest.mark.parametrize("sign", [-1, 1])
-def test_canonical_integer_signed_boundaries(sign):
+def test_canonical_integer_limits(sign):
     bound = strict_json.MAX_CANONICAL_INTEGER
     assert strict_json.loads(str(sign * bound)) == sign * bound
     with pytest.raises(strict_json.UnsafeIntegerError):
         strict_json.loads(str(sign * (bound + 1)))
-    overlong = str(sign * bound) + "00"
+    with pytest.raises(strict_json.ProfileIntegerError):
+        strict_json.loads_profile(str(sign * bound))
+    limit = len(str(-bound))
+    overlong = str(sign * bound).ljust(limit + 1, "0")
     with pytest.raises(strict_json.UnsafeIntegerError) as error:
         strict_json.loads(overlong)
     assert overlong not in str(error.value)
-    assert "..." in str(error.value)
+    assert overlong[:limit] + "..." in str(error.value)
+    padded = ("-" if sign < 0 else "") + "0" * 5000 + str(bound)
+    assert strict_json.reject_unsafe_integer(padded) == sign * bound
+    misplaced = "0" * 24 + ("-" if sign < 0 else "+") + "1"
+    with pytest.raises(ValueError, match="invalid"):
+        strict_json.reject_unsafe_integer(misplaced)
+
+
+@pytest.mark.parametrize("load", [strict_json.loads, strict_json.loads_profile])
+@pytest.mark.parametrize("prefix", ["", "-"])
+def test_NEGCTL_overlong_integer_raises_bounded_typed_error(load, prefix):
+    literal = prefix + "9" * 5000
+    with pytest.raises(ValueError) as error:
+        load(literal)
+    assert isinstance(error.value, strict_json.UnsafeIntegerError)
+    assert "outside the canonical integer range" in str(error.value)
+    assert literal not in str(error.value)
 
 
     # A duplicated member name at the top level raises the terminal error.

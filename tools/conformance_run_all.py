@@ -24,6 +24,12 @@ sys.path.insert(1, str(Path(__file__).resolve().parent.parent / "verifier" / "co
 from asqav import strict_json
 from asqav.verifier import verify_receipt as standalone
 from asqav.verifier.oracle import runner
+from asqav.verifier.oracle.adapters import aerf
+from asqav.verifier.oracle.core import (
+    VERDICT_UNVERIFIED,
+    VERDICT_VERIFIED,
+    VERDICT_VERIFIED_KEYED,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 CORPUS = ROOT / "verifier" / "conformance-vectors"
@@ -37,11 +43,11 @@ KID = "asqav-run-all-key"
 HEX = "0123456789abcdef"
 ALNUM = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz123456789"
 CHUNK = 2000
-#: Seconds one Node call may take for one chunk before the run is not measured.
+#: Seconds one Node call may take for one chunk before the run is not measured
 NODE_TIMEOUT = 600
 
-#: What a verifier may say about a record it found nothing wrong with.
-ACCEPTED = frozenset({"verified", "verified_keyed", "unanchored"})
+#: What a verifier may say about a record it found nothing wrong with
+ACCEPTED = frozenset({VERDICT_VERIFIED, VERDICT_VERIFIED_KEYED, "unanchored"})
 LEGEND = (
     "unanchored = the signature and the other checks passed but no time anchor is proven; "
     "that verifier does not call the record verified",
@@ -57,20 +63,19 @@ SCOPE = (
 )
 EXIT_CODES = "Exit: 0 no gap and nothing accepted, 1 a gap or a finding, 2 not measured."
 
-#: Corpus kinds: name -> (vector, format, signature path, unsigned members).
+#: Corpus kinds: name -> (vector, format, signature path, unsigned members)
 CORPUS_KINDS = {
     "asqav ML-DSA-65": ("asqav-06-mldsa65-payload-prod", "asqav-native", ("signature", "sig"), None),
     "asqav flat hash mode": ("asqav-10-hash-mode-multikey", "asqav-native", ("signature_b64",), None),
     "acta": ("acta-01-genesis", "acta", ("signature", "sig"), None),
-    "aerf": ("aerf-01-genesis", "aerf", ("signature",),
-             ("signature", "timestamp", "parent_signature", "parent_key_id", "log_inclusion_proof")),
+    "aerf": ("aerf-01-genesis", "aerf", ("signature",), aerf._STRIP),
     "agentreceipts": ("agentreceipts-01-didkey-genesis", "agentreceipts", ("proof", "proofValue"), ("proof",)),
     "authproof": ("authproof-01-genesis-real-sdk", "authproof", ("signature",), ("signature",)),
     "pipelock-evidence-v2": ("pipelock-ev2-01-proxy-decision", "pipelock-evidence-v2",
                              ("signature", "signature"), ("signature",)),
     "w3c-vc": ("w3c-vc-01-didweb-happy-path", "w3c-vc", ("proof", "proofValue"), ("proof",)),
 }
-#: Kinds whose signature also covers the proof members beside proofValue.
+#: Kinds whose signature also covers the proof members beside proofValue
 SIGNED_PROOF = ("w3c-vc",)
 
 
@@ -101,7 +106,7 @@ def mint(receipt_type: str) -> Kind:
 
     saved = sys.dont_write_bytecode
     try:
-        # The corpus lock counts every file in that folder, bytecode too.
+        # The corpus lock counts every file in that folder, bytecode too
         sys.dont_write_bytecode = True
         from gen_article_50_vectors import ISSUER
     finally:
@@ -201,7 +206,7 @@ def _changed_leaf(rng: random.Random, value: Any) -> Any:
 
 
 def _changed_signature(rng: random.Random, text: str) -> str:
-    # Skip a possible prefix and the trailing padding bits.
+    # Skip a possible prefix and the trailing padding bits
     body = text.split(":")[-1]
     alphabet = HEX if set(body) <= set(HEX) else ALNUM
     return _other_char(rng, text, rng.randrange(10, len(text) - 3), alphabet)
@@ -261,9 +266,9 @@ def _python_verdicts(verify: Callable[[dict], str], texts: list[str]) -> list[st
 
 def _word(verdict: str, axes: list) -> str:
     """Keep "unverified" only when a check failed; a skip refuses nothing."""
-    # Expiry never folds the verdict in any of the verifiers.
+    # Expiry never folds the verdict in any of the verifiers
     still_open = {(name, state) for name, state in axes if state != "PASS" and name != "expiry"}
-    if verdict != "unverified" or any(state == "FAIL" for _, state in still_open):
+    if verdict != VERDICT_UNVERIFIED or any(state == "FAIL" for _, state in still_open):
         return verdict
     if ("signature", "SKIPPED") in still_open:
         return "no-key"
@@ -355,7 +360,7 @@ def run(kinds: list[Kind], mutations: int, seed: int) -> list[dict]:
         genuine = [json.dumps(kind.receipt, ensure_ascii=False)]
         for name, verify in VERIFIERS.items():
             kind.verdicts[name] = verify(genuine, kind.keys)[0]
-        # Refusing a changed record counts only after accepting the genuine one.
+        # Refusing a changed record counts only after accepting the genuine one
         able = [n for n, v in kind.verdicts.items() if is_accepted(v)]
         kind.checked = dict.fromkeys(able, 0)
         kind.accepted = dict.fromkeys(able, 0)
@@ -372,7 +377,7 @@ def run(kinds: list[Kind], mutations: int, seed: int) -> list[dict]:
                 for text, verdict in zip(texts, verdicts):
                     if verdict == "no-key":
                         kind.no_key[name] += 1
-                    elif verdict != "unverified":
+                    elif verdict != VERDICT_UNVERIFIED:
                         kind.accepted[name] += is_accepted(verdict)
                         findings.append({"kind": kind.name, "verifier": name,
                                          "verdict": verdict, "receipt": text})
@@ -385,7 +390,7 @@ def summary(kinds: list[Kind], findings: list[dict]) -> dict:
     return {
         "kinds": len(kinds),
         "kinds_without_gap": sum(all(map(is_accepted, k.verdicts.values())) for k in kinds),
-        "kinds_verified_everywhere": sum(set(k.verdicts.values()) == {"verified"} for k in kinds),
+        "kinds_verified_everywhere": sum(set(k.verdicts.values()) == {VERDICT_VERIFIED} for k in kinds),
         "cells": len(kinds) * len(VERIFIERS),
         "gaps": gaps,
         "changed_records_per_kind": {k.name: max(k.checked.values(), default=0) for k in kinds},
@@ -436,12 +441,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--seed", type=int, default=0, help="same seed, same changed records")
     parser.add_argument("--json", action="store_true", help="print the numbers as JSON")
     args = parser.parse_args(argv)
-    missing = missing_tools()
-    if missing:
-        print("not measured, missing: " + "; ".join(missing), file=sys.stderr)
-        return 2
-    started = time.monotonic()
     try:
+        missing = missing_tools()
+        if missing:
+            print("not measured, missing: " + "; ".join(missing), file=sys.stderr)
+            return 2
+        started = time.monotonic()
         kinds = load_kinds(args.kinds)
         if args.mutations < len(kinds):
             raise ValueError(f"--mutations {args.mutations} leaves some of {len(kinds)} kinds untried")

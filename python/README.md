@@ -199,7 +199,7 @@ asqav agents list | create | revoke
 asqav replay-verify <agent_id> <session_id> [--strict]
 asqav audit-pack export --start ISO --end ISO --output-file bundle.json
 asqav payloads erase <signature_id>          # right-to-erasure
-asqav wrap --local --out calls.json -- COMMAND   # sign an MCP server's tool calls
+asqav wrap --local --out calls.json -- COMMAND   # sign MCP tool calls
 ```
 
 Full command reference: [asqav.com/docs/cli](https://asqav.com/docs/cli).

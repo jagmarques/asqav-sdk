@@ -31,6 +31,7 @@ from asqav import strict_json
 from asqav.client import _transport
 from asqav.verifier import pack_verify, vc_export, verify_receipt
 from asqav.verifier.oracle import runner
+from asqav.verifier.oracle.adapters import aerf, w3c_vc
 
 ROOT = Path(__file__).resolve().parents[2]
 VECTORS = ROOT / "verifier" / "conformance-vectors"
@@ -363,9 +364,9 @@ def _vector_inputs() -> list[tuple[str, str, tuple]]:
     return out
 
 
-#: Outer members that no signature of the format covers.
+#: Outer members that no signature of the format covers
 UNSIGNED = {
-    "aerf": {"signature", "timestamp", "parent_signature", "parent_key_id", "log_inclusion_proof"},
+    "aerf": aerf._STRIP,
     "agentreceipts": {"proof"},
     "authproof": {"signature"},
     "pipelock-evidence-v2": {"signature"},
@@ -378,7 +379,11 @@ def _signed_part(fmt: str, doc: Any) -> Any:
     if not isinstance(doc, dict):
         return doc
     if fmt in UNSIGNED:
-        return {k: v for k, v in doc.items() if k not in UNSIGNED[fmt]}
+        signed = {k: v for k, v in doc.items() if k not in UNSIGNED[fmt]}
+        if fmt == "w3c-vc":
+            # The proof members beside proofValue are signed too
+            signed["proof"] = w3c_vc._proof_options(doc)
+        return signed
     if isinstance(doc.get("payload"), dict):
         return doc["payload"]
     flat = {name: doc.get(name) for name in verify_receipt.flat_signed_names(doc)}
@@ -452,14 +457,14 @@ class ReceiptFiles(Target):
             ):
                 code = verify_receipt.main()
         if code == 0:
-            for slot, raw in enumerate(case["files"]):
-                source = next(i for n, i in self.rows if n == case["vector"])[0 if slot == 0 else 3]
-                try:
-                    same = _signed_part(json.loads(raw)) == _signed_part(source)
-                except ValueError as exc:
-                    raise Finding("exit code 0 for a file that is not JSON") from exc
-                if slot == 0 and not same:
-                    raise Finding(f"exit code 0 for a changed receipt: {case['vector']}")
+            try:
+                receipt, _jwks = [json.loads(raw) for raw in case["files"]]
+            except ValueError as exc:
+                raise Finding("exit code 0 for a file that is not JSON") from exc
+            source = next(i for n, i in self.rows if n == case["vector"])[0]
+            fmt = "asqav-native"
+            if _signed_part(fmt, receipt) != _signed_part(fmt, source):
+                raise Finding(f"exit code 0 for a changed receipt: {case['vector']}")
         return f"exit {code}"
 
 
@@ -518,11 +523,19 @@ def no_network() -> Any:
         yield
 
 
+def _keep_smallest(kept: dict, key: str, case: Any) -> None:
+    size = len(repr(case))
+    if key not in kept or size < kept[key][0]:
+        kept[key] = (size, key, case)
+
+
 @no_network()
 def fuzz(name: str, seed: int, *, runs: int | None = None, seconds: float | None = None) -> dict:
     """Run one target; keep the smallest input per exception and place."""
+    # Slow inputs are telemetry, since runner load alone can cause them
     target, rng = TARGETS[name](), random.Random(f"{name}-{seed}")
     findings: dict[str, tuple[int, str, Any]] = {}
+    slow: dict[str, tuple[int, str, Any]] = {}
     outcomes: dict[str, int] = {}
     began, count = time.monotonic(), 0
     while (runs is None or count < runs) and (
@@ -540,14 +553,13 @@ def fuzz(name: str, seed: int, *, runs: int | None = None, seconds: float | None
         except (Exception, SystemExit) as exc:
             detail = str(exc) if isinstance(exc, Finding) else _where(exc)
             outcome = key = f"{type(exc).__name__} {detail}"
-        if time.monotonic() - start > SLOW_SECONDS:
-            key = f"slow {outcome}"
+        late = time.monotonic() - start > SLOW_SECONDS
         target.learn(case, outcome)
         outcomes[outcome] = outcomes.get(outcome, 0) + 1
         if key:
-            size = len(repr(case))
-            if key not in findings or size < findings[key][0]:
-                findings[key] = (size, key, case)
+            _keep_smallest(findings, key, case)
+        if late:
+            _keep_smallest(slow, f"slow {outcome}", case)
     return {
         "target": name,
         "seed": seed,
@@ -555,6 +567,7 @@ def fuzz(name: str, seed: int, *, runs: int | None = None, seconds: float | None
         "seconds": round(time.monotonic() - began, 1),
         "outcomes": outcomes,
         "findings": findings,
+        "slow": slow,
     }
 
 
@@ -570,7 +583,7 @@ def main() -> int:
         result = fuzz(name, args.seed, seconds=args.seconds)
         summary = (
             f"{name}: seed {args.seed}, {result['runs']} runs, {result['seconds']} s, "
-            f"{len(result['findings'])} findings"
+            f"{len(result['findings'])} findings, {len(result['slow'])} slow"
         )
         print(summary, flush=True)
         if args.out:
@@ -582,13 +595,14 @@ def main() -> int:
                 ),
                 encoding="utf-8",
             )
-        for index, (size, key, case) in enumerate(result["findings"].values()):
+        kept = [*result["findings"].values(), *result["slow"].values()]
+        for index, (size, key, case) in enumerate(kept):
             print(f"  {size:>8} {key}")
             if args.out:
                 (args.out / f"{name}-{args.seed}-{index}.txt").write_text(
                     f"{key}\n{case!r}\n", encoding="utf-8", errors="backslashreplace"
                 )
-        bad += len(result["findings"])
+        bad += len(kept)
     return 1 if bad else 0
 
 

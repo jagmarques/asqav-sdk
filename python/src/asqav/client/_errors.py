@@ -118,7 +118,7 @@ def _validation_list_text(items: list[Any]) -> str:
     ) or str(items)
 
 
-    # Field name of a validation entry; "?" when the location names none.
+    # Field name of a validation entry; "?" when the location names none
 def _location_name(loc: Any) -> Any:
     return loc[-1] if isinstance(loc, list) and loc else "?"
 

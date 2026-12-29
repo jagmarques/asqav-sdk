@@ -106,7 +106,7 @@ def _raw_from_verification_method(vm: object) -> bytes | None:
 
 
     # Walk an injected DID document: only assertionMethod-authorized methods
-    # sign, and a DID URL with a fragment must also match their id.
+    # sign, and a DID URL with a fragment must also match their id
 def _key_from_did_document(did_doc: dict, did_url: str) -> tuple[bytes | None, str]:
     methods = did_doc.get("verificationMethod")
     methods = [vm for vm in methods if isinstance(vm, dict)] if isinstance(methods, list) else []

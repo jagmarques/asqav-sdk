@@ -28,7 +28,7 @@ __all__ = [
 #: One above Number.isSafeInteger; vector `number_2_to_53` pins 2**53.
 MAX_CANONICAL_INTEGER = 2**53
 
-#: Digits and sign of the longest integer literal inside that range.
+#: Digits and sign of the longest integer literal inside that range
 _MAX_INTEGER_LITERAL = len(str(-MAX_CANONICAL_INTEGER))
 
 #: Largest integer magnitude the Asqav profile admits: draft Section 4 ends the
@@ -77,18 +77,25 @@ def reject_duplicate_members(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 
     # parse_int: refuse an integer literal with no exact double (finding 8).
 def reject_unsafe_integer(literal: str) -> int:
-    # int() raises a plain ValueError above sys.get_int_max_str_digits.
+    # Normalize padded direct calls before applying the JSON length limit
+    if len(literal) > _MAX_INTEGER_LITERAL:
+        sign = literal[:1] if literal.startswith(("-", "+")) else ""
+        digits = literal[len(sign):].lstrip("0") or "0"
+        if not digits.isdecimal():
+            raise ValueError("invalid integer literal")
+        literal = sign + digits
     too_long = len(literal) > _MAX_INTEGER_LITERAL
-    if too_long or abs(int(literal)) > MAX_CANONICAL_INTEGER:
+    value = None if too_long else int(literal)
+    if value is None or abs(value) > MAX_CANONICAL_INTEGER:
         shown = f"{literal[:_MAX_INTEGER_LITERAL]}..." if too_long else literal
         raise UnsafeIntegerError(
             f"integer outside the canonical integer range +/-2**53: {shown}; serialise it "
             "as a JSON string or an integer-rational pair"
         )
-    return int(literal)
+    return value
 
 
-    # json.loads whose nesting limit is a decode error, like any malformed text.
+    # json.loads whose nesting limit is a decode error, like any malformed text
 def _loads_bounded(text: str | bytes, **kwargs: Any) -> Any:
     try:
         return json.loads(text, **kwargs)

@@ -15,6 +15,13 @@ from types import SimpleNamespace
 
 import pytest
 
+from asqav.client._sign_checks import (
+    _CODE_AUTHORSHIP_RECEIPT_TYPE,
+    _RISK_ACCEPTANCE_RECEIPT_TYPE,
+)
+from asqav.verifier.oracle import core
+from asqav.verifier.oracle.adapters import aerf
+
 _ROOT = Path(__file__).resolve().parents[2]
 _TOOL = _ROOT / "tools" / "conformance_run_all.py"
 _DOCS = _ROOT / "docs" / "offline-verification.md"
@@ -29,16 +36,16 @@ KIND_NAMES = (
     "protectmcp:restraint",
     "protectmcp:lifecycle",
     "protectmcp:lifecycle:configuration_change",
-    "protectmcp:lifecycle:risk_acceptance",
+    _RISK_ACCEPTANCE_RECEIPT_TYPE,
     RULING,
-    "protectmcp:lifecycle:code_authorship",
+    _CODE_AUTHORSHIP_RECEIPT_TYPE,
     "protectmcp:observation",
     "protectmcp:observation:result_bound",
     "asqav ML-DSA-65",
     "asqav flat hash mode",
     *FOREIGN,
 )
-#: Open gaps. A test below holds each one, so a closed one must leave this list.
+#: Open gaps. A test below holds each one, so a closed one must leave this list
 KNOWN_GAPS = (
     (RULING, "python-standalone"),
     (RULING, "python-oracle"),
@@ -100,7 +107,7 @@ def test_every_registered_type_and_corpus_format_is_a_kind() -> None:
 
 @pytest.mark.parametrize(("kind", "verifier"), [c for c in CELLS if c not in KNOWN_GAPS])
 def test_verifier_accepts_a_genuine_receipt_of_the_kind(kind, verifier) -> None:
-    # The single-file verifier withholds "verified" until a time anchor is proven.
+    # The single-file verifier withholds "verified" until a time anchor holds
     want = "unanchored" if verifier == "python-standalone" else "verified"
     assert _answer(kind, verifier) == [want]
 
@@ -134,7 +141,7 @@ def test_no_changed_record_is_accepted(monkeypatch, verifier) -> None:
 
 
 def test_negctl_a_verifier_that_skips_the_signature_is_caught(monkeypatch, capsys) -> None:
-    # NEGCTL: the planted bad input must be refused by the code the other tests use
+    # NEGCTL: the planted bad input must be refused by the code other tests use
     tool = _load()
     _only(tool, monkeypatch, blind=lambda texts, keys: ["verified"] * len(texts))
     assert tool.main(["--mutations", "91", "--json"]) == 1
@@ -144,12 +151,12 @@ def test_negctl_a_verifier_that_skips_the_signature_is_caught(monkeypatch, capsy
 
 
 def test_negctl_minting_leaves_no_bytecode_in_the_corpus_folder(monkeypatch, tmp_path) -> None:
-    # NEGCTL: bytecode is switched on, and a copy stands in for the corpus folder
+    # NEGCTL: bytecode is on, and a copy stands in for the corpus folder
     tool = _load()
     name = "gen_article_50_vectors"
     shutil.copy(_CORPUS / f"{name}.py", tmp_path)
     monkeypatch.syspath_prepend(tmp_path)
-    # Set before the delete, so that the undo also drops the copy.
+    # Set before the delete, so that the undo also drops the copy
     monkeypatch.setitem(sys.modules, name, None)
     del sys.modules[name]
     monkeypatch.setattr(sys, "pycache_prefix", None)
@@ -396,3 +403,106 @@ def test_ci_runs_this_test_when_the_tool_or_its_inputs_change() -> None:
     for path in ("tools/conformance_run_all.py", "verifier/registry/**",
                  "verifier/conformance-vectors/**", "typescript/src/verifier/**"):
         assert f"- '{path}'" in python_filter, path
+
+
+# === the verdict words and signing boundary come from the verifier ===
+
+_WORDS = ("VERDICT_VERIFIED", "VERDICT_VERIFIED_KEYED", "VERDICT_UNVERIFIED")
+
+
+def _load_with_planted_words(monkeypatch):
+    for name in _WORDS:
+        monkeypatch.setattr(core, name, f"planted-{name}")
+    return _load()
+
+
+def test_negctl_accepted_words_come_from_the_oracle(monkeypatch) -> None:
+    tool = _load_with_planted_words(monkeypatch)
+    assert tool.is_accepted(core.VERDICT_VERIFIED)
+    assert tool.is_accepted(core.VERDICT_VERIFIED_KEYED)
+    assert not tool.is_accepted("never-heard-of")
+
+
+def test_negctl_only_the_oracle_refusal_word_is_split_by_axis(monkeypatch) -> None:
+    tool = _load_with_planted_words(monkeypatch)
+    refused = core.VERDICT_UNVERIFIED
+    assert tool._word(refused, [("signature", "FAIL")]) == refused
+    assert tool._word(refused, [("signature", "SKIPPED")]) == "no-key"
+    assert tool._word(refused, [("chain", "SKIPPED")]) == "unchecked"
+
+
+def test_negctl_a_run_excludes_the_oracle_refusal_word(monkeypatch) -> None:
+    tool = _load_with_planted_words(monkeypatch)
+    kind = tool.load_kinds("protectmcp:decision")[0]
+    genuine = json.dumps(kind.receipt, ensure_ascii=False)
+
+    def answer(word):
+        def verify(texts, _keys):
+            return [core.VERDICT_VERIFIED if t == genuine else word for t in texts]
+
+        return verify
+
+    refusing = answer(core.VERDICT_UNVERIFIED)
+    _only(tool, monkeypatch, refusing=refusing, skipping=answer("unchecked"))
+    findings = tool.run([kind], 1, seed=0)
+    assert [(f["verifier"], f["verdict"]) for f in findings] == [
+        ("skipping", "unchecked")
+    ]
+
+
+def _summary_of_kind_answering(monkeypatch, word):
+    tool = _load_with_planted_words(monkeypatch)
+    kind = tool.load_kinds("protectmcp:decision")[0]
+    said = getattr(core, word) if word else "unanchored"
+    kind.verdicts = dict.fromkeys(tool.VERIFIERS, said)
+    return tool.summary([kind], [])
+
+
+@pytest.mark.parametrize(
+    "word, everywhere",
+    [("VERDICT_VERIFIED", 1), ("VERDICT_VERIFIED_KEYED", 0)],
+)
+def test_negctl_summary_counts_the_oracle_verified_word(
+    monkeypatch, word, everywhere
+) -> None:
+    result = _summary_of_kind_answering(monkeypatch, word)
+    assert result["kinds_without_gap"] == 1
+    assert result["kinds_verified_everywhere"] == everywhere
+
+
+def test_summary_does_not_count_unanchored_as_verified(monkeypatch) -> None:
+    result = _summary_of_kind_answering(monkeypatch, None)
+    assert result["kinds_without_gap"] == 1
+    assert result["kinds_verified_everywhere"] == 0
+
+
+def test_negctl_aerf_mutations_follow_the_adapter_projection(monkeypatch) -> None:
+    monkeypatch.setattr(aerf, "_STRIP", (*aerf._STRIP, "action"))
+    tool = _load()
+    kind = tool.load_kinds("aerf")[0]
+    members = {path[0] for path in kind.signed_paths}
+    assert members == set(kind.receipt) - set(aerf._STRIP)
+    assert "action" not in members
+
+
+def test_aerf_signed_members_are_changed() -> None:
+    kind = _load().load_kinds("aerf")[0]
+    assert ("action",) in kind.signed_paths
+    assert ("signature",) not in kind.signed_paths
+
+
+def test_negctl_a_failing_tool_probe_is_not_measured(monkeypatch, capsys) -> None:
+    tool = _load()
+
+    def denied():
+        raise PermissionError("planted stat failure")
+
+    monkeypatch.setattr(tool, "TS_DIST", SimpleNamespace(exists=denied))
+    try:
+        code = tool.main(["--mutations", "91"])
+    except OSError as exc:
+        code = f"uncaught {type(exc).__name__}"
+    assert code == 2
+    err = capsys.readouterr().err
+    assert "not measured: PermissionError" in err
+    assert "Traceback" not in err

@@ -5,11 +5,16 @@
 from __future__ import annotations
 
 import ast
+import itertools
+import json
+import socket
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from asqav.verifier.oracle.adapters import aerf
 from tests import fuzz_targets
 
 SEED = 1224
@@ -55,7 +60,7 @@ def test_negctl_signed_only(monkeypatch, vector, member, signed):
 
 
 def test_negctl_a_verifier_that_passes_everything_is_found(monkeypatch):
-    # NEGCTL: the same run as the clean one, with both verifiers answering verified
+    # NEGCTL: the clean run again, with both verifiers answering verified
     monkeypatch.setattr(
         fuzz_targets.runner, "verify_inputs", lambda *_a: SimpleNamespace(verdict="verified")
     )
@@ -64,6 +69,97 @@ def test_negctl_a_verifier_that_passes_everything_is_found(monkeypatch):
     )
     result = fuzz_targets.fuzz("receipts", SEED, runs=200)
     assert [key for key in result["findings"] if "changed receipt answered verified" in key]
+
+
+def _outcome(target, case) -> str:
+    try:
+        return target.run(case)
+    except Exception as found:
+        return f"{type(found).__name__}: {found}"
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_negctl_a_receipt_file_passed_with_exit_zero(monkeypatch, changed):
+    # NEGCTL: a planted program exits 0 for a changed signed payload
+    target = fuzz_targets.ReceiptFiles()
+    vector, inputs = next(row for row in target.rows if "payload" in row[1][0])
+    receipt = dict(inputs[0])
+    if changed:
+        receipt["payload"] = {**receipt["payload"], "changed": 1}
+    files = [json.dumps(receipt).encode(), json.dumps(inputs[3]).encode()]
+    monkeypatch.setattr(fuzz_targets.verify_receipt, "main", lambda: 0)
+    seen = _outcome(target, {"vector": vector, "slot": 0, "files": files})
+    finding = f"Finding: exit code 0 for a changed receipt: {vector}"
+    assert seen == (finding if changed else "exit 0")
+
+
+def _verified_after_changing(monkeypatch, member):
+    target = fuzz_targets.Receipts()
+    vector = "w3c-vc-01-didweb-happy-path"
+    source = next(i for n, _f, i in target.rows if n == vector)
+    proof = {**source[0]["proof"], member: "changed"}
+    inputs = [{**source[0], "proof": proof}, *source[1:]]
+    monkeypatch.setattr(
+        fuzz_targets.runner,
+        "verify_inputs",
+        lambda *_a: SimpleNamespace(verdict="verified"),
+    )
+    case = {"vector": vector, "slot": 0, "inputs": inputs, "engine": "oracle"}
+    return vector, _outcome(target, case)
+
+
+def test_negctl_a_changed_proof_option_is_signed(monkeypatch):
+    # NEGCTL: a proof option other than the value is under the signature
+    vector, seen = _verified_after_changing(monkeypatch, "created")
+    assert seen == f"Finding: changed receipt answered verified: {vector}"
+
+
+def test_a_changed_proof_value_is_not_signed(monkeypatch):
+    _vector, seen = _verified_after_changing(monkeypatch, "proofValue")
+    assert seen == "oracle verified"
+
+
+def test_negctl_aerf_unsigned_members_are_the_adapters():
+    assert fuzz_targets.UNSIGNED["aerf"] is aerf._STRIP
+
+
+def test_negctl_a_scheduling_delay_is_no_finding(monkeypatch):
+    # NEGCTL: every clock read jumps past the slow limit
+    ticks = itertools.count(step=fuzz_targets.SLOW_SECONDS * 2)
+    clock = SimpleNamespace(monotonic=lambda: next(ticks))
+    monkeypatch.setattr(fuzz_targets, "time", clock)
+    result = fuzz_targets.fuzz("server-answers", SEED, runs=5)
+    assert list(result["findings"]) == []
+    assert [key for key in result["slow"] if key.startswith("slow ")]
+
+
+def test_negctl_the_tool_exits_one_for_a_slow_input(monkeypatch):
+    # NEGCTL: the manual run fails on slow inputs, the fuzz result keeps them
+    ticks = itertools.count(step=fuzz_targets.SLOW_SECONDS * 2)
+    clock = SimpleNamespace(monotonic=lambda: next(ticks))
+    monkeypatch.setattr(fuzz_targets, "time", clock)
+    monkeypatch.setattr(sys, "argv", ["fuzz", "--target", "server-answers"])
+    assert fuzz_targets.main() == 1
+
+
+def test_negctl_a_fuzz_run_reaches_no_network(monkeypatch):
+    # NEGCTL: a planted target looks a name up during the run
+    class Lookup:
+        refusals = ()
+
+        def make(self, _rng):
+            return "localhost"
+
+        def run(self, case):
+            socket.getaddrinfo(case, 80)
+            return "resolved"
+
+        def learn(self, _case, _outcome):
+            return None
+
+    monkeypatch.setitem(fuzz_targets.TARGETS, "lookup", Lookup)
+    result = fuzz_targets.fuzz("lookup", SEED, runs=1)
+    assert [key for key in result["findings"] if "reached for the network" in key]
 
 
 def _test_functions(source: str) -> list[str]:
