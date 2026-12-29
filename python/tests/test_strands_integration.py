@@ -89,6 +89,24 @@ def test_after_model_call_binds_message_as_result(hook: AsqavStrandsHooks) -> No
     assert args[1]["result"] is message
 
 
+def test_NEGCTL_after_model_call_refusal_raises(hook: AsqavStrandsHooks) -> None:
+    from asqav.client import APIError
+
+    del hook._sign_action
+    hook._agent.sign.side_effect = APIError("revoked", 403)
+    event = SimpleNamespace(stop_response=None, exception=None)
+    refusal = None
+    try:
+        hook._on_after_model_call(event)
+    except APIError as exc:
+        refusal = exc
+    assert refusal is not None, "cloud refusal was swallowed"
+    from asqav.client import AsqavRefusedError
+
+    assert isinstance(refusal, AsqavRefusedError)
+    assert refusal.status_code == 403
+
+
 def test_after_model_call_binds_error_as_result(hook: AsqavStrandsHooks) -> None:
     event = SimpleNamespace(stop_response=None, exception=ValueError("down"))
     hook._on_after_model_call(event)
