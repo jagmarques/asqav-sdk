@@ -1,8 +1,4 @@
-"""Tests for smolagents AsqavSmolagentsHook integration.
-
-Uses a mock smolagents module injected into sys.modules so tests run
-without smolagents installed.
-"""
+"""Exercise Smolagents signing and refusals with a fake tool module."""
 
 from __future__ import annotations
 
@@ -195,10 +191,10 @@ def test_error_message_truncated_to_200_chars(hook: AsqavSmolagentsHook) -> None
     assert len(error_ctx["error"]) == 200
 
 
-# === Fail-open: signing must never block tool execution ===
+# Signing outages leave tool results and errors intact.
 
 
-    # If tool:start signing raises, the tool still executes and returns its result.
+# A tool:start outage leaves the tool runnable.
 def test_fail_open_tool_start_does_not_block_execution(
     hook: AsqavSmolagentsHook,
 ) -> None:
@@ -210,7 +206,7 @@ def test_fail_open_tool_start_does_not_block_execution(
     assert result == "success"
 
 
-    # If tool:end signing raises, the result is still returned to the caller.
+# A tool:end outage preserves the result.
 def test_fail_open_tool_end_does_not_suppress_result(
     hook: AsqavSmolagentsHook,
 ) -> None:
@@ -230,7 +226,7 @@ def test_fail_open_tool_end_does_not_suppress_result(
     assert result == "the result"
 
 
-    # If tool:error signing raises, the original tool exception is still re-raised.
+# A tool:error outage preserves the original exception.
 def test_fail_open_tool_error_does_not_swallow_exception(
     hook: AsqavSmolagentsHook,
 ) -> None:
