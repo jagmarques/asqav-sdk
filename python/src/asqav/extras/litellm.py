@@ -27,6 +27,7 @@ except ImportError:
 
 from .. import client as _client
 from .._detectors import DetectorBlockedError
+from ..client import AsqavRefusedError
 from ..credentials import resolve_api_key
 from ._base import AsqavAdapter
 
@@ -324,7 +325,7 @@ class AsqavSigningLogger(CustomLogger):
     ) -> None:
         """Sign the call via the cloud then append the local index line.
 
-        Fail-soft: errors are logged; a detector that blocks raises.
+        Refusals and detector blocks raise. Other errors are logged.
         """
         if self._adapter is None:
             self._warn_no_key()
@@ -338,7 +339,7 @@ class AsqavSigningLogger(CustomLogger):
                 result=response_obj,  # 787: proxy log binds the response.
             )
             self._append_index(fields, sig)
-        except DetectorBlockedError:
+        except (AsqavRefusedError, DetectorBlockedError):
             raise
         except Exception as exc:
             # Last-resort guard: nothing from signing or indexing escapes.

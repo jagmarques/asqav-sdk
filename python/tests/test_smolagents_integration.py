@@ -1,8 +1,4 @@
-"""Tests for smolagents AsqavSmolagentsHook integration.
-
-Uses a mock smolagents module injected into sys.modules so tests run
-without smolagents installed.
-"""
+"""Exercise Smolagents signing and refusals with a fake tool module."""
 
 from __future__ import annotations
 
@@ -195,10 +191,10 @@ def test_error_message_truncated_to_200_chars(hook: AsqavSmolagentsHook) -> None
     assert len(error_ctx["error"]) == 200
 
 
-# === Fail-open: signing must never block tool execution ===
+# Signing outages leave tool results and errors intact.
 
 
-    # If tool:start signing raises, the tool still executes and returns its result.
+# A tool:start outage leaves the tool runnable.
 def test_fail_open_tool_start_does_not_block_execution(
     hook: AsqavSmolagentsHook,
 ) -> None:
@@ -210,7 +206,7 @@ def test_fail_open_tool_start_does_not_block_execution(
     assert result == "success"
 
 
-    # If tool:end signing raises, the result is still returned to the caller.
+# A tool:end outage preserves the result.
 def test_fail_open_tool_end_does_not_suppress_result(
     hook: AsqavSmolagentsHook,
 ) -> None:
@@ -230,7 +226,7 @@ def test_fail_open_tool_end_does_not_suppress_result(
     assert result == "the result"
 
 
-    # If tool:error signing raises, the original tool exception is still re-raised.
+# A tool:error outage preserves the original exception.
 def test_fail_open_tool_error_does_not_swallow_exception(
     hook: AsqavSmolagentsHook,
 ) -> None:
@@ -279,6 +275,68 @@ def test_tool_name_falls_back_to_class_name(hook: AsqavSmolagentsHook) -> None:
 
     start_ctx = hook._sign_action.call_args_list[0][0][1]
     assert start_ctx["tool"] == "MyCustomTool"
+
+
+# === Refusal must propagate and block the tool (SDK 781 F1) ===
+
+
+def test_NEGCTL_tool_start_refusal_never_invokes_original_forward(hook) -> None:
+    from asqav.client import APIError
+
+    calls = []
+
+    def _forward(text):
+        calls.append(text)
+        return "ok"
+
+    del hook._sign_action
+    hook._agent.sign.side_effect = APIError("halted", 412)
+    tool = MagicMock()
+    tool.name = "calc"
+    tool.forward = _forward
+    hook.wrap_tool(tool)
+    refusal = None
+    try:
+        tool.forward("1+1")
+    except APIError as exc:
+        refusal = exc
+    assert refusal is not None, "cloud refusal was swallowed"
+    from asqav.client import AsqavRefusedError
+
+    assert isinstance(refusal, AsqavRefusedError)
+    assert refusal.status_code == 412
+    assert calls == []
+
+
+@pytest.mark.parametrize("event", ["tool:error", "tool:end"])
+def test_NEGCTL_refusal_after_forward_escapes(hook, event) -> None:
+    from asqav.client import APIError
+
+    def sign(action, *args, **kwargs):
+        if action == event:
+            raise APIError("refused", 403)
+        return MagicMock()
+
+    del hook._sign_action
+    hook._agent.sign.side_effect = sign
+    tool = _make_tool("calc")
+    forward = tool.forward
+    if event == "tool:error":
+        forward.side_effect = ValueError("invalid input")
+    hook.wrap_tool(tool)
+    outcome = None
+    try:
+        tool.forward("1+1")
+    except (APIError, ValueError) as exc:
+        outcome = exc
+    forward.assert_called_once_with("1+1")
+    assert [call.args[0] for call in hook._agent.sign.call_args_list] == ["tool:start", event]
+    assert isinstance(outcome, APIError), f"{event} refusal lost, got {outcome!r}"
+    from asqav.client import AsqavRefusedError
+
+    assert isinstance(outcome, AsqavRefusedError)
+    assert outcome.status_code == 403
+    assert isinstance(outcome.__cause__, APIError)
 
 
 # === Cleanup ===
