@@ -18,6 +18,7 @@ from asqav.extras._base import AsqavAdapter
 
 
 SPEC_REFUSALS = (400, 403, 412)
+HTTP_ERRORS = range(400, 600)
 
 
 class _Adapter(AsqavAdapter):
@@ -36,6 +37,22 @@ def _make_adapter(side_effect, **kw):
 
 def test_refusal_status_codes_pinned_to_spec():
     assert set(_sdk_constants.REFUSAL_STATUS_CODES) == set(SPEC_REFUSALS)
+
+
+def test_http_errors_preserve_the_boundary_between_refusal_and_outage(caplog):
+    adapter, agent = _make_adapter(None)
+    for status in HTTP_ERRORS:
+        caplog.clear()
+        agent.sign.side_effect = APIError("sign failed", status)
+        if status in SPEC_REFUSALS:
+            with pytest.raises(APIError) as error:
+                adapter._sign_action("llm:call")
+            assert isinstance(error.value, client.AsqavRefusedError)
+            assert error.value.status_code == status
+        else:
+            assert adapter._sign_action("llm:call") is None
+            assert any("fail-open" in entry.getMessage() for entry in caplog.records), status
+    assert adapter._signatures == []
 
 
 @pytest.mark.parametrize("status", SPEC_REFUSALS)

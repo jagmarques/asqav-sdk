@@ -35,7 +35,6 @@ class APIError(AsqavError):
         self.status_code = status_code
 
 
-    # The cloud answered and refused the sign (400/403/412).
 class AsqavRefusedError(APIError):
     """The cloud answered and refused the sign."""
 
