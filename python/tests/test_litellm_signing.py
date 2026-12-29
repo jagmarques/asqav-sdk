@@ -208,6 +208,29 @@ class TestInitKeyResolution:
         logger._adapter._sign_action.assert_called_once()
 
 
+# === Refusal must propagate (SDK 781 F1) ===
+
+
+def test_NEGCTL_signing_logger_refusal_raises(tmp_path):
+    from asqav.client import APIError
+
+    logger = _make_logger(tmp_path)
+    assert logger._adapter is not None
+    logger._adapter._agent.sign.side_effect = APIError("revoked", 403)
+    refusal = None
+    try:
+        logger.log_success_event(
+            {"model": "gpt-4", "messages": []}, _response_obj(), 0, 1
+        )
+    except APIError as exc:
+        refusal = exc
+    assert refusal is not None, "cloud refusal was swallowed"
+    from asqav.client import AsqavRefusedError
+
+    assert isinstance(refusal, AsqavRefusedError)
+    assert refusal.status_code == 403
+
+
 # === Missing key -> warn + no-op ===
 
 

@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""Fail when a workflow or action file runs an outside action by a movable name.
-usage: check_action_pins.py [--tags] [root]
---tags also asks GitHub that each hash is the release its comment names.
-exit 1 loose pin, 2 nothing to check or git failure"""
+"""Check tracked action pins and optionally verify their release tags."""
 
 import argparse
 from pathlib import Path
@@ -10,25 +7,25 @@ import re
 import subprocess
 import sys
 
+import yaml
+from yaml.nodes import MappingNode, ScalarNode, SequenceNode
+
 ROOT = Path(__file__).resolve().parents[1]
-# A uses key anywhere on a line counts, also in quotes, a flow map or a script
-USES = re.compile(r"""(?<![\w.-])["']?uses["']?\s*:(?=\s|$)\s*(.*)""")
-# A ? key, an alias key or an escaped key could spell uses unseen
-ODD_KEY = re.compile(
-    r"""^\s*(?:-\s+)*\?(?:\s|$)|[{,]\s*\?\s|(?:^|[\s{,])\*[^\s,{}\[\]]+\s+:|"[^"]*\\[^"]*"\s*:"""
-)
-REF = re.compile(r"""(["']?)([^\s"',{}\[\]#&*!|>%@`][^\s"',{}\[\]]*)\1(?=[\s,}\]]|$)""")
 COMMIT = re.compile(r"([\w.-]+/[\w.-]+)(?:/[\w./-]+)?@([0-9a-f]{40})")
 IMAGE = re.compile(r"docker://[^\s@]+@sha256:[0-9a-f]{64}")
 RELEASE = re.compile(r"\s#\s(v\d+\.\d+\.\d+)\s*$")
 
 
-def judge(value):
-    """(ref, problem, pin) of a uses value; a pin is (repo, hash, release)."""
-    found = REF.match(value)
-    if not found:
-        return value.strip() or "(empty)", "is not a plain name on the uses line", None
-    ref = found.group(2)
+def judge(value, text):
+    """Return the reference, problem and optional release pin."""
+    if (
+        not isinstance(value, ScalarNode)
+        or value.start_mark.line != value.end_mark.line
+    ):
+        return "(uses)", "is not a single-line name", None
+    ref = value.value
+    if not ref or any(c.isspace() for c in ref):
+        return "(uses)", "is not a plain action name", None
     if ref.startswith("./") and ".." not in ref.split("/"):
         return ref, None, None
     if IMAGE.fullmatch(ref):
@@ -36,33 +33,65 @@ def judge(value):
     commit = COMMIT.fullmatch(ref)
     if not commit:
         return ref, "is not pinned to a full commit hash", None
-    release = RELEASE.search(value)
+    start = value.end_mark.index
+    end = text.find("\n", start)
+    release = RELEASE.search(text[start : end if end >= 0 else len(text)])
     if not release:
         return ref, "has no release comment such as # v1.2.3", None
     return ref, None, (*commit.groups(), release.group(1))
 
 
+def uses_entries(document):
+    """Visit job and step references once, keeping duplicate mapping entries."""
+    seen = set()
+
+    def entries(node, name):
+        marker = (id(node), name)
+        if not isinstance(node, MappingNode) or marker in seen:
+            return
+        seen.add(marker)
+        for key, value in node.value:
+            if name is None or isinstance(key, ScalarNode) and key.value == name:
+                yield key, value
+
+    def steps(parent):
+        for _, sequence in entries(parent, "steps"):
+            if isinstance(sequence, SequenceNode):
+                for step in sequence.value:
+                    yield from entries(step, "uses")
+
+    for _, jobs in entries(document, "jobs"):
+        for _, job in entries(jobs, None):
+            yield from entries(job, "uses")
+            yield from steps(job)
+    for _, runs in entries(document, "runs"):
+        if any(isinstance(v, ScalarNode) and v.value == "composite"
+               for _, v in entries(runs, "using")):
+            yield from steps(runs)
+
+
 def scan(text):
-    """(line, ref, problem or None, pin or None) for each uses key of a file."""
+    """Read YAML nodes so duplicate keys stay visible."""
     rows = []
-    for number, line in enumerate(text.splitlines(), 1):
-        if line.lstrip().startswith("#"):
-            continue
-        if ODD_KEY.search(line):
-            rows.append((number, line.strip(), "has a key form that can hide uses", None))
-        rest = line
-        while found := USES.search(rest):
-            rest = found.group(1)
-            rows.append((number, *judge(rest)))
-    return rows
+    try:
+        for document in yaml.compose_all(text, Loader=yaml.SafeLoader):
+            for key, value in uses_entries(document):
+                rows.append((key.start_mark.line + 1, *judge(value, text)))
+    except (yaml.YAMLError, RecursionError) as error:
+        mark = getattr(error, "problem_mark", None)
+        return [(mark.line + 1 if mark else 1, "(document)", "invalid YAML", None)]
+    return sorted(rows, key=lambda row: row[0])
 
 
 def action_files(root):
     """Tracked workflow files, and action files in any folder."""
-    done = subprocess.run(["git", "ls-files", "-z"], cwd=root, capture_output=True, check=True)
+    done = subprocess.run(
+        ["git", "ls-files", "-z"], cwd=root, capture_output=True, check=True
+    )
     names = [Path(name) for name in done.stdout.decode().split("\0") if name]
     return sorted(
-        name for name in names
+        name
+        for name in names
         if name.suffix in (".yml", ".yaml")
         and (name.parent == Path(".github/workflows") or name.stem == "action")
     )
@@ -73,7 +102,10 @@ def tag_commit(repo, tag):
     ref = f"refs/tags/{tag}"
     done = subprocess.run(
         ["git", "ls-remote", f"https://github.com/{repo}", ref, ref + "^{}"],
-        capture_output=True, check=True, text=True, timeout=60,
+        capture_output=True,
+        check=True,
+        text=True,
+        timeout=60,
     )
     # An annotated tag lists its own hash first, then the commit it points to
     hashes = [line.split("\t")[0] for line in done.stdout.splitlines()]
@@ -86,20 +118,28 @@ def moved(pins, lookup=tag_commit):
     for repo, commit, release in sorted(set(pins)):
         actual = lookup(repo, release)
         if actual != commit:
-            problems.append(f"{repo}@{commit} is not {release}, which is {actual or 'no tag'}")
+            problems.append(
+                f"{repo}@{commit} is not {release}, which is {actual or 'no tag'}"
+            )
     return problems
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Check that outside actions are pinned.")
-    parser.add_argument("--tags", action="store_true", help="also ask GitHub for each release")
+    parser = argparse.ArgumentParser(
+        description="Check that outside actions are pinned."
+    )
+    parser.add_argument(
+        "--tags", action="store_true", help="also ask GitHub for each release"
+    )
     parser.add_argument("root", nargs="?", type=Path, default=ROOT)
     args = parser.parse_args(argv)
     try:
         files = action_files(args.root)
         problems, pins, outside = [], [], 0
         for name in files:
-            for number, ref, problem, pin in scan((args.root / name).read_text(encoding="utf-8")):
+            for number, ref, problem, pin in scan(
+                (args.root / name).read_text(encoding="utf-8")
+            ):
                 outside += bool(problem) or not ref.startswith("./")
                 if problem:
                     problems.append(f"{name}:{number}: {ref} {problem}")

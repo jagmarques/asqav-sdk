@@ -15,7 +15,7 @@ except ImportError as err:
     ) from err
 
 from .._detectors import DetectorBlockedError
-from ..client import UnsignableTextError
+from ..client import AsqavRefusedError, UnsignableTextError
 from ._base import AsqavAdapter
 
 logger = logging.getLogger("asqav")
@@ -31,7 +31,7 @@ class AsqavLettaHook(AsqavAdapter):
     operations. Signs ``memory:read``, ``memory:read.end``,
     ``memory:read.error``, ``memory:write``, ``memory:write.end``, and
     ``memory:write.error`` events on every memory block access.
-    Signing is fail-open; a detector that blocks raises, and so does a call
+    Refusals and detector blocks raise, as does a call
     whose text cannot be signed, before the memory is read or written.
 
     Args:
@@ -74,7 +74,7 @@ class AsqavLettaHook(AsqavAdapter):
                         "block_label": block_label,
                     },
                 )
-            except (DetectorBlockedError, UnsignableTextError):
+            except (AsqavRefusedError, DetectorBlockedError, UnsignableTextError):
                 raise
             except Exception as exc:
                 logger.warning("asqav memory:read signing failed (fail-open): %s", exc)
@@ -93,7 +93,7 @@ class AsqavLettaHook(AsqavAdapter):
                         },
                         result=str(exc),
                     )
-                except DetectorBlockedError:
+                except (AsqavRefusedError, DetectorBlockedError):
                     raise
                 except Exception as sign_exc:
                     logger.warning(
@@ -111,7 +111,7 @@ class AsqavLettaHook(AsqavAdapter):
                     },
                     result=getattr(result, "value", result),
                 )
-            except DetectorBlockedError:
+            except (AsqavRefusedError, DetectorBlockedError):
                 raise
             except Exception as exc:
                 logger.warning(
@@ -138,7 +138,7 @@ class AsqavLettaHook(AsqavAdapter):
                             "value_preview": str(value)[:_MAX_LEN],
                         },
                     )
-                except (DetectorBlockedError, UnsignableTextError):
+                except (AsqavRefusedError, DetectorBlockedError, UnsignableTextError):
                     raise
                 except Exception as exc:
                     logger.warning(
@@ -163,7 +163,7 @@ class AsqavLettaHook(AsqavAdapter):
                             },
                             result=str(exc),
                         )
-                    except DetectorBlockedError:
+                    except (AsqavRefusedError, DetectorBlockedError):
                         raise
                     except Exception as sign_exc:
                         logger.warning(
@@ -182,7 +182,7 @@ class AsqavLettaHook(AsqavAdapter):
                         },
                         result=value if value is not _UNSET else None,
                     )
-                except DetectorBlockedError:
+                except (AsqavRefusedError, DetectorBlockedError):
                     raise
                 except Exception as exc:
                     logger.warning(

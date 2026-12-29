@@ -13,7 +13,25 @@ import uuid
 
 from .. import client as _client
 from .._detectors import DetectorBlockedError
-from ..client import Agent, AsqavError, SignatureResponse, UnsignableTextError
+from .._sdk_constants import REFUSAL_STATUS_CODES
+from ..client import (
+    Agent,
+    APIError,
+    AsqavError,
+    AsqavRefusedError,
+    SignatureResponse,
+    UnsignableTextError,
+)
+
+
+def _raise_if_refused(exc: Exception) -> None:
+    if isinstance(exc, AsqavRefusedError):
+        raise exc
+    if not isinstance(exc, APIError) or exc.status_code is None:
+        return
+    if exc.status_code in REFUSAL_STATUS_CODES:
+        raise AsqavRefusedError(str(exc), exc.status_code) from exc
+
 
 logger = logging.getLogger("asqav")
 
@@ -68,8 +86,8 @@ class AsqavAdapter:
         context: dict | None = None,
         **compliance_kwargs,
     ) -> SignatureResponse | None:
-        """Sign an action; ``None`` when signing fails (fail-open). A detector that
-        blocks always raises; without a ``result``, text it cannot sign does too."""
+        """Propagate refusals and detector blocks. Reject unsignable input before a call.
+        A transport outage leaves the action unsigned."""
         if self._observe:
             logger.info(
                 "OBSERVE: would sign %s with context %s", action_type, context
@@ -80,6 +98,7 @@ class AsqavAdapter:
             self._signatures.append(sig)
             return sig
         except Exception as exc:
+            _raise_if_refused(exc)
             fail_open = isinstance(exc, AsqavError) and not isinstance(exc, UnsignableTextError)
             if isinstance(exc, DetectorBlockedError) or (
                 "result" not in compliance_kwargs and not fail_open

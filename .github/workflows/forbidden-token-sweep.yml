@@ -10,11 +10,16 @@ permissions:
   contents: read
   pull-requests: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   scan-pr-text:
     runs-on: [self-hosted, hz-ci-light]
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - name: Scan PR title + body + commit messages for CLAUDE.md rule-4 forbidden tokens
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
