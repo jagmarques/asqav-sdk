@@ -1,0 +1,259 @@
+"""Action pins: outside actions run by full commit hash, and CI checks that."""
+
+import contextlib
+from functools import cache
+import importlib.util
+import io
+import json
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import unittest
+from unittest import mock
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+HASH = "11d5960a326750d5838078e36cf38b85af677262"
+GOOD = f"      - uses: actions/checkout@{HASH} # v4.4.0"
+
+
+@cache
+def checker():
+    spec = importlib.util.spec_from_file_location(
+        "pins", ROOT / "tools/check_action_pins.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def problems(text):
+    return [problem for _, _, problem, _ in checker().scan(text) if problem]
+
+
+def run(root):
+    """(exit code, output) of the command on a folder."""
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        code = checker().main([str(root)])
+    return code, out.getvalue()
+
+
+class RepositoryTests(unittest.TestCase):
+    def test_every_outside_action_here_is_pinned(self):
+        code, output = run(ROOT)
+        self.assertEqual(code, 0, output)
+
+    def test_both_published_actions_are_in_the_scan(self):
+        files = {str(name) for name in checker().action_files(ROOT)}
+        self.assertLessEqual(
+            {
+                "github-action/action.yml",
+                "github-action-risk-acceptance/action.yml",
+                ".github/workflows/publish.yml",
+            },
+            files,
+        )
+
+    def test_ci_runs_the_check_and_requires_it(self):
+        ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        job = re.search(r"^  action-pins:\n((?:    .*\n)+)", ci, re.M)
+        self.assertIsNotNone(job, "ci.yml has no action-pins job")
+        self.assertIn("      - run: python tools/check_action_pins.py\n", job.group(1))
+        self.assertNotRegex(job.group(1), r"(?m)^    (if|needs|continue-on-error):")
+        self.assertRegex(ci, r"(?m)^    needs: \[changes, .*\baction-pins\b.*\]$")
+        self.assertIn("action-pins always ${{ needs.action-pins.result }}\n", ci)
+
+
+class ScanTests(unittest.TestCase):
+    def test_control_pinned_local_and_digest_forms_pass(self):
+        for line in (
+            GOOD,
+            "- uses: ./github-action",
+            f"- uses: 'a/b/c/d.yml@{HASH}' # v1.2.3",
+            f"- uses: docker://alpine:3@sha256:{'a' * 64}",
+            '- run: "echo statuses: x"',
+            "  # - uses: actions/checkout@v4",
+        ):
+            self.assertEqual(problems(line), [], line)
+
+    def test_compact_flow_maps(self):
+        pinned = '{"uses":"actions/checkout@' + HASH + '"} # v4.4.0'
+        loose = '{"uses":"actions/checkout@v4"}'
+        self.assertEqual(
+            checker().scan(pinned),
+            [
+                (
+                    1,
+                    f"actions/checkout@{HASH}",
+                    None,
+                    ("actions/checkout", HASH, "v4.4.0"),
+                )
+            ],
+        )
+        self.assertEqual(
+            checker().scan("steps:\n  - " + loose),
+            [(2, "actions/checkout@v4", "is not pinned to a full commit hash", None)],
+        )
+
+    def test_bad_values_and_invalid_yaml_fail_closed(self):
+        for text in (
+            "uses: []",
+            "uses: {}",
+            "uses:",
+            "uses: [",
+            "- run: echo statuses: x",
+            f'uses: "a/b@{HASH} # v1.2.3"',
+            "uses: ./local extra",
+            f"uses: a/b@{HASH} extra # v1.2.3",
+        ):
+            self.assertTrue(problems(text), text)
+
+    def test_alias_cycles_and_multiple_documents_do_not_hide_movable_refs(self):
+        text = '&loop [*loop, {"uses":"a/b@v1"}]\n---\nuses: c/d@v2'
+        self.assertEqual(
+            [(n, ref) for n, ref, error, _ in checker().scan(text) if error],
+            [(1, "a/b@v1"), (3, "c/d@v2")],
+        )
+
+    def test_only_mapping_keys_count(self):
+        self.assertEqual(
+            checker().scan("run: |\n  echo uses: a/b@v1\n# uses: c/d@v2"), []
+        )
+
+    def test_movable_names_are_caught(self):
+        for ref in (
+            "actions/checkout@v4",
+            "actions/checkout@main",
+            "actions/checkout",
+            "a/b@release/v1",
+            f"a/b@{HASH[:39]}",
+            f"a/b@{HASH}0",
+            "docker://alpine:3",
+            "./../other",
+            "a/b@${{ x }}",
+        ):
+            self.assertEqual(len(problems(f"- uses: {ref} # v1.2.3")), 1, ref)
+
+    def test_a_hash_without_an_exact_release_is_caught(self):
+        for tail in ("", " # v4", " # pinned"):
+            self.assertEqual(
+                problems(f"- uses: a/b@{HASH}{tail}"),
+                ["has no release comment such as # v1.2.3"],
+                tail,
+            )
+
+    def test_other_yaml_spellings_do_not_hide_an_action(self):
+        for text in (
+            '- "uses": a/b@v4',
+            "- uses : a/b@v4",
+            "- {name: 'x # y', uses: a/b@v4}",
+            "- uses:\n    a/b@v4",
+            "- uses: >-\n    a/b@v4",
+            "- uses: *step",
+            "- uses: &x a/b@v4",
+            "- ? uses\n  : a/b@v4",
+            "- *key : a/b@v4",
+            r'- "\u0075ses": a/b@v4',
+            "# note\u2028- uses: a/b@v4",
+            f"- {{uses: a/b@{HASH}, uses: a/b@v4}} # v1.2.3",
+        ):
+            self.assertTrue(problems(text), text)
+
+
+class CommandTests(unittest.TestCase):
+    def tree(self, files):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        subprocess.run(["git", "init", "-q", folder.name], check=True)
+        for name, text in files.items():
+            path = Path(folder.name, name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        subprocess.run(["git", "add", "--", *files], cwd=folder.name, check=True)
+        return folder.name
+
+    def test_one_loose_action_fails_with_its_place(self):
+        root = self.tree(
+            {
+                ".github/workflows/a.yml": GOOD + "\n",
+                "x/action.yaml": "- uses: a/b@v1\n",
+            }
+        )
+        self.assertEqual(
+            run(root),
+            (
+                1,
+                "x/action.yaml:1: a/b@v1 is not pinned to a full commit hash\n"
+                "check_action_pins: 1 of 2 outside actions pinned, 2 files\n",
+            ),
+        )
+
+    def test_nothing_to_check_is_not_a_pass(self):
+        self.assertEqual(run(self.tree({"README.md": "x"}))[0], 2)
+
+    def test_negctl_compact_action_cannot_evade_ci(self):
+        # NEGCTL: move the real setup pin in a compact flow map.
+        action = yaml.safe_load(
+            (ROOT / "github-action/action.yml").read_text(encoding="utf-8")
+        )
+        ref = next(step["uses"] for step in action["runs"]["steps"] if "uses" in step)
+        self.assertRegex(ref, r"^actions/setup-python@[0-9a-f]{40}$")
+        compact = json.dumps({"uses": ref}, separators=(",", ":"))
+        name = "x/action.yml"
+        loose = compact.replace(ref, "actions/setup-python@v5")
+        self.assertEqual(
+            run(self.tree({name: loose})),
+            (
+                1,
+                "x/action.yml:1: actions/setup-python@v5 is not pinned to a full commit hash\n"
+                "check_action_pins: 0 of 1 outside actions pinned, 1 files\n",
+            ),
+        )
+        self.assertEqual(
+            run(self.tree({name: compact + " # v5.6.0"})),
+            (0, "check_action_pins: 1 of 1 outside actions pinned, 1 files\n"),
+        )
+
+    def test_invalid_yaml_is_a_command_failure(self):
+        code, output = run(self.tree({"broken/action.yaml": "steps: ["}))
+        self.assertEqual(code, 1)
+        self.assertIn("broken/action.yaml:1:", output)
+        self.assertIn("invalid YAML", output)
+
+    def test_negctl_one_movable_action_in_this_repository_is_caught(self):
+        # NEGCTL: the real files with a single pin moved back to its tag
+        action = (ROOT / "github-action-risk-acceptance/action.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertRegex(action, r"uses: actions/setup-python@[0-9a-f]{40} ")
+        files = {
+            str(name): (ROOT / name).read_text(encoding="utf-8")
+            for name in checker().action_files(ROOT)
+        }
+        self.assertEqual(run(self.tree(files))[0], 0)
+        publish = ".github/workflows/publish.yml"
+        loose, count = re.subn(r"(pypi-publish)@.*", r"\1@release/v1", files[publish])
+        self.assertEqual(count, 1)
+        code, output = run(self.tree({**files, publish: loose}))
+        self.assertEqual(code, 1)
+        self.assertIn("pypa/gh-action-pypi-publish@release/v1 is not pinned", output)
+
+    def test_a_hash_that_is_not_its_release_is_caught(self):
+        pin = ("a/b", HASH, "v1.2.3")
+        self.assertEqual(checker().moved([pin], lambda repo, tag: HASH), [])
+        self.assertEqual(len(checker().moved([pin], lambda repo, tag: "f" * 40)), 1)
+        self.assertEqual(len(checker().moved([pin], lambda repo, tag: None)), 1)
+
+    def test_an_annotated_tag_gives_its_commit_not_its_own_hash(self):
+        listing = f"{'e' * 40}\trefs/tags/v1.2.3\n{HASH}\trefs/tags/v1.2.3^{{}}\n"
+        for text, expected in ((listing, HASH), ("", None)):
+            done = subprocess.CompletedProcess([], 0, stdout=text)
+            with mock.patch.object(checker().subprocess, "run", return_value=done):
+                self.assertEqual(checker().tag_commit("a/b", "v1.2.3"), expected)
+
+
+if __name__ == "__main__":
+    unittest.main()
