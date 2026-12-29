@@ -42,20 +42,32 @@ def judge(value, text):
 
 
 def uses_entries(document):
-    """Keep duplicate mapping entries and visit each anchored container once."""
-    stack, seen = [document], set()
-    while stack:
-        node = stack.pop()
-        if id(node) in seen:
-            continue
-        seen.add(id(node))
-        if isinstance(node, SequenceNode):
-            stack.extend(reversed(node.value))
-        elif isinstance(node, MappingNode):
-            for key, value in node.value:
-                if isinstance(key, ScalarNode) and key.value == "uses":
-                    yield key.start_mark.line + 1, value
-            stack.extend(child for pair in reversed(node.value) for child in pair)
+    """Visit job and step references once, keeping duplicate mapping entries."""
+    seen = set()
+
+    def entries(node, name):
+        marker = (id(node), name)
+        if not isinstance(node, MappingNode) or marker in seen:
+            return
+        seen.add(marker)
+        for key, value in node.value:
+            if name is None or isinstance(key, ScalarNode) and key.value == name:
+                yield key, value
+
+    def steps(parent):
+        for _, sequence in entries(parent, "steps"):
+            if isinstance(sequence, SequenceNode):
+                for step in sequence.value:
+                    yield from entries(step, "uses")
+
+    for _, jobs in entries(document, "jobs"):
+        for _, job in entries(jobs, None):
+            yield from entries(job, "uses")
+            yield from steps(job)
+    for _, runs in entries(document, "runs"):
+        if any(isinstance(v, ScalarNode) and v.value == "composite"
+               for _, v in entries(runs, "using")):
+            yield from steps(runs)
 
 
 def scan(text):
@@ -63,8 +75,8 @@ def scan(text):
     rows = []
     try:
         for document in yaml.compose_all(text, Loader=yaml.SafeLoader):
-            for line, value in uses_entries(document):
-                rows.append((line, *judge(value, text)))
+            for key, value in uses_entries(document):
+                rows.append((key.start_mark.line + 1, *judge(value, text)))
     except (yaml.YAMLError, RecursionError) as error:
         mark = getattr(error, "problem_mark", None)
         return [(mark.line + 1 if mark else 1, "(document)", "invalid YAML", None)]

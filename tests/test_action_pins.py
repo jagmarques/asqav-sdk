@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+from textwrap import indent
 import unittest
 from unittest import mock
 
@@ -33,6 +34,14 @@ def checker():
 
 def problems(text):
     return [problem for _, _, problem, _ in checker().scan(text) if problem]
+
+
+def workflow(steps):
+    return "jobs:\n  build:\n    steps:\n" + indent(steps.lstrip(), "      ")
+
+
+def composite(step):
+    return "runs: {using: composite, steps: [" + step + "]}"
 
 
 def run(root):
@@ -79,13 +88,13 @@ class ScanTests(unittest.TestCase):
             '- run: "echo statuses: x"',
             "  # - uses: actions/checkout@v4",
         ):
-            self.assertEqual(problems(line), [], line)
+            self.assertEqual(problems(workflow(line)), [], line)
 
     def test_compact_flow_maps(self):
-        pinned = '{"uses":"actions/checkout@' + HASH + '"} # v4.4.0'
+        pinned = '{"uses":"actions/checkout@' + HASH + '"}'
         loose = '{"uses":"actions/checkout@v4"}'
         self.assertEqual(
-            checker().scan(pinned),
+            checker().scan(composite(pinned) + " # v4.4.0"),
             [
                 (
                     1,
@@ -96,7 +105,7 @@ class ScanTests(unittest.TestCase):
             ],
         )
         self.assertEqual(
-            checker().scan("steps:\n  - " + loose),
+            checker().scan("jobs:\n  test: {steps: [" + loose + "]}"),
             [(2, "actions/checkout@v4", "is not pinned to a full commit hash", None)],
         )
 
@@ -111,18 +120,73 @@ class ScanTests(unittest.TestCase):
             "uses: ./local extra",
             f"uses: a/b@{HASH} extra # v1.2.3",
         ):
-            self.assertTrue(problems(text), text)
+            step = text if text.startswith("- ") else "- " + text
+            self.assertTrue(problems(workflow(step)), text)
 
     def test_alias_cycles_and_multiple_documents_do_not_hide_movable_refs(self):
-        text = '&loop [*loop, {"uses":"a/b@v1"}]\n---\nuses: c/d@v2'
+        text = 'jobs: {a: {steps: &loop [*loop, {"uses":"a/b@v1"}]}}\n---\njobs: {b: {uses: c/d@v2}}'
         self.assertEqual(
             [(n, ref) for n, ref, error, _ in checker().scan(text) if error],
             [(1, "a/b@v1"), (3, "c/d@v2")],
         )
 
+    def test_uses_data_is_not_an_action(self):
+        workflow = """\
+on:
+  workflow_dispatch:
+    inputs:
+      uses: {description: example}
+env: {uses: example}
+jobs:
+  uses:
+    env: {uses: example}
+    steps:
+      - run: echo ok
+        env: {uses: example}
+      - uses: ./local
+        with: {uses: example}
+  caller:
+    uses: ./.github/workflows/reusable.yml
+    with: {uses: example}
+"""
+        action = """\
+inputs:
+  uses: {description: example}
+runs:
+  using: composite
+  steps:
+    - uses: ./local
+      with: {uses: example}
+      env: {uses: example}
+"""
+        for text in (workflow, action):
+            self.assertEqual(problems(text), [])
+            loose = text.replace("./local", "a/b@v1")
+            self.assertEqual(problems(loose), ["is not pinned to a full commit hash"])
+        self.assertEqual(
+            problems(workflow.replace("./.github/workflows/reusable.yml", "a/b/workflow.yml@v1")),
+            ["is not pinned to a full commit hash"],
+        )
+
+    def test_anchored_steps_and_duplicate_job_keys_remain_visible(self):
+        text = """\
+env: &data {uses: example}
+jobs:
+  one:
+    steps: &steps [{uses: a/b@v1}, {run: test, env: *data}]
+  two: {steps: *steps}
+  three:
+    uses: ./local
+    uses: c/d@v2
+"""
+        self.assertEqual(
+            [(n, ref) for n, ref, error, _ in checker().scan(text) if error],
+            [(4, "a/b@v1"), (8, "c/d@v2")],
+        )
+
     def test_only_mapping_keys_count(self):
         self.assertEqual(
-            checker().scan("run: |\n  echo uses: a/b@v1\n# uses: c/d@v2"), []
+            checker().scan(workflow("- run: |\n    echo uses: a/b@v1\n# uses: c/d@v2")), []
         )
 
     def test_movable_names_are_caught(self):
@@ -137,12 +201,12 @@ class ScanTests(unittest.TestCase):
             "./../other",
             "a/b@${{ x }}",
         ):
-            self.assertEqual(len(problems(f"- uses: {ref} # v1.2.3")), 1, ref)
+            self.assertEqual(len(problems(workflow(f"- uses: {ref} # v1.2.3"))), 1, ref)
 
     def test_a_hash_without_an_exact_release_is_caught(self):
         for tail in ("", " # v4", " # pinned"):
             self.assertEqual(
-                problems(f"- uses: a/b@{HASH}{tail}"),
+                problems(workflow(f"- uses: a/b@{HASH}{tail}")),
                 ["has no release comment such as # v1.2.3"],
                 tail,
             )
@@ -162,7 +226,7 @@ class ScanTests(unittest.TestCase):
             "# note\u2028- uses: a/b@v4",
             f"- {{uses: a/b@{HASH}, uses: a/b@v4}} # v1.2.3",
         ):
-            self.assertTrue(problems(text), text)
+            self.assertTrue(problems(workflow(text)), text)
 
 
 class CommandTests(unittest.TestCase):
@@ -182,8 +246,8 @@ class CommandTests(unittest.TestCase):
     def test_one_loose_action_fails_with_its_place(self):
         root = self.tree(
             {
-                ".github/workflows/a.yml": GOOD + "\n",
-                "x/action.yaml": "- uses: a/b@v1\n",
+                ".github/workflows/a.yml": workflow(GOOD) + "\n",
+                "x/action.yaml": composite("{uses: a/b@v1}") + "\n",
             }
         )
         self.assertEqual(
@@ -205,7 +269,7 @@ class CommandTests(unittest.TestCase):
         )
         ref = next(step["uses"] for step in action["runs"]["steps"] if "uses" in step)
         self.assertRegex(ref, r"^actions/setup-python@[0-9a-f]{40}$")
-        compact = json.dumps({"uses": ref}, separators=(",", ":"))
+        compact = composite(json.dumps({"uses": ref}, separators=(",", ":")))
         name = "x/action.yml"
         loose = compact.replace(ref, "actions/setup-python@v5")
         self.assertEqual(
