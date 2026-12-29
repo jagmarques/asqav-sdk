@@ -14,6 +14,8 @@ from unittest import mock
 
 import yaml
 
+from test_codemap import _repo
+
 ROOT = Path(__file__).resolve().parents[1]
 HASH = "11d5960a326750d5838078e36cf38b85af677262"
 GOOD = f"      - uses: actions/checkout@{HASH} # v4.4.0"
@@ -167,13 +169,15 @@ class CommandTests(unittest.TestCase):
     def tree(self, files):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        subprocess.run(["git", "init", "-q", folder.name], check=True)
-        for name, text in files.items():
-            path = Path(folder.name, name)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text, encoding="utf-8")
-        subprocess.run(["git", "add", "--", *files], cwd=folder.name, check=True)
-        return folder.name
+        return _repo(Path(folder.name), files)
+
+    def test_tracked_nested_action_keeps_utf8(self):
+        name = Path("nested/build/action.yaml")
+        text = "name: implantação\nruns: {using: composite, steps: [{uses: ./local}]}\n"
+        root = self.tree({str(name): text})
+        self.assertEqual(checker().action_files(root), [name])
+        self.assertEqual((root / name).read_bytes(), text.encode("utf-8"))
+        self.assertEqual(run(root), (0, "check_action_pins: 0 of 0 outside actions pinned, 1 files\n"))
 
     def test_one_loose_action_fails_with_its_place(self):
         root = self.tree(

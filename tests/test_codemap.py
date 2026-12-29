@@ -18,7 +18,7 @@ def _repo(root, files):
     for name, text in files.items():
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
+        path.write_text(text, encoding="utf-8")
     subprocess.run(["git", "add", "--", *files], cwd=root, check=True)
     return root
 
