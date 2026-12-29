@@ -30,7 +30,7 @@ def _tier_rows():
 
 def test_claude_code_row_is_detectable():
     row = next(r for r in _tier_rows() if r[0] == "asqav-claude-code")
-    assert row[2] == "Detectable"
+    assert row[2] == "Detectable", "incorrect Claude Code tier"
 
 
 def test_stated_stopping_count_matches_table():
@@ -38,8 +38,8 @@ def test_stated_stopping_count_matches_table():
     stopping = sum(1 for r in rows if r[2] in ("Strong", "Bounded"))
     m = re.search(COUNT, README.read_text(encoding="utf-8"))
     assert m, "count sentence missing"
-    assert int(m.group(1)) == stopping
-    assert int(m.group(2)) == len(rows)
+    assert int(m.group(1)) == stopping, "incorrect stopping count"
+    assert int(m.group(2)) == len(rows), "incorrect total count"
 
 
 def test_sdk_pretool_hook_row_is_strong():
@@ -59,11 +59,12 @@ def test_NEGCTL_incorrect_tier_and_stopping_counts(tmp_path, monkeypatch):
     fixture = tmp_path / "README.md"
     monkeypatch.setattr(sys.modules[__name__], "README", fixture)
     fixture.write_text(wrong_tier, encoding="utf-8")
-    with pytest.raises(AssertionError):
+    assert any(r[0] == "asqav-claude-code" and r[2] == "Strong" for r in _tier_rows())
+    with pytest.raises(AssertionError, match="^incorrect Claude Code tier"):
         test_claude_code_row_is_detectable()
-    for group in (1, 2):
+    for group, kind in ((1, "stopping"), (2, "total")):
         start, end = counts.span(group)
         wrong = text[:start] + str(int(counts[group]) + 1) + text[end:]
         fixture.write_text(wrong, encoding="utf-8")
-        with pytest.raises(AssertionError):
+        with pytest.raises(AssertionError, match=f"^incorrect {kind} count"):
             test_stated_stopping_count_matches_table()
