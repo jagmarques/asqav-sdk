@@ -228,6 +228,17 @@ jobs:
         ):
             self.assertTrue(problems(workflow(text)), text)
 
+    def test_negctl_the_composite_word_is_read_in_any_case(self):
+        for word in ("Composite", "COMPOSITE"):
+            text = composite("{uses: a/b@v4}").replace("composite", word)
+            self.assertEqual(len(problems(text)), 1, word)
+
+    def test_negctl_a_merge_key_does_not_hide_an_action(self):
+        anchors = "x: &s {uses: a/b@v4}\ny: &l [*s]\n"
+        for steps in ("- <<: *s", "- <<: [*s]", "- {name: n, <<: *s}"):
+            text = anchors + workflow(steps)
+            self.assertEqual(len(problems(text)), 1, steps)
+
 
 class CommandTests(unittest.TestCase):
     def tree(self, files):
