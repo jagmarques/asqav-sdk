@@ -281,6 +281,37 @@ def test_tool_name_falls_back_to_class_name(hook: AsqavSmolagentsHook) -> None:
     assert start_ctx["tool"] == "MyCustomTool"
 
 
+# === Refusal must propagate and block the tool (SDK 781 F1) ===
+
+
+def test_NEGCTL_tool_start_refusal_never_invokes_original_forward(hook) -> None:
+    from asqav.client import APIError
+
+    calls = []
+
+    def _forward(text):
+        calls.append(text)
+        return "ok"
+
+    del hook._sign_action
+    hook._agent.sign.side_effect = APIError("halted", 412)
+    tool = MagicMock()
+    tool.name = "calc"
+    tool.forward = _forward
+    hook.wrap_tool(tool)
+    refusal = None
+    try:
+        tool.forward("1+1")
+    except APIError as exc:
+        refusal = exc
+    assert refusal is not None, "cloud refusal was swallowed"
+    from asqav.client import AsqavRefusedError
+
+    assert isinstance(refusal, AsqavRefusedError)
+    assert refusal.status_code == 412
+    assert calls == []
+
+
 # === Cleanup ===
 
 

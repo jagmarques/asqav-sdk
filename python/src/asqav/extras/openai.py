@@ -9,6 +9,8 @@ from typing import Any
 import asqav
 from asqav._detectors import DetectorBlockedError
 
+from ._base import _raise_if_refused
+
 logger = logging.getLogger("asqav.extras.openai")
 
 
@@ -42,6 +44,7 @@ class _SignedCompletions:
         except DetectorBlockedError:
             raise
         except Exception as exc:
+            _raise_if_refused(exc)
             logger.warning(
                 "asqav sign failed (fail-soft), openai:chat:%s is not recorded: %s", model, exc
             )

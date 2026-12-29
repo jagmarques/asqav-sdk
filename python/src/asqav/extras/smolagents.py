@@ -15,7 +15,7 @@ except ImportError as err:
     ) from err
 
 from .._detectors import DetectorBlockedError
-from ..client import UnsignableTextError
+from ..client import AsqavRefusedError, UnsignableTextError
 from ._base import AsqavAdapter
 
 logger = logging.getLogger("asqav")
@@ -28,7 +28,7 @@ class AsqavSmolagentsHook(AsqavAdapter):
 
     Wraps smolagents Tool instances to sign ``tool:start``, ``tool:end``,
     and ``tool:error`` governance events on every tool invocation.
-    Signing is fail-open; a detector that blocks raises, and so does a call
+    Refusals and detector blocks raise, as does a call
     whose text cannot be signed, before the tool runs.
 
     Args:
@@ -70,7 +70,7 @@ class AsqavSmolagentsHook(AsqavAdapter):
                     "tool:start",
                     {"tool": tool_name, "input": input_preview},
                 )
-            except (DetectorBlockedError, UnsignableTextError):
+            except (AsqavRefusedError, DetectorBlockedError, UnsignableTextError):
                 raise
             except Exception as exc:
                 logger.warning("asqav tool:start signing failed (fail-open): %s", exc)
@@ -88,7 +88,7 @@ class AsqavSmolagentsHook(AsqavAdapter):
                         },
                         result=str(exc),
                     )
-                except DetectorBlockedError:
+                except (AsqavRefusedError, DetectorBlockedError):
                     raise
                 except Exception as sign_exc:
                     logger.warning(
@@ -106,7 +106,7 @@ class AsqavSmolagentsHook(AsqavAdapter):
                     },
                     result=result,
                 )
-            except DetectorBlockedError:
+            except (AsqavRefusedError, DetectorBlockedError):
                 raise
             except Exception as exc:
                 logger.warning("asqav tool:end signing failed (fail-open): %s", exc)
