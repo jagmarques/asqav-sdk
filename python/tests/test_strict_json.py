@@ -7,6 +7,7 @@ last-wins ingest would hash the bytes an attacker kept.
 
 from __future__ import annotations
 
+import ast
 import json
 from pathlib import Path
 
@@ -16,6 +17,30 @@ from asqav import strict_json
 from asqav.verifier import verify_receipt as vr
 
 _CORPUS = Path(__file__).resolve().parents[2] / "verifier" / "conformance-vectors"
+
+
+@pytest.mark.parametrize("bound", [2**9, strict_json.MAX_CANONICAL_INTEGER, 2**63])
+def test_integer_literal_limit_tracks_canonical_bound(bound):
+    tree = ast.parse(Path(strict_json.__file__).read_text())
+    assignment = next(node for node in tree.body if isinstance(node, ast.Assign)
+                      and any(isinstance(t, ast.Name) and t.id == "_MAX_INTEGER_LITERAL"
+                              for t in node.targets))
+    namespace = {"MAX_CANONICAL_INTEGER": bound}
+    exec(compile(ast.Module(body=[assignment], type_ignores=[]), "<limit>", "exec"), namespace)
+    assert namespace["_MAX_INTEGER_LITERAL"] == len(str(-bound))
+
+
+@pytest.mark.parametrize("sign", [-1, 1])
+def test_canonical_integer_signed_boundaries(sign):
+    bound = strict_json.MAX_CANONICAL_INTEGER
+    assert strict_json.loads(str(sign * bound)) == sign * bound
+    with pytest.raises(strict_json.UnsafeIntegerError):
+        strict_json.loads(str(sign * (bound + 1)))
+    overlong = str(sign * bound) + "00"
+    with pytest.raises(strict_json.UnsafeIntegerError) as error:
+        strict_json.loads(overlong)
+    assert overlong not in str(error.value)
+    assert "..." in str(error.value)
 
 
     # A duplicated member name at the top level raises the terminal error.

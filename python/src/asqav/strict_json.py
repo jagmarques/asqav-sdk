@@ -29,7 +29,7 @@ __all__ = [
 MAX_CANONICAL_INTEGER = 2**53
 
 #: Digits and sign of the longest integer literal inside that range.
-_MAX_INTEGER_LITERAL = 17
+_MAX_INTEGER_LITERAL = len(str(-MAX_CANONICAL_INTEGER))
 
 #: Largest integer magnitude the Asqav profile admits: draft Section 4 ends the
 #: safe interval at 2**53 - 1, one below the shared generic bound above.
