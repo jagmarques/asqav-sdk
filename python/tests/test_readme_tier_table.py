@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import re
+import sys
 from pathlib import Path
 
+import pytest
+
+COUNT = r"Only (\d+) of the (\d+) can actually stop"
 README = Path(__file__).resolve().parents[2] / "README.md"
 
 
@@ -24,7 +28,7 @@ def _tier_rows():
     return rows
 
 
-def test_NEGCTL_claude_code_row_is_detectable():
+def test_claude_code_row_is_detectable():
     row = next(r for r in _tier_rows() if r[0] == "asqav-claude-code")
     assert row[2] == "Detectable"
 
@@ -32,8 +36,7 @@ def test_NEGCTL_claude_code_row_is_detectable():
 def test_stated_stopping_count_matches_table():
     rows = _tier_rows()
     stopping = sum(1 for r in rows if r[2] in ("Strong", "Bounded"))
-    pat = r"Only (\d+) of the (\d+) can actually stop"
-    m = re.search(pat, README.read_text())
+    m = re.search(COUNT, README.read_text(encoding="utf-8"))
     assert m, "count sentence missing"
     assert int(m.group(1)) == stopping
     assert int(m.group(2)) == len(rows)
@@ -41,3 +44,26 @@ def test_stated_stopping_count_matches_table():
 
 def test_sdk_pretool_hook_row_is_strong():
     assert any(r[2] == "Strong" and "pretool" in r[0] for r in _tier_rows())
+
+
+def test_NEGCTL_incorrect_tier_and_stopping_counts(tmp_path, monkeypatch):
+    text = README.read_text(encoding="utf-8")
+    wrong_tier, changes = re.subn(
+        r"(?m)^(\| asqav-claude-code \| [^|\n]+ \| )Detectable( \|)$",
+        r"\1Strong\2",
+        text,
+    )
+    assert changes == 1, "expected one Detectable Claude Code row"
+    counts = re.search(COUNT, text)
+    assert counts is not None, "count sentence missing"
+    fixture = tmp_path / "README.md"
+    monkeypatch.setattr(sys.modules[__name__], "README", fixture)
+    fixture.write_text(wrong_tier, encoding="utf-8")
+    with pytest.raises(AssertionError):
+        test_claude_code_row_is_detectable()
+    for group in (1, 2):
+        start, end = counts.span(group)
+        wrong = text[:start] + str(int(counts[group]) + 1) + text[end:]
+        fixture.write_text(wrong, encoding="utf-8")
+        with pytest.raises(AssertionError):
+            test_stated_stopping_count_matches_table()
