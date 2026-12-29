@@ -312,6 +312,37 @@ def test_NEGCTL_tool_start_refusal_never_invokes_original_forward(hook) -> None:
     assert calls == []
 
 
+@pytest.mark.parametrize("event", ["tool:error", "tool:end"])
+def test_NEGCTL_refusal_after_forward_escapes(hook, event) -> None:
+    from asqav.client import APIError
+
+    def sign(action, *args, **kwargs):
+        if action == event:
+            raise APIError("refused", 403)
+        return MagicMock()
+
+    del hook._sign_action
+    hook._agent.sign.side_effect = sign
+    tool = _make_tool("calc")
+    forward = tool.forward
+    if event == "tool:error":
+        forward.side_effect = ValueError("invalid input")
+    hook.wrap_tool(tool)
+    outcome = None
+    try:
+        tool.forward("1+1")
+    except (APIError, ValueError) as exc:
+        outcome = exc
+    forward.assert_called_once_with("1+1")
+    assert [call.args[0] for call in hook._agent.sign.call_args_list] == ["tool:start", event]
+    assert isinstance(outcome, APIError), f"{event} refusal lost, got {outcome!r}"
+    from asqav.client import AsqavRefusedError
+
+    assert isinstance(outcome, AsqavRefusedError)
+    assert outcome.status_code == 403
+    assert isinstance(outcome.__cause__, APIError)
+
+
 # === Cleanup ===
 
 
