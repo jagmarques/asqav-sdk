@@ -142,6 +142,28 @@ describe("answers of the server that are not what the client expects", () => {
     }
   });
 
+  it.each(["agents list", "whoami"])("NEGCTL %s reads no agents only from a list", async (line) => {
+    vi.stubEnv("ASQAV_API_KEY", "sk_stub");
+    vi.spyOn(process, "exit").mockImplementation((code) => {
+      throw new Error(`exit ${code}`);
+    });
+    vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    const written = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    try {
+      const run = line.split(" ");
+      for (const body of ["{}", '{"agents":null}', '{"detail":"x"}', "null"]) {
+        answer(body);
+        await expect(runCli(run), body).rejects.toThrow("exit 1");
+      }
+      expect(written.mock.calls.join("")).not.toMatch(/No agents found|Key valid/);
+      answer('{"agents":[]}');
+      await runCli(run);
+      expect(written.mock.calls.join("")).toMatch(/No agents found|0 agent/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("does not read a signature verdict from truthiness", () => {
     const verificationDetail = { signatureValid: "false" as unknown as boolean, validationLabel: "anchor_pending" };
     expect(_signatureValid({ verified: false, verificationDetail })).toBe(false);

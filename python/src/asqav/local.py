@@ -76,7 +76,12 @@ def _load_ed25519_pem(key_path: Path, serialization: Any, key_cls: Any) -> Any:
         raise
     with os.fdopen(fd, "rb") as fh:
         raw = fh.read()
-    loaded = serialization.load_pem_private_key(raw, password=None)
+    from cryptography.exceptions import UnsupportedAlgorithm
+
+    try:
+        loaded = serialization.load_pem_private_key(raw, password=None)
+    except UnsupportedAlgorithm as exc:
+        raise ValueError(f"local key at {key_path} is not Ed25519: {exc}") from exc
     if not isinstance(loaded, key_cls):
         raise ValueError(f"local key at {key_path} is not Ed25519")
     return loaded

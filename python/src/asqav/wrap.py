@@ -295,15 +295,12 @@ def _refusal(request_id: Any) -> bytes:
 
 
 def _terminate(child: subprocess.Popen[bytes]) -> None:
+    child.terminate()
     try:
-        child.terminate()
-        try:
-            child.wait(timeout=1)
-        except subprocess.TimeoutExpired:
-            child.kill()
-            child.wait(timeout=1)
-    except ProcessLookupError:
-        pass
+        child.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        child.kill()
+        child.wait(timeout=1)
 
 
 def _poll_hangup(fd: int) -> bool:
@@ -335,14 +332,15 @@ def _epoll_hangup(fd: int) -> bool:
         )
 
 
-def _pipe_hangup(fd: int) -> bool | None:
+def _pipe_hangup(fd: int) -> bool:
     # A probe may exist yet reject pipes, even after a successful registration
+    faults = []
     for probe in (_poll_hangup, _kqueue_hangup, _epoll_hangup):
         try:
             return probe(fd)
-        except (AttributeError, OSError, TypeError, ValueError, NotImplementedError):
-            continue
-    return None
+        except (AttributeError, OSError, TypeError, ValueError, NotImplementedError) as exc:
+            faults.append(f"{probe.__name__}: {exc}")
+    raise OSError("no hangup probe works: " + "; ".join(faults))
 
 
 _OutputQueue = queue.Queue[bytes | bytearray | None]
@@ -352,6 +350,8 @@ class _RelayState:
     def __init__(self, child: subprocess.Popen[bytes]) -> None:
         self.child = child
         self.output_source = child.stdout
+        # Why the last hangup probe gave no answer
+        self.probe_fault: str | None = None
         # Without hangup notifications, reserve smaller reads for EOF lookahead
         self.lookahead = _LOOKAHEAD if self.writers_closed() is None else 1
         self.buffered = 0
@@ -368,6 +368,7 @@ class _RelayState:
 
     def writers_closed(self) -> bool | None:
         # The state lock also guards reader close and descriptor reuse
+        self.probe_fault = None
         source = self.output_source
         if source is None or source is not self.child.stdout:
             return None
@@ -376,7 +377,8 @@ class _RelayState:
             if not stat.S_ISFIFO(os.fstat(fd).st_mode):
                 return None
             return _pipe_hangup(fd)
-        except (AttributeError, OSError, TypeError, ValueError, NotImplementedError):
+        except (AttributeError, OSError, TypeError, ValueError, NotImplementedError) as exc:
+            self.probe_fault = str(exc)
             return None
 
     def read_clock(self) -> float:
@@ -524,13 +526,14 @@ def _queue_output(
         return state.buffer_output(chunk, chunks)
     state.pause_read(True)
     try:
-        while not state.stopped:
-            try:
-                chunks.put(chunk, timeout=0.05)
-                return True
-            except queue.Full:
-                pass
-        return False
+        with state.lock:
+            # Only the reader thread puts, so a free slot stays free
+            while not state.stopped and chunks.full():
+                state.lock.wait(timeout=0.05)
+            if state.stopped:
+                return False
+            chunks.put_nowait(chunk)
+            return True
     finally:
         state.pause_read(False)
 
@@ -583,9 +586,15 @@ def _queued_chunks(
             chunk = chunks.get(timeout=0.05)
         except queue.Empty:
             continue
+        with state.lock:
+            state.lock.notify_all()
         if chunk is None:
             return
         yield state.take_output(chunk, chunks) if isinstance(chunk, bytearray) else chunk
+
+
+def _relay_error(text: str, probe_fault: str | None) -> ChainError:
+    return ChainError(text if probe_fault is None else f"{text} (hangup unknown: {probe_fault})")
 
 
 def _await_relay(state: _RelayState) -> None:
@@ -607,15 +616,17 @@ def _await_relay(state: _RelayState) -> None:
                 if pending and (active_expired or wall_expired):
                     pending = not state.writers_closed()
                 if pending and active_expired:
-                    error = ChainError(
+                    error = _relay_error(
                         f"command exited with status {code}, but stdout did not reach EOF within "
-                        "1 second of reading; output may be incomplete"
+                        "1 second of reading; output may be incomplete",
+                        state.probe_fault,
                     )
                     break
                 if pending and wall_expired:
-                    error = ChainError(
+                    error = _relay_error(
                         f"command exited with status {code}, but stdout did not reach EOF within "
-                        "3 seconds while reading or waiting on backlog; output may be incomplete"
+                        "3 seconds while reading or waiting on backlog; output may be incomplete",
+                        state.probe_fault,
                     )
                     break
                 if now - max(exited, state.output_progress) >= 3:
@@ -632,11 +643,7 @@ def _reap_child(state: _RelayState) -> int:
         if not done or code is None:
             raise ChainError("relay stopped: command termination did not complete")
         return code
-    while True:
-        try:
-            return state.child.wait(timeout=0.1)
-        except subprocess.TimeoutExpired:
-            pass
+    return state.child.wait()
 
 
 def _relay(command: list[str], chain: Chain, session: str) -> int:

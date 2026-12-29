@@ -175,16 +175,25 @@ function printVerifyText(r: Awaited<ReturnType<typeof verifySignature>>): void {
   for (const line of NOT_PROVEN) process.stdout.write(`  ${line}\n`);
 }
 
+type AgentRow = { name?: string; agent_id?: string; algorithm?: string };
+
+/** Rows of an agents answer; any other shape is an error, not no agents. */
+function agentRows(data: unknown): AgentRow[] {
+  const rows = Array.isArray(data) ? data : (data as { agents?: unknown } | null | undefined)?.agents;
+  if (!Array.isArray(rows)) die("Error: response holds no list of agents");
+  return rows;
+}
+
 async function cmdAgentsList(): Promise<void> {
   ensureApiKey();
   try {
     const data = await request<unknown>("GET", "/agents");
-    const list = Array.isArray(data) ? data : (data as { agents?: unknown[] })?.agents ?? [];
-    if (!Array.isArray(list) || list.length === 0) {
+    const list = agentRows(data);
+    if (list.length === 0) {
       process.stdout.write("No agents found.\n");
       return;
     }
-    for (const a of list as Array<{ name?: string; agent_id?: string; algorithm?: string }>) {
+    for (const a of list) {
       process.stdout.write(`  ${a.name ?? "unknown"} (${a.agent_id ?? "unknown"}) [${a.algorithm ?? "unknown"}]\n`);
     }
   } catch (err) {
@@ -1213,7 +1222,7 @@ async function whoamiImpl(explicitKey?: string): Promise<void> {
     die(`Key rejected by API: ${(err as Error).message}`);
   }
 
-  const list = Array.isArray(data) ? data : ((data as { agents?: unknown[] })?.agents ?? []);
+  const list = agentRows(data);
   process.stdout.write(`Key valid. ${list.length} agent(s) accessible.\n`);
 }
 

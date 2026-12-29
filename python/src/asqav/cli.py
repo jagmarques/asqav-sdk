@@ -20,6 +20,7 @@ from asqav._useragent import USER_AGENT
 # Harness hooks (Claude Code PostToolUse/PreToolUse); not asqav/hooks.py,
 # which is in-process sign callbacks the agent opts into.
 from asqav.cli_hook import hook_app
+from asqav.client._errors import AsqavResponseError, require_list
 from asqav.credentials import resolve_api_base, resolve_api_key
 
 app = typer.Typer(
@@ -747,6 +748,15 @@ def replay(
         raise typer.Exit(code=1)
 
 
+def _rows(data: Any) -> list[Any]:
+    """Rows of a list answer; any other shape is an error, not an empty list."""
+    try:
+        return require_list(data)
+    except AsqavResponseError as exc:
+        print(f"Error: {exc}")
+        raise typer.Exit(code=1) from exc
+
+
 @agents_app.command("list")
 def agents_list() -> None:
     # List all agents for your organization.
@@ -767,7 +777,7 @@ def agents_list() -> None:
         print(f"Error: {exc}")
         raise typer.Exit(code=1) from exc
 
-    agents = data if isinstance(data, list) else data.get("agents", [])
+    agents = _rows(data.get("agents") if isinstance(data, dict) else data)
     if not agents:
         print("No agents found.")
         return
@@ -1296,7 +1306,7 @@ def _whoami_impl(api_key: str) -> None:
         typer.echo(f"Key rejected by API: {exc}")
         raise typer.Exit(code=1)
 
-    agents = data if isinstance(data, list) else data.get("agents", [])
+    agents = _rows(data.get("agents") if isinstance(data, dict) else data)
     typer.echo(f"Key valid. {len(agents)} agent(s) accessible.")
 
 

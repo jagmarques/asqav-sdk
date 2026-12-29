@@ -479,3 +479,18 @@ def test_command_line_reads_no_yes_from_truthiness(
         rows = [{"id": "k_1", "revoked": value}]
         monkeypatch.setattr(cli, "_session_request", lambda *_, rows=rows: rows)
         assert f"[{state}]" in CliRunner().invoke(cli.app, ["keys", "list"]).output
+
+
+@pytest.mark.parametrize("command", [["agents", "list"], ["whoami"]], ids=" ".join)
+def test_negctl_an_agent_command_reads_no_agents_only_from_a_list(server, monkeypatch, command):
+    monkeypatch.setattr(asqav, "init", lambda **_: None)
+    monkeypatch.setattr(cli, "_init_sdk", lambda: None)
+    monkeypatch.setenv("ASQAV_API_KEY", "sk_stub")
+    # NEGCTL: an object in place of the list may not read as no agents
+    for body in ({}, {"agents": None}, {"detail": "x"}, None):
+        server.answer(body)
+        result = CliRunner().invoke(cli.app, command)
+        assert result.exit_code == 1, body
+        assert "response is not a JSON array" in result.output
+    server.answer({"agents": []})
+    assert CliRunner().invoke(cli.app, command).exit_code == 0

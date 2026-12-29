@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import select
@@ -391,6 +392,33 @@ sys.exit(w.run_wrap(sys.argv[3:], sys.argv[1]))
     assert "no end receipt" in strict.stdout
 
 
+def _unknown_curve_key(tmp: Path) -> Path:
+    from cryptography.hazmat.primitives import serialization as s
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    # The PKCS8 bytes of a P-256 key, its curve id changed to an unknown one
+    der = ec.generate_private_key(ec.SECP256R1()).private_bytes(
+        s.Encoding.DER, s.PrivateFormat.PKCS8, s.NoEncryption()
+    )
+    known = bytes.fromhex("06082a8648ce3d030107")
+    assert known in der
+    body = base64.encodebytes(der.replace(known, known[:-1] + b"\x63")).decode()
+    path = tmp / "curve.pem"
+    path.write_text(f"-----BEGIN PRIVATE KEY-----\n{body}-----END PRIVATE KEY-----\n")
+    return path
+
+
+def test_negctl_a_key_of_an_unknown_curve_is_an_error_not_a_crash(bench: Bench) -> None:
+    assert bench.wrap(call(1)).returncode == 0
+    env = {"ASQAV_LOCAL_KEY_PATH": str(_unknown_curve_key(bench.tmp))}
+    args = ["wrap", "--local", "--out", str(bench.tmp / "new.json"), "--", *bench.server]
+    # NEGCTL: the unknown curve may not end in a traceback
+    for run in (bench.verify(**env), bench.cli(*args, **env)):
+        assert run.returncode == 1, run.stderr
+        assert "Traceback" not in run.stderr, run.stderr
+        assert run.stderr.startswith("Error: "), run.stderr
+
+
 @pytest.mark.parametrize("ignore_term", [False, True])
 def test_a_parser_fault_after_a_call_leaves_a_partial_run(
     bench: Bench, ignore_term: bool,
@@ -500,11 +528,15 @@ def read(fd, size):
             observed["eof_at"] = time.monotonic()
     return data
 class ObservedQueue(original_queue):
-    def put(self, item, block=True, timeout=None):
+    def full(self):
+        # The reader asks this while it waits for a free slot
         observed["depth"] = max(observed["depth"], self.qsize())
         observed["limit"] = self.maxsize
-        if self.full():
-            observed["full"] += 1
+        full = super().full()
+        observed["full"] += full
+        return full
+    def put(self, item, block=True, timeout=None):
+        self.full()
         return super().put(item, block, timeout)
 def send(self, data):
     if data == line.encode():
@@ -627,7 +659,7 @@ with os.fdopen(reader, "rb", buffering=0) as pipe:
             state.output_done = True
     state.lock.wait = advance
     w._await_relay(state)
-    print(now, state.error, data or pipe.read(12))
+    print("outcome", now, state.error, data or pipe.read(12))
     print("faults", len(faults), "lookahead", state.lookahead, file=sys.stderr)
 if sys.argv[1] != "True":
     os.close(writer)
@@ -639,9 +671,13 @@ if sys.argv[1] != "True":
     if failure == "all":
         assert "lookahead 4" in run.stderr, run.stderr
     if closed:
-        assert run.stdout.startswith("4.0 None "), run.stdout
+        assert run.stdout.startswith("outcome 4.0 None "), run.stdout
     else:
-        assert run.stdout.startswith("3.0 command exited with status 0, but stdout did not reach EOF")
+        assert run.stdout.startswith(
+            "outcome 3.0 command exited with status 0, but stdout did not reach EOF"
+        )
+    if failure == "all" and not closed:
+        assert "no hangup probe works" in run.stdout, run.stdout
     assert run.stdout.strip().endswith("b'still queued'")
 
 
@@ -1803,7 +1839,6 @@ def _quiet_reader_verify(bench: Bench, signed: bool, early: bool) -> None:
         assert "not a readable chain file" in strict.stdout + strict.stderr
 
 
-@pytest.mark.skipif(os.name != "posix", reason="POSIX inherited pipe lifecycle")
 @pytest.mark.parametrize("status", [0, 7])
 @pytest.mark.parametrize("signed", [False, True], ids=["silent", "one-signed-line"])
 def test_quiet_reader_early_eof_joins_and_closes(
@@ -1820,7 +1855,6 @@ def test_quiet_reader_early_eof_joins_and_closes(
     _quiet_reader_receipts(bench, signed, True, status)
 
 
-@pytest.mark.skipif(os.name != "posix", reason="POSIX inherited pipe lifecycle")
 @pytest.mark.parametrize("status", [0, 7])
 @pytest.mark.parametrize("signed", [False, True], ids=["silent", "one-signed-line"])
 def test_quiet_reader_late_eof_joins_and_closes_before_release(

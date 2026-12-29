@@ -79,7 +79,7 @@ describe("Agent.preflight", () => {
     }
   });
 
-  it("rejects unknown actions even on inactive policies", async () => {
+  it("NEGCTL rejects unknown actions even on inactive policies", async () => {
     for (const active of [true, false]) {
       const result = await checkPolicy("unknown", active);
       expect(result.checksComplete).toBe(false);
@@ -88,7 +88,7 @@ describe("Agent.preflight", () => {
     }
   });
 
-  it("rejects malformed policy fields", async () => {
+  it("NEGCTL rejects malformed policy fields", async () => {
     for (const [action, active, pattern] of [["alert", 1, "*"], ["alert", true, " "], [[], true, "*"]] as const) {
       const result = await checkPolicy(action, active, pattern);
       expect(result.checksComplete).toBe(false);
