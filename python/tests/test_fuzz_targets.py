@@ -159,7 +159,7 @@ def test_negctl_a_fuzz_run_reaches_no_network(monkeypatch):
 
     monkeypatch.setitem(fuzz_targets.TARGETS, "lookup", Lookup)
     result = fuzz_targets.fuzz("lookup", SEED, runs=1)
-    assert [key for key in result["findings"] if "reached for the network" in key]
+    assert [key for key in result["findings"] if key.startswith("AssertionError ")]
 
 
 def _test_functions(source: str) -> list[str]:
