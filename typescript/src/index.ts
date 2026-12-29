@@ -2261,9 +2261,6 @@ function _matchesPattern(pattern: string, actionType: string): boolean {
   );
 }
 
-const POLICY_ACTIONS: unknown[] = ["alert", "block", "block_and_alert", "suspend_agent"];
-const BLOCK_ACTIONS: unknown[] = ["block", "block_and_alert"];
-
 /** Names of active policies that block; a malformed row throws. */
 function blockingPolicies(policies: object[], actionType: string): unknown[] {
   const names: unknown[] = [];
@@ -2271,10 +2268,11 @@ function blockingPolicies(policies: object[], actionType: string): unknown[] {
     const active = requireBoolean(row, "is_active");
     const pattern = requireField(row, "action_pattern");
     const action = requireField(row, "action");
-    if (typeof pattern !== "string" || !pattern.trim() || !POLICY_ACTIONS.includes(action)) {
+    if (typeof pattern !== "string" || !pattern.trim()
+      || typeof action !== "string" || !SDK_CONSTANTS.POLICY_ACTIONS.includes(action)) {
       throw wrongShape("policy without a usable action_pattern or action");
     }
-    if (active && BLOCK_ACTIONS.includes(action) && _matchesPattern(pattern, actionType)) {
+    if (active && SDK_CONSTANTS.BLOCK_POLICY_ACTIONS.includes(action) && _matchesPattern(pattern, actionType)) {
       names.push((row as { name?: unknown }).name ?? "unknown");
     }
   }

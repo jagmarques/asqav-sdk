@@ -14,6 +14,7 @@ except ImportError:
     sys.exit(2 if sys.argv[1:3] == ["hook", "pretool"] else 1)
 
 from asqav import __version__
+from asqav._sdk_constants import POLICY_ACTIONS
 from asqav._useragent import USER_AGENT
 
 # Harness hooks (Claude Code PostToolUse/PreToolUse); not asqav/hooks.py,
@@ -918,10 +919,11 @@ def policies_create(
     name: str = typer.Option(..., "--name", help="Policy name."),
     pattern: str = typer.Option("*", "--pattern", help="Action pattern (e.g. data:*)."),
     action: str = typer.Option(
-        "block", "--action", help="One of: log, block, block_and_alert."
+        "block", "--action", help=f"One of: {', '.join(POLICY_ACTIONS)}."
     ),
 ) -> None:
-    # Create a new policy.
+    if action not in POLICY_ACTIONS:
+        raise typer.BadParameter(f"--action must be one of {', '.join(POLICY_ACTIONS)}")
     _init_sdk()
     from asqav.client._transport import _post
 

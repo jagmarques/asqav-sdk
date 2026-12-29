@@ -1,6 +1,8 @@
 {
+  "BLOCK_POLICY_ACTIONS": ["block", "block_and_alert"],
   "CODE_AUTHORSHIP_DOCS_URL": "https://asqav.com/docs/code-authorship-receipt",
   "KID_NOT_COVERED_NOTE": "signature.kid is missing or names no published key, and the signature does not cover it",
+  "POLICY_ACTIONS": ["alert", "block", "block_and_alert", "suspend_agent"],
   "RESPONSE_ERROR_DOCS_URL": "https://asqav.com/docs/sdk-errors",
   "RISK_ACCEPTANCE_DOCS_URL": "https://asqav.com/docs/risk-acceptance-receipt",
   "SHA256_HEX_PATTERN": "^sha256:[a-f0-9]{64}$",
