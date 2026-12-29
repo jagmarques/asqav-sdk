@@ -2609,7 +2609,7 @@ export class Agent {
           const suffix = status.suspended_reason ? ` (${status.suspended_reason})` : "";
           reasons.push(`agent is suspended${suffix}`);
         }
-        if (agentActive && (typeof status.revoked !== "boolean" || typeof status.suspended !== "boolean")) {
+        if (typeof status.revoked !== "boolean" || typeof status.suspended !== "boolean") {
           checksComplete = false;
           reasons.push("status check failed (revoked or suspended is not a boolean) - could not verify");
         }

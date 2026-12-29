@@ -153,6 +153,8 @@ describe("answers of the server that are not what the client expects", () => {
     ["no revoked", { suspended: false }],
     ["revoked as text", { revoked: "true", suspended: false }],
     ["suspended as null", { revoked: false, suspended: null }],
+    ["revoked with malformed suspended", { revoked: true, suspended: "x" }],
+    ["suspended with malformed revoked", { revoked: "true", suspended: true }],
   ])("preflight does not clear an agent on a status with %s", async (_name, status) => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
       Response.json(String(input).endsWith("/status") ? status : []));
