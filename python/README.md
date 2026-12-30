@@ -143,8 +143,8 @@ What it does not do:
   `verify --strict` fail. A server that prints logs with a brace to stdout causes that too.
 - A receipt holds the tool name and request id in clear and a SHA-256 of the line, not the
   arguments. Its decision `allow` means no policy was checked.
-- A receipt proves that the call was seen and signed, not that it ran. A refused call leaves
-  no receipt; in a batch, the calls signed before the refused one do.
+- A receipt proves that the call was seen and signed, not that it ran. If signing fails partway
+  through a batch, the whole batch is refused. Receipts for calls signed before the failure remain.
 - `--strict` refuses a run without an end receipt, also when later runs followed. After a
   killed run, start a new file. No check finds a chain that was deleted, cut back to an
   earlier end receipt, or rewritten by whoever holds the key.

@@ -101,12 +101,39 @@ class Bench:
         self.out.write_text(json.dumps(doc))
 
 
-def ask(live: subprocess.Popen, line: str) -> dict:
+def ask(live: subprocess.Popen, line: str, timeout: float = 10) -> dict:
     assert live.stdin is not None and live.stdout is not None
     live.stdin.write(line + "\n")
-    answer = live.stdout.readline()
-    assert answer, "no answer through the wrapper"
+    live.stdin.flush()
+    deadline = time.monotonic() + timeout
+    answer = bytearray()
+    while not answer.endswith(b"\n"):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not select.select([live.stdout], [], [], remaining)[0]:
+            live.kill()
+            live.wait(timeout=5)
+            raise TimeoutError("incomplete wrapper response")
+        byte = os.read(live.stdout.fileno(), 1)
+        assert byte, "no answer through the wrapper"
+        answer.extend(byte)
     return json.loads(answer)
+
+
+def test_ask_reaps_a_child_that_leaves_a_partial_response(bench: Bench) -> None:
+    code = "import sys; print('{', end='', flush=True); sys.stdin.read()"
+    live = subprocess.Popen(
+        [sys.executable, "-c", code], env=bench.env, text=True, bufsize=1,
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    )
+    try:
+        assert select.select([live.stdout], [], [], 5)[0]
+        with pytest.raises(TimeoutError, match="incomplete wrapper response"):
+            ask(live, call(1), timeout=0.25)
+        assert live.returncode == -signal.SIGKILL
+    finally:
+        if live.poll() is None:
+            live.kill()
+        live.communicate(timeout=5)
 
 
 def ended(live: subprocess.Popen) -> int | str:
@@ -114,6 +141,7 @@ def ended(live: subprocess.Popen) -> int | str:
         return live.wait(timeout=20)
     except subprocess.TimeoutExpired:
         live.kill()
+        live.wait(timeout=5)
         return "hang"
 
 
@@ -397,14 +425,16 @@ def _unknown_curve_key(tmp: Path) -> Path:
     from cryptography.hazmat.primitives.asymmetric import ec
 
     # The PKCS8 bytes of a P-256 key, its curve id changed to an unknown one
-    der = ec.generate_private_key(ec.SECP256R1()).private_bytes(
-        s.Encoding.DER, s.PrivateFormat.PKCS8, s.NoEncryption()
-    )
+    key = ec.generate_private_key(ec.SECP256R1())
+    form = s.PrivateFormat.PKCS8
+    pem = key.private_bytes(s.Encoding.PEM, form, s.NoEncryption()).splitlines()
+    der = base64.b64decode(b"".join(pem[1:-1]), validate=True)
     known = bytes.fromhex("06082a8648ce3d030107")
     assert known in der
-    body = base64.encodebytes(der.replace(known, known[:-1] + b"\x63")).decode()
+    body = base64.b64encode(der.replace(known, known[:-1] + b"\x63", 1))
+    rows = [body[i:i + 64] for i in range(0, len(body), 64)]
     path = tmp / "curve.pem"
-    path.write_text(f"-----BEGIN PRIVATE KEY-----\n{body}-----END PRIVATE KEY-----\n")
+    path.write_bytes(b"\n".join([pem[0], *rows, pem[-1], b""]))
     return path
 
 
@@ -457,7 +487,57 @@ sys.exit(w.run_wrap(sys.argv[2:], sys.argv[1]))
     assert len(bench.seen.read_text().splitlines()) == 1
 
 
-_BUSY_OUTPUT = """
+_RELAY_CLOCK = """
+import threading
+from types import SimpleNamespace
+import asqav.wrap as w
+
+now = 0.0
+checked = None
+relay = None
+exited = threading.Event()
+running = threading.Event()
+original_await = w._await_relay
+w.time = SimpleNamespace(monotonic=lambda: now)
+
+def observe(state):
+    global relay
+    relay = state
+    wait, poll = state.lock.wait, state.child.poll
+    watchdog = threading.current_thread()
+    status = None
+    def observe_poll():
+        nonlocal status
+        result = poll()
+        if threading.current_thread() is watchdog:
+            status = result
+        return result
+    def observe_wait(timeout=None):
+        global checked
+        if threading.current_thread() is watchdog and status is None:
+            running.set()
+        if threading.current_thread() is watchdog and status is not None:
+            checked = now
+            exited.set()
+            state.lock.notify_all()
+        return wait(timeout)
+    state.child.poll, state.lock.wait = observe_poll, observe_wait
+    try:
+        original_await(state)
+    finally:
+        state.child.poll, state.lock.wait = poll, wait
+w._await_relay = observe
+
+def advance(seconds):
+    global now
+    assert exited.wait(5), "watchdog missed child exit"
+    with relay.lock:
+        now += seconds
+        relay.lock.notify_all()
+        assert relay.lock.wait_for(lambda: checked == now or relay.error is not None, 5)
+"""
+
+_BUSY_OUTPUT = _RELAY_CLOCK + """
 import json, os, queue, subprocess, sys, threading, time
 from pathlib import Path
 import asqav.wrap as w
@@ -467,7 +547,7 @@ if mode.startswith("portable-"):
     from types import SimpleNamespace
     w.select = SimpleNamespace()
     mode = mode.removeprefix("portable-")
-started = time.monotonic()
+started = now
 observed = {
     "startup": started, "full": 0, "chunks": 0, "sent": [], "eof": False,
     "depth": 0, "limit": 0,
@@ -479,6 +559,10 @@ child = None
 output_fd = None
 writer = None
 stop = threading.Event()
+saturated = threading.Event()
+exit_recorded = threading.Event()
+written = threading.Event()
+refill = threading.Semaphore(0)
 def write_all(fd, data):
     remaining = memoryview(data)
     while remaining:
@@ -488,21 +572,26 @@ def write_all(fd, data):
 def produce(fd):
     try:
         write_all(fd, line.encode() * count)
-        deadline = time.monotonic() + 6
-        while mode == "busy" and time.monotonic() < deadline:
-            if stop.wait(0.145):
-                break
-            write_all(fd, line.encode())
-            observed["writes"] += 1
+        if mode == "busy":
+            written.set()
+            while refill.acquire(timeout=15):
+                if stop.is_set():
+                    break
+                write_all(fd, line.encode())
+                observed["writes"] += 1
+                written.set()
+            assert stop.is_set()
     except BrokenPipeError:
         pass
     finally:
-        observed["writer_done"] = time.monotonic()
+        observed["writer_done"] = now
         os.close(fd)
+        written.set()
 def watch_exit():
     observed["child_code"] = child.wait(timeout=5 if count == 24 else 8)
-    observed["child_exit"] = time.monotonic()
+    observed["child_exit"] = now
     Path(report).with_suffix(".exited").touch()
+    exit_recorded.set()
 def popen(*args, **kwargs):
     global child, output_fd, writer
     read_fd, write_fd = os.pipe()
@@ -525,23 +614,44 @@ def read(fd, size):
         observed["chunks"] += bool(data)
         if not data:
             observed["eof"] = True
-            observed["eof_at"] = time.monotonic()
+            observed["eof_at"] = now
     return data
 class ObservedQueue(original_queue):
+    def __init__(self, *args, **kwargs):
+        global output_queue
+        super().__init__(*args, **kwargs)
+        output_queue = self
     def full(self):
         # The reader asks this while it waits for a free slot
         observed["depth"] = max(observed["depth"], self.qsize())
         observed["limit"] = self.maxsize
         full = super().full()
         observed["full"] += full
+        if full:
+            saturated.set()
         return full
     def put(self, item, block=True, timeout=None):
         self.full()
         return super().put(item, block, timeout)
 def send(self, data):
     if data == line.encode():
-        time.sleep(0.145)
-        observed["sent"].append(time.monotonic())
+        assert exited.wait(5) and exit_recorded.wait(5) and written.wait(5)
+        if relay.lookahead > 1 and mode == "busy":
+            assert saturated.wait(5)
+        with relay.lock:
+            def ready():
+                if relay.output_eof:
+                    return True
+                if relay.lookahead > 1:
+                    return mode == "busy" and relay.read_started is None
+                return relay.read_started is None and output_queue.full()
+            assert relay.lock.wait_for(ready, 5)
+            advance(0.15625)
+        observed["sent"].append(now)
+        if mode == "busy" and relay.error is None:
+            written.clear()
+            refill.release()
+            assert written.wait(5)
     return original_send(self, data)
 def append(self, event, name, context):
     self.counts[event] += 1
@@ -556,8 +666,9 @@ except w.ChainError as exc:
     print(exc, file=sys.stderr)
     code = 1
 finally:
-    observed["returned"] = time.monotonic()
+    observed["returned"] = now
     stop.set()
+    refill.release()
     if writer is not None:
         writer.join(timeout=2)
         observed["writer_joined"] = not writer.is_alive()
@@ -821,6 +932,8 @@ def test_busy_inherited_stdout_full_queue_fails_closed(bench: Bench, mode: str) 
     assert "3 seconds while reading or waiting on backlog" in observed["error"]
     assert run.returncode == 1, run.stderr
     assert not observed["eof"]
+    assert observed["writer_done"] >= observed["returned"]
+    assert observed["writes"] > count
     assert "stdout did not reach EOF" in observed["error"]
     assert "end" not in [c["event"] for c in observed["events"]]
 
@@ -867,63 +980,39 @@ def test_child_exit_completes_with_parent_stdin_open(bench: Bench) -> None:
 
 @pytest.mark.parametrize("exit_code", [0, 7])
 def test_inherited_stdout_without_eof_fails_closed(bench: Bench, exit_code: int) -> None:
-    marker = bench.tmp / "descendant-finished"
-    ready = bench.tmp / "command-exiting"
-    descendant = (
-        "import time; from pathlib import Path; time.sleep(4); "
-        f"Path({str(marker)!r}).touch()"
-    )
-    server = (
-        "import subprocess, sys; "
-        f"subprocess.Popen([sys.executable, '-c', {descendant!r}], "
-        "stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL); "
-        f"print({call(1, 'before_exit')!r}, flush=True); "
-        f"__import__('pathlib').Path({str(ready)!r}).touch(); sys.exit({exit_code})"
-    )
-    live = bench.live(sys.executable, "-c", server)
+    case = bench.tmp
+    (case / "holder.py").write_text(_QUIET_READER_HOLDER)
+    live = bench.live(sys.executable, "-c", _QUIET_READER_CHILD,
+                      str(case), str(exit_code), call(1, "before_exit"))
     try:
-        wait_for_file(ready)
-        assert live.wait(timeout=2.5) == 1
-        assert not marker.exists()
-        stdout, stderr = live.communicate(timeout=0.5)
+        wait_for_file(case / "holder-ready.json")
+        assert live.wait(timeout=5) == 1
+        assert not (case / "release").exists()
+        assert not (case / "holder-done.json").exists()
+        stdout, stderr = live.communicate(timeout=2)
     finally:
+        (case / "release").touch()
         if live.poll() is None:
             live.kill()
         live.communicate(timeout=2)
+        _quiet_reader_finished(case)
     assert stdout.strip() == call(1, "before_exit")
     assert f"command exited with status {exit_code}" in stderr
     assert "stdout did not reach EOF" in stderr
     assert "output may be incomplete" in stderr
     assert [c["event"] for c in bench.contexts()] == ["tool_call"]
     assert "no end receipt" in bench.verify("--strict").stdout
-    wait_for_file(marker, timeout=5)
 
 
 @pytest.mark.parametrize("exit_code", [0, 7])
 def test_inherited_stdout_eof_drains_a_slow_command(bench: Bench, exit_code: int) -> None:
-    ready = bench.tmp / "command-started"
-    descendant = (
-        "import sys, time; time.sleep(0.2); "
-        f"sys.stdout.write({call(2, 'tail')!r}); sys.stdout.flush()"
-    )
-    server = (
-        "import subprocess, sys, time; from pathlib import Path; "
-        f"Path({str(ready)!r}).touch(); time.sleep(1.25); "
-        f"print({call(1, 'before_exit')!r}, flush=True); "
-        f"subprocess.Popen([sys.executable, '-c', {descendant!r}], "
-        "stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL); "
-        f"sys.exit({exit_code})"
-    )
-    live = bench.live(sys.executable, "-c", server)
-    try:
-        wait_for_file(ready)
-        stdout, stderr = live.communicate(timeout=4)
-    finally:
-        if live.poll() is None:
-            live.kill()
-        live.communicate(timeout=2)
-    assert live.returncode == exit_code, stderr
-    assert stdout == call(1, "before_exit") + "\n" + call(2, "tail")
+    report = _quiet_reader_run(bench, exit_code, "tail", True)
+    assert report["code"] == exit_code, report
+    assert report["child_exit"] >= 1.25
+    assert report["child_exit"] < report["released_at"] <= report["returned"]
+    assert not report["before_release"]["released"]
+    assert report["at_return"]["released"]
+    assert [c["request_id"] for c in bench.contexts()[:-1]] == ["1", "2"]
     assert [c["event"] for c in bench.contexts()] == ["tool_call", "tool_call", "end"]
     assert bench.contexts()[-1]["exit_code"] == exit_code
     assert bench.verify("--strict").returncode == 0
@@ -948,43 +1037,62 @@ def test_stdout_eof_closes_child_stdin_with_parent_still_open(bench: Bench) -> N
     assert bench.contexts()[-1]["exit_code"] == 7
 
 
-def test_a_read_fault_reaps_a_command_ignoring_sigterm(bench: Bench) -> None:
+@pytest.mark.parametrize("escalate", [True, False], ids=["kill", "negctl-release"])
+def test_a_read_fault_reaps_a_command_ignoring_sigterm(bench: Bench, escalate: bool) -> None:
     pid_file = bench.tmp / "child.pid"
+    status = bench.tmp / "reaped"
     server = (
-        "import os, signal, sys, time; from pathlib import Path; "
+        "import os, signal, sys; from pathlib import Path; "
         "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+        "signal.signal(signal.SIGUSR1, lambda *_: sys.exit(0)); "
         f"Path({str(pid_file)!r}).write_text(str(os.getpid())); "
-        "print(os.getpid(), flush=True); time.sleep(5)"
+        "print(os.getpid(), flush=True); signal.pause()"
     )
     code = """
-import os, sys
+import os, signal, sys
+from pathlib import Path
 import asqav.wrap as w
-original_read = os.read
+original_read, original_reap = os.read, w._reap_child
 def read(fd, size):
     data = original_read(fd, size)
     if fd != 0 and data:
         raise OSError("read failure with live child")
     return data
-os.read = read
-sys.exit(w.run_wrap(sys.argv[2:], sys.argv[1]))
+def reap(state):
+    result = original_reap(state)
+    Path(sys.argv[2]).write_text(str(result))
+    return result
+if sys.argv[3] == "release":
+    w.subprocess.Popen.kill = lambda self: self.send_signal(signal.SIGUSR1)
+os.read, w._reap_child = read, reap
+sys.exit(w.run_wrap(sys.argv[4:], sys.argv[1]))
 """
     live = subprocess.Popen(
-        [sys.executable, "-c", code, str(bench.out), sys.executable, "-c", server],
-        env=bench.env, text=True, stdin=subprocess.PIPE,
+        [sys.executable, "-c", code, str(bench.out), str(status),
+         "kill" if escalate else "release", sys.executable, "-c", server],
+        env=bench.env, text=True, stdin=subprocess.PIPE, start_new_session=True,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
     try:
         _stdout, stderr = live.communicate(timeout=8)
+        assert live.returncode == 1, stderr
+        assert "read failure with live child" in stderr
+        assert "command termination did not complete" not in stderr
+        assert bench.out.read_bytes() == b""
+        reaped = int(status.read_text())
+        if escalate:
+            assert reaped == -signal.SIGKILL
+        else:
+            assert reaped == 0
+            assert reaped != -signal.SIGKILL
+        with pytest.raises(ProcessLookupError):
+            os.kill(int(pid_file.read_text()), 0)
     finally:
-        if live.poll() is None:
-            live.kill()
+        try:
+            os.killpg(live.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
         live.communicate(timeout=2)
-    assert live.returncode == 1, stderr
-    assert "read failure with live child" in stderr
-    assert "command termination did not complete" not in stderr
-    assert bench.out.read_bytes() == b""
-    with pytest.raises(ProcessLookupError):
-        os.kill(int(pid_file.read_text()), 0)
 
 
 def test_large_duplex_messages_do_not_block_each_other(bench: Bench) -> None:
@@ -1030,46 +1138,69 @@ def test_a_refusal_write_error_is_never_a_clean_child_exit(monkeypatch) -> None:
 def test_a_parser_fault_is_not_lost_at_child_exit(
     bench: Bench, inherited_stdout: bool,
 ) -> None:
-    server = bench.tmp / "exit.py"
-    marker = bench.tmp / "parsing"
-    server.write_text(
-        "import pathlib, subprocess, sys, time\n"
-        + (
-            "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(6)'], "
-            "stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
-            if inherited_stdout else ""
-        )
-        + "sys.stdin.readline()\n"
-        + "print('{\"id\": 1, \"result\": {}}', flush=True)\n"
-        + f"while not pathlib.Path({str(marker)!r}).exists(): time.sleep(0.01)\n"
-    )
-    code = """
-import sys, time
+    case = bench.tmp
+    (case / "holder.py").write_text(_QUIET_READER_HOLDER)
+    server = """
+import subprocess, sys
 from pathlib import Path
-import asqav.wrap as w
-original_calls = w.read_calls
+case = Path(sys.argv[1])
+if sys.argv[2] == "hold":
+    subprocess.Popen([sys.executable, str(case / "holder.py"), str(case)],
+                     stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+sys.stdin.readline()
+print('{"id": 1, "result": {}}', flush=True)
+assert sys.stdin.readline().strip() == "exit"
+"""
+    code = _RELAY_CLOCK + """
+import os, sys
+from pathlib import Path
+case = Path(sys.argv[2])
+original_calls, original_init = w.read_calls, w._RelayState.__init__
+def initialize(self, child):
+    global command, process
+    original_init(self, child)
+    process = child
+    command = os.dup(child.stdin.fileno())
 def read_calls(line):
     if b'"id": 2' in line:
-        Path(sys.argv[2]).touch()
-        time.sleep(0.2)
+        os.write(command, b"exit\\n")
+        os.close(command)
+        assert process.wait(timeout=5) == 0
+        assert not (case / "release").exists()
+        assert not (case / "holder-done.json").exists()
+        (case / "exit-observed").touch()
         raise TypeError("parser failed during child exit")
     return original_calls(line)
-w.read_calls = read_calls
+w.read_calls, w._RelayState.__init__ = read_calls, initialize
 sys.exit(w.run_wrap(sys.argv[3:], sys.argv[1]))
 """
     command = [
-        sys.executable, "-c", code, str(bench.out), str(marker),
-        sys.executable, str(server),
+        sys.executable, "-c", code, str(bench.out), str(case),
+        sys.executable, "-c", server, str(case), "hold" if inherited_stdout else "close",
     ]
-    with subprocess.Popen(
+    live = subprocess.Popen(
         command, env=bench.env, text=True, bufsize=1,
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-    ) as live:
+    )
+    try:
         assert "result" in ask(live, call(1))
+        if inherited_stdout:
+            wait_for_file(case / "holder-ready.json")
         live.stdin.write(call(2) + "\n")
         live.stdin.flush()
-        assert live.wait(timeout=4) == 1
+        assert live.wait(timeout=8) == 1
+        assert (case / "exit-observed").exists()
         assert "parser failed during child exit" in live.stderr.read()
+        if inherited_stdout:
+            assert not (case / "release").exists()
+            assert not (case / "holder-done.json").exists()
+    finally:
+        (case / "release").touch()
+        if live.poll() is None:
+            live.kill()
+        live.communicate(timeout=2)
+        if inherited_stdout:
+            _quiet_reader_finished(case)
     assert [c["event"] for c in bench.contexts()] == ["tool_call"]
     strict = bench.verify("--strict")
     assert strict.returncode == 1
@@ -1091,6 +1222,17 @@ for event in ("tool_call", "end", "tool_call"):
     run = bench.run(sys.executable, "-c", code, str(bench.out))
     assert [c["event"] for c in bench.contexts()] == ["tool_call", "end"], run.stderr
     assert run.stdout.startswith("refused: ") and "the run has ended" in run.stdout
+
+
+def test_batch_refusal_keeps_the_signed_prefix(bench: Bench) -> None:
+    batch = f"[{call(1)}, {call(2, chr(0xD800))}]"
+    run = bench.wrap(batch)
+    replies = [json.loads(line) for line in run.stdout.splitlines()]
+    assert [(r["id"], r["error"]["code"]) for r in replies] == [(1, -32001), (2, -32001)]
+    assert not bench.seen.read_bytes()
+    receipts = json.loads(bench.out.read_text())["receipts"]
+    assert [r["payload"]["tool_name"] for r in receipts] == ["read_file", "asqav:wrap-end"]
+    assert receipts[0]["payload"]["context"]["request_id"] == "1"
 
 
 def test_a_full_disk_refuses_the_call_and_keeps_the_file(bench: Bench) -> None:
@@ -1136,6 +1278,7 @@ def test_another_key_or_a_bad_agent_name_does_not_start(bench: Bench) -> None:
                 "tool name and request id in clear",
                 "no policy was checked",
                 "not that it ran",
+                "the whole batch is refused",
                 "its own file",
                 "can read the key",
             ],
@@ -1155,7 +1298,7 @@ def test_help_and_readme_state_the_limits(bench: Bench, command: str, claims: li
         assert claim in readme
 
 
-_SLOW_DRAIN = """
+_SLOW_DRAIN = _RELAY_CLOCK + """
 import json, sys, time
 from pathlib import Path
 import asqav.wrap as w
@@ -1171,7 +1314,7 @@ def initialize(self, child):
     global state, stdout_fd
     original_init(self, child)
     state, stdout_fd = self, child.stdout.fileno()
-    observed["initialized"] = time.monotonic()
+    observed["initialized"] = now
 w._RelayState.__init__ = initialize
 def read(fd, size):
     data = original_read(fd, size)
@@ -1185,14 +1328,15 @@ w.os.read = read
 def slow():
     state.child.wait(timeout=5)
     observed["status"] = state.child.returncode
-    observed["exit_observed"] = time.monotonic()
-    observed["started"] = time.monotonic()
+    observed["exit_observed"] = now
+    observed["started"] = now
     observed["bytes_before_slow"] = observed["read_bytes"]
     observed["newlines_before_slow"] = observed["read_newlines"]
     observed["eof_before_slow"] = observed["eof"]
     ready.touch()
-    time.sleep(1.5)
-    observed["elapsed"] = time.monotonic() - observed["started"]
+    advance(1.5)
+    assert relay.error is None
+    observed["elapsed"] = now - observed["started"]
 def sign(chain, line, context):
     if str(mode) == "sign" and context["direction"] == "from_command":
         slow()
@@ -1453,7 +1597,7 @@ def test_duplicate_stdout_closes_on_normal_and_exceptional_exit(bench: Bench, mo
     assert observed["restored"]
 
 
-_R5_MULTI_APPEND = """
+_R5_MULTI_APPEND = _RELAY_CLOCK + """
 import json, sys, time
 from pathlib import Path
 import asqav.wrap as w
@@ -1464,9 +1608,13 @@ original_append = w.Chain.append
 original_fail = w._RelayState.fail
 state = None
 events = []
-count = 0
+def release_after_failure():
+    global now
+    with state.lock:
+        assert state.stopped
+        now += 0.5
 def record(phase, **fields):
-    events.append({"phase": phase, "at": time.monotonic(), **fields})
+    events.append({"phase": phase, "at": now, **fields})
 def initialize(self, child):
     global state
     original_init(self, child)
@@ -1475,18 +1623,22 @@ def fail(self, error):
     record("fail", error=str(error), progress=self.output_progress)
     return original_fail(self, error)
 def append(self, event, name, context):
-    global count
     if event == "tool_call":
-        count += 1
         status = state.child.wait(timeout=5)
         with state.lock:
             assert state.lock.wait_for(lambda: state.output_eof, timeout=5)
             eof = state.output_eof
+        assert exited.wait(5)
         record("start", event=event, request_id=context["request_id"],
-               status=status, eof=eof)
+               status=status, eof=eof, progress=state.output_progress)
         ready.touch()
-        delay = 0.9 if mode == "progress" else (3.8 if count == 1 else 0)
-        time.sleep(delay)
+        if mode == "progress":
+            advance(1)
+            assert state.error is None
+        else:
+            advance(3.5)
+            assert state.error is not None
+            release_after_failure()
     else:
         record("start", event=event)
     original_append(self, event, name, context)
@@ -1568,8 +1720,10 @@ def test_multicall_post_eof_drain_tracks_each_signed_append(
     assert [e["phase"] for e in events] == ["start", "commit"] * 5 + ["return"]
     assert [e["event"] for e in events[:-1]] == ["tool_call"] * 8 + ["end"] * 2
     for start, commit in zip(events[0:8:2], events[1:8:2]):
-        assert commit["at"] - start["at"] >= 0.9
-    assert events[7]["at"] - events[0]["at"] >= 3.6
+        assert start["progress"] == start["at"]
+        assert commit["at"] - start["at"] == 1
+    assert events[7]["at"] - events[0]["at"] == 4
+    assert [e["progress"] for e in events[0:8:2]] == [0, 1, 2, 3]
     contexts = bench.contexts()
     assert [c["event"] for c in contexts] == ["tool_call"] * 4 + ["end"]
     assert [c["request_id"] for c in contexts[:-1]] == ["1", "2", "3", "4"]
@@ -1604,7 +1758,8 @@ def test_multicall_post_eof_genuine_no_progress_still_fails(bench: Bench) -> Non
     assert commits[0]["event"] == "tool_call"
     assert failures[0]["at"] - failures[0]["progress"] >= 3
     assert starts[0]["at"] < failures[0]["at"] < commits[0]["at"]
-    assert commits[0]["at"] - starts[0]["at"] >= 3.8
+    assert commits[0]["at"] - starts[0]["at"] == 4
+    assert [e["phase"] for e in events[:3]] == ["start", "fail", "commit"]
     assert events[-1]["phase"] == "return"
     contexts = bench.contexts()
     assert [c["event"] for c in contexts] == ["tool_call"]
@@ -1629,15 +1784,23 @@ limit = time.monotonic() + 20
 while not (case / "release").exists() and time.monotonic() < limit:
     time.sleep(0.01)
 reason = "release" if (case / "release").exists() else "deadline"
+if len(sys.argv) > 2 and reason == "release":
+    sys.stdout.write(sys.argv[2])
+    sys.stdout.flush()
 os.close(1)
-(case / "holder-done.json").write_text(json.dumps({"reason": reason}))
+done = case / "holder-done.tmp"
+done.write_text(json.dumps({"reason": reason}))
+done.replace(case / "holder-done.json")
 """
 
 _QUIET_READER_CHILD = r"""
 import subprocess, sys, time
 from pathlib import Path
 case = Path(sys.argv[1])
-subprocess.Popen([sys.executable, str(case / "holder.py"), str(case)],
+tail = sys.argv[4:]
+if tail:
+    assert sys.stdin.readline().strip() == "go"
+subprocess.Popen([sys.executable, str(case / "holder.py"), str(case), *tail],
                  stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 limit = time.monotonic() + 5
 while not (case / "holder-ready.json").exists() and time.monotonic() < limit:
@@ -1650,15 +1813,23 @@ if line:
 sys.exit(int(sys.argv[2]))
 """
 
-_QUIET_READER_RUNNER = r"""
+_QUIET_READER_RUNNER = _RELAY_CLOCK + """
 import json, sys, threading, time
 from pathlib import Path
 import asqav.wrap as w
 
 case, out = Path(sys.argv[1]), sys.argv[2]
-status, timing, line = sys.argv[3:]
+status, timing, line, *tail = sys.argv[3:]
 report, states, readers = {}, [], []
 created = threading.Event()
+forwarded = threading.Event()
+original_send = w._Port.send
+def send(self, data):
+    original_send(self, data)
+    with states[0].lock:
+        forwarded.set()
+        states[0].lock.notify_all()
+w._Port.send = send
 original_state, original_reader = w._RelayState, w._read_output
 
 
@@ -1670,7 +1841,7 @@ def snapshot():
     reader = readers[0] if readers else None
     if reader is not None:
         reader.join(0)
-    return {"at": time.monotonic(), "source_closed": states[0].child.stdout.closed,
+    return {"at": now, "source_closed": states[0].child.stdout.closed,
             "reader_seen": reader is not None,
             "reader_joined": reader is not None and not reader.is_alive(),
             "released": (case / "release").exists(),
@@ -1681,6 +1852,8 @@ class ObservedState(original_state):
     def __init__(self, child):
         super().__init__(child)
         states.append(self)
+        if tail:
+            self.release_command = w.os.dup(child.stdin.fileno())
         created.set()
 
 
@@ -1690,47 +1863,56 @@ def read_output(*args):
 
 
 def observe_exit():
+    global now
     try:
         if not created.wait(8):
             raise AssertionError("relay state startup timeout")
         child = states[0].child
-        limit = time.monotonic() + 8
-        while child.poll() is None and time.monotonic() < limit:
-            time.sleep(0.01)
-        if child.poll() is None:
-            raise AssertionError("command startup or exit timeout")
-        report["child_exit"] = time.monotonic()
+        if tail:
+            assert running.wait(5)
+            with states[0].lock:
+                assert child.poll() is None
+                now += 1.25
+                w.os.write(states[0].release_command, b"go\\n")
+                w.os.close(states[0].release_command)
+        assert exited.wait(5)
+        report["child_exit"] = now
         report["child_status"] = child.poll()
         save("child-exit.json", {"at": report["child_exit"]})
-        if timing == "early":
-            remaining = report["child_exit"] + 0.25 - time.monotonic()
-            if remaining > 0:
-                time.sleep(remaining)
+        if timing in ("early", "tail"):
+            advance(0.25)
             report["before_release"] = snapshot()
-            report["released_at"] = time.monotonic()
+            report["released_at"] = now
             (case / "release").touch()
+        else:
+            with relay.lock:
+                assert relay.lock.wait_for(
+                    lambda: (not line or forwarded.is_set()) and relay.read_started is not None, 5
+                )
+                advance(1.25)
     except BaseException as error:
         report["observer_error"] = repr(error)
 
 
 def run():
+    global now
     w._RelayState, w._read_output = ObservedState, read_output
     watcher = threading.Thread(target=observe_exit, daemon=True)
     watcher.start()
     try:
-        command = [sys.executable, str(case / "child.py"), str(case), status, line]
+        command = [sys.executable, str(case / "child.py"), str(case), status, line, *tail]
         try:
             report["code"] = w.run_wrap(command, out)
         except w.ChainError as error:
             report["error"] = str(error)
             report["code"] = 1
-        report["returned"] = time.monotonic()
+        report["returned"] = now
         report["at_return"] = snapshot()
         save("relay-return.json", report["at_return"])
         if timing == "late":
-            time.sleep(0.30)
+            now += 0.5
             report["at_grace"] = snapshot()
-            report["released_at"] = time.monotonic()
+            report["released_at"] = now
             (case / "release").touch()
     finally:
         (case / "release").touch()
@@ -1767,8 +1949,12 @@ def _quiet_reader_run(bench: Bench, status: int, timing: str, signed: bool):
                          ("reader.py", _QUIET_READER_RUNNER)):
         (case / name).write_text(source)
     line = call(1, "quiet_reader") if signed else ""
+    tail = []
+    if timing == "tail":
+        line = call(1, "before_exit")
+        tail = [call(2, "tail")]
     command = [sys.executable, str(case / "reader.py"), str(case), str(bench.out),
-               str(status), timing, line]
+               str(status), timing, line, *tail]
     live = subprocess.Popen(command, env=bench.env, text=True,
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, start_new_session=True)
@@ -1793,7 +1979,8 @@ def _quiet_reader_run(bench: Bench, status: int, timing: str, signed: bool):
     assert report["observer_joined"], report
     assert report["child_status"] == status, report
     assert live.returncode == report["code"], (stderr, report)
-    assert stdout == (line + "\n" if signed else ""), (stdout, stderr, report)
+    expected = (line + "\n" if signed else "") + "".join(tail)
+    assert stdout == expected, (stdout, stderr, report)
     return report
 
 
@@ -1849,6 +2036,7 @@ def test_quiet_reader_early_eof_joins_and_closes(
     assert "error" not in report, report
     assert report["released_at"] - report["child_exit"] >= 0.25, report
     assert report["returned"] >= report["released_at"], report
+    assert report["at_return"]["released"], report
     assert not report["before_release"]["released"], report
     assert not report["before_release"]["holder_done"], report
     _quiet_reader_closed(report["at_return"])

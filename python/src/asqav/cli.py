@@ -106,7 +106,8 @@ _WRAP_LIMITS = (
     "verify --strict fail; a server that prints logs with a brace to stdout causes that too. "
     "A receipt holds the tool name and request id in clear and a SHA-256 of the line, not the "
     "arguments. Its decision 'allow' means no policy was checked. It proves that the call was "
-    "seen and signed, not that it ran. A refused call leaves no receipt. "
+    "seen and signed, not that it ran. If signing fails partway through a batch, "
+    "the whole batch is refused. Receipts for calls signed before the failure remain. "
     "Give each server its own file: a file in use is refused, and an existing file keeps its "
     "mode. The server runs as the same user and can read the key."
 )
