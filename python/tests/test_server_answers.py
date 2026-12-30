@@ -515,7 +515,7 @@ def test_negctl_a_list_command_reads_empty_only_from_a_list(server, monkeypatch,
         cli, "_session_request", lambda *_: _transport._get("/keys")
     )
     # NEGCTL: an object or a scalar in place of the list may not read as empty
-    for body in ({}, {"detail": "x"}, {"reports": None, "metrics": None}, None, "x"):
+    for body in ({}, {"detail": "x"}, {"reports": None, "metrics": None}, None, 7):
         server.answer(body)
         result = CliRunner().invoke(cli.app, command.split())
         assert result.exit_code == 1, (body, result.output)
