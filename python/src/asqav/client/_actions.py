@@ -51,7 +51,9 @@ def post_applied_attestation(
     }
     if error_code is not None:
         body["error_code"] = error_code
-    return _transport._post(f"/signatures/{signature_id}/applied-attestation", body)
+    return _transport._post(
+        f"/signatures/{_transport._segment(signature_id)}/applied-attestation", body
+    )
 
 
 def list_rejected_attempts(
@@ -189,7 +191,7 @@ def approve_action(
             print("Action authorized!")
     """
     data = _transport._post(
-        f"/signing-groups/sessions/{session_id}/approve",
+        f"/signing-groups/sessions/{_transport._segment(session_id)}/approve",
         {"entity_id": entity_id},
     )
     return ApprovalResponse(
@@ -219,7 +221,7 @@ def get_action_status(session_id: str) -> SigningSessionResponse:
         status = asqav.get_action_status("thr_abc123")
         print(f"{status.signatures_collected}/{status.approvals_required} approvals")
     """
-    data = _transport._get(f"/signing-groups/sessions/{session_id}")
+    data = _transport._get(f"/signing-groups/sessions/{_transport._segment(session_id)}")
     return _parse_signing_session(data)
 
 

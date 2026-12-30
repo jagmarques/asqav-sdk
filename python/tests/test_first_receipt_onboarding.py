@@ -251,31 +251,31 @@ def test_verify_dict_carries_signature_and_anchor(stub: _Stub) -> None:
 
 
 def test_init_uses_base_saved_by_login(tmp_path: Path) -> None:
-    _save_login(tmp_path, "http://saved.test/api/v1")
+    _save_login(tmp_path, "https://saved.test/api/v1")
     asqav.init(api_key="sk_test")
-    assert client_mod._transport._api_base == "http://saved.test/api/v1"
+    assert client_mod._transport._api_base == "https://saved.test/api/v1"
 
 
 def test_init_honours_asqav_api_base(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("ASQAV_API_BASE", "http://env-base.test/api/v1")
+    monkeypatch.setenv("ASQAV_API_BASE", "https://env-base.test/api/v1")
     asqav.init(api_key="sk_test")
-    assert client_mod._transport._api_base == "http://env-base.test/api/v1"
+    assert client_mod._transport._api_base == "https://env-base.test/api/v1"
 
 
 def test_base_resolution_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert credentials.resolve_api_base() == DEAD_BASE
-    _save_login(tmp_path, "http://file.test")
-    assert credentials.resolve_api_base() == "http://file.test"
-    monkeypatch.setenv("ASQAV_API_BASE", "http://base.test")
-    assert credentials.resolve_api_base() == "http://base.test"
-    monkeypatch.setenv("ASQAV_API_URL", "http://url.test")
+    _save_login(tmp_path, "https://file.test")
+    assert credentials.resolve_api_base() == "https://file.test"
+    monkeypatch.setenv("ASQAV_API_BASE", "https://base.test")
+    assert credentials.resolve_api_base() == "https://base.test"
+    monkeypatch.setenv("ASQAV_API_URL", "https://url.test")
     asqav.init(api_key="sk_test")
-    assert client_mod._transport._api_base == "http://url.test"
-    asqav.init(api_key="sk_test", base_url="http://arg.test")
-    assert client_mod._transport._api_base == "http://arg.test"
+    assert client_mod._transport._api_base == "https://url.test"
+    asqav.init(api_key="sk_test", base_url="https://arg.test")
+    assert client_mod._transport._api_base == "https://arg.test"
     # A later init() without a base (govern() does this) keeps the explicit one.
     asqav.init(api_key="sk_test")
-    assert client_mod._transport._api_base == "http://arg.test"
+    assert client_mod._transport._api_base == "https://arg.test"
 
 
 def test_doctor_probes_the_saved_base(stub: _Stub, tmp_path: Path) -> None:

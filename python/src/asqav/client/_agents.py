@@ -21,7 +21,9 @@ def emergency_halt(org_id: str, reason: str = "emergency") -> dict:
     Calls POST /orgs/{org_id}/emergency-halt. Requires an admin/owner session
     token (ASQAV_SESSION_TOKEN), not an agent API key.
     """
-    return _transport._post(f"/orgs/{org_id}/emergency-halt", {"reason": reason})
+    return _transport._post(
+        f"/orgs/{_transport._segment(org_id)}/emergency-halt", {"reason": reason}
+    )
 
 
 def govern(

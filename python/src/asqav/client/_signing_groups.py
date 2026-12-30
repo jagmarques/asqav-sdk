@@ -55,7 +55,7 @@ def get_signing_group(agent_id: str) -> SigningGroupResponse:
     Returns:
         SigningGroupResponse with config details.
     """
-    data = _transport._get(f"/signing-groups/configs/{agent_id}")
+    data = _transport._get(f"/signing-groups/configs/{_transport._segment(agent_id)}")
     return _parse_signing_group(data)
 
 
@@ -79,7 +79,7 @@ def update_signing_group(
         body["min_approvals"] = min_approvals
     if is_active is not None:
         body["is_active"] = is_active
-    data = _transport._put(f"/signing-groups/configs/{config_id}", body)
+    data = _transport._put(f"/signing-groups/configs/{_transport._segment(config_id)}", body)
     return _parse_signing_group(data)
 
 
@@ -121,7 +121,7 @@ def add_entity(
         entity = asqav.add_entity("cfg_xxx", entity_class="B", label="operator-1")
     """
     data = _transport._post(
-        f"/signing-groups/configs/{config_id}/entities",
+        f"/signing-groups/configs/{_transport._segment(config_id)}/entities",
         {
             "entity_class": entity_class,
             "label": label,
@@ -146,7 +146,7 @@ def list_entities(config_id: str) -> list[SigningEntityResponse]:
     Returns:
         List of SigningEntityResponse.
     """
-    data = _transport._get(f"/signing-groups/configs/{config_id}/entities")
+    data = _transport._get(f"/signing-groups/configs/{_transport._segment(config_id)}/entities")
     return [
         SigningEntityResponse(
             id=e["id"],
@@ -169,7 +169,7 @@ def remove_entity(entity_id: str) -> dict[str, Any]:
     Returns:
         Confirmation dict.
     """
-    return _transport._delete(f"/signing-groups/entities/{entity_id}")
+    return _transport._delete(f"/signing-groups/entities/{_transport._segment(entity_id)}")
 
 
 # --- Group Keypairs ---
@@ -204,7 +204,7 @@ def get_keypair(keypair_id: str) -> GroupKeypairResponse:
     Returns:
         GroupKeypairResponse with keypair details.
     """
-    data = _transport._get(f"/signing-groups/keypairs/{keypair_id}")
+    data = _transport._get(f"/signing-groups/keypairs/{_transport._segment(keypair_id)}")
     return _parse_group_keypair(data)
 
 
@@ -229,7 +229,7 @@ def group_sign(
         assert result.verified  # Standard ML-DSA verifier works
     """
     data = _transport._post(
-        f"/signing-groups/keypairs/{keypair_id}/sign",
+        f"/signing-groups/keypairs/{_transport._segment(keypair_id)}/sign",
         {
             "message_hex": message_hex,
         },
@@ -255,7 +255,9 @@ def refresh_keypair(keypair_id: str) -> KeyRefreshResponse:
     Returns:
         KeyRefreshResponse with refresh details.
     """
-    data = _transport._post(f"/signing-groups/keypairs/{keypair_id}/refresh", {})
+    data = _transport._post(
+        f"/signing-groups/keypairs/{_transport._segment(keypair_id)}/refresh", {}
+    )
     return KeyRefreshResponse(
         keypair_id=data["keypair_id"],
         refreshed_at=data["refreshed_at"],
@@ -281,7 +283,7 @@ def recover_share(
         ShareRecoveryResponse with recovery details.
     """
     data = _transport._post(
-        f"/signing-groups/keypairs/{keypair_id}/recover",
+        f"/signing-groups/keypairs/{_transport._segment(keypair_id)}/recover",
         {
             "entity_id": entity_id,
             "contributing_entity_ids": contributing_entity_ids,

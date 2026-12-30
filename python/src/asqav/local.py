@@ -86,7 +86,7 @@ class LocalQueue:
         self, on_progress: Callable[[str, bool, str | None], Any] | None = None
     ) -> dict[str, Any]:
         from .client._sign_body import _build_sign_body
-        from .client._transport import _post
+        from .client._transport import _post, _segment
 
         items = self.list_pending()
         synced = 0
@@ -103,7 +103,7 @@ class LocalQueue:
                 # Same body builder as Agent.sign(): under hash-only the context
                 # is digested locally and never sent.
                 _post(
-                    f"/agents/{agent_id}/sign",
+                    f"/agents/{_segment(agent_id)}/sign",
                     _build_sign_body(
                         action_type=action_type,
                         context=context,

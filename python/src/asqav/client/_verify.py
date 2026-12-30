@@ -70,7 +70,12 @@ def verify_signature(signature_id: str) -> VerificationResponse:
         if result.verified:
             print(f"Signature valid for agent {result.agent_name}")
     """
-    url = _transport._join_url(_transport._api_base, f"/verify/{signature_id}")
+    url = _transport._join_url(
+        _transport._api_base, f"/verify/{_transport._segment(signature_id)}"
+    )
+    from .._http import require_secure_url
+
+    require_secure_url(url)
 
     data = _fetch_verification(url)
 

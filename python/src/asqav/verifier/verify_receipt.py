@@ -546,14 +546,20 @@ def _parse_object(text: str, source: str) -> dict:
     return value
 
 
+def _url_origin(url: str) -> tuple[str, str, int | None]:
+    parts = urllib.parse.urlsplit(url)
+    port = parts.port
+    if port is None and parts.scheme.lower() == "https":
+        port = 443
+    return parts.scheme.lower(), (parts.hostname or "").lower(), port
+
+
 class _SameHostRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Refuse cross-host redirects; a hop elsewhere is not the issuer."""
+    """Refuse redirects that leave the issuer's exact https origin."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if urllib.parse.urlsplit(newurl).hostname != urllib.parse.urlsplit(
-            req.full_url
-        ).hostname:
-            raise VerifierInputError(f"{req.full_url}: refusing cross-host redirect")
+        if _url_origin(newurl) != _url_origin(req.full_url):
+            raise VerifierInputError(f"{req.full_url}: refusing redirect to {newurl}")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 

@@ -8,7 +8,14 @@ import time
 from collections.abc import Callable
 from http.client import HTTPException
 from typing import Any
+from urllib.parse import quote as _quote
 
+from .._http import (
+    RedirectRefused,
+    ensure_no_redirect_opener,
+    require_secure_url,
+    same_origin,
+)
 from .._useragent import USER_AGENT
 from ..credentials import resolve_api_base, resolve_api_key
 from ..retry import with_retry
@@ -89,6 +96,14 @@ def _join_url(base: str, path: str) -> str:
     """Join ``base`` and ``path`` keeping the base path (``/api/v1``).
     ``urljoin`` drops it for leading-slash paths; urllib needs it."""
     return base.rstrip("/") + "/" + path.lstrip("/")
+
+
+def _segment(value: object) -> str:
+    """Percent-encode one path identifier so a slash cannot add a route."""
+    return _quote(str(value), safe="")
+
+
+ensure_no_redirect_opener()
 
 
 _client: Any = None
@@ -179,6 +194,7 @@ def init(
 
     _explicit_api_base = base_url or _explicit_api_base
     _api_base = resolve_api_base(_explicit_api_base)
+    require_secure_url(_api_base)
 
     from .._mode import _resolve_mode
 
@@ -195,12 +211,14 @@ def init(
             base_url=_api_base,
             headers={"X-API-Key": _api_key, "User-Agent": USER_AGENT},
             timeout=_timeout,
+            follow_redirects=False,
         )
 
 
 @with_retry()
 def _request(method: str, path: str, data: Any = _NO_BODY) -> dict[str, Any]:
     _ensure_initialized()
+    require_secure_url(_api_base)
     if _HTTPX_AVAILABLE and _client:
         return _httpx_call(method.lower(), path, data)
     return _urllib_request(method, path, None if data is _NO_BODY else data)
@@ -254,6 +272,8 @@ def _handle_response(response: Any) -> None:
         raise AuthenticationError("Invalid API key")
     elif response.status_code == 429:
         raise RateLimitError("Rate limit exceeded. Upgrade at asqav.com/pricing")
+    elif 300 <= response.status_code < 400:
+        raise APIError("redirect refused: credentials are not replayed", response.status_code)
     elif response.status_code >= 400:
         try:
             body = response.json()
@@ -275,6 +295,8 @@ def _urllib_request(
     import urllib.request
 
     url = _join_url(_api_base, path)
+    require_secure_url(url)
+    ensure_no_redirect_opener()
     headers = {
         "X-API-Key": _api_key,
         "Content-Type": "application/json",
@@ -286,6 +308,9 @@ def _urllib_request(
     def _do_request() -> dict[str, Any]:
         request = urllib.request.Request(url, data=body, headers=headers, method=method)
         with urllib.request.urlopen(request, timeout=_timeout) as response:
+            final_url = response.geturl() if hasattr(response, "geturl") else url
+            if isinstance(final_url, str) and final_url and not same_origin(url, final_url):
+                raise RedirectRefused(f"{url}: refusing redirect response from {final_url}")
             # Strict ingest (419): a duplicated member name fails the response.
             from .. import strict_json
 

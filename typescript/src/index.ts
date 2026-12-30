@@ -26,6 +26,7 @@ import { runDetectors } from "./detectors.js";
 import { userAgentHeaders } from "./userAgent.js";
 import { deriveChainHash } from "./replay.js";
 import { resolveApiBase, resolveApiKey } from "./credentials.js";
+import { isAllowedServiceUrl, isSameOrigin, pathSegment } from "./httpSafety.js";
 
 export { SDK_VERSION, USER_AGENT, userAgentHeaders } from "./userAgent.js";
 
@@ -1004,6 +1005,11 @@ function resolveConnection(options: InitOptions, fallbackBase: string): Config {
     );
   }
   const baseUrl = options.baseUrl ?? fallbackBase;
+  if (!isAllowedServiceUrl(baseUrl)) {
+    throw new AsqavError(
+      `API base URL must use https:// (http:// is allowed only for loopback hosts): ${baseUrl}`,
+    );
+  }
   const mode = resolveMode(
     baseUrl,
     process.env.ASQAV_MODE ?? null,
@@ -1086,6 +1092,11 @@ async function requestWithConnection<T>(
   body?: unknown,
 ): Promise<T> {
   ensureInitialized(connection);
+  if (!isAllowedServiceUrl(connection.baseUrl)) {
+    throw new AsqavError(
+      `API base URL must use https:// (http:// is allowed only for loopback hosts): ${connection.baseUrl}`,
+    );
+  }
 
   const url = connection.baseUrl.replace(/\/+$/, "") + (path.startsWith("/") ? path : `/${path}`);
   const headers: Record<string, string> = {
@@ -1103,6 +1114,7 @@ async function requestWithConnection<T>(
         method,
         headers,
         body: body !== undefined ? JSON.stringify(body) : undefined,
+        redirect: "error",
       });
     } catch (err) {
       lastError = err instanceof Error ? err : new Error(String(err));
@@ -1111,6 +1123,12 @@ async function requestWithConnection<T>(
         continue;
       }
       throw new AsqavConnectionError(url, lastError);
+    }
+    if (!isSameOrigin(url, response.url)) {
+      throw new AsqavError(`Refusing response redirected away from ${url}`);
+    }
+    if (response.status >= 300 && response.status < 400) {
+      throw new AsqavError(`Refusing redirect from ${url} (HTTP ${response.status})`);
     }
 
     if (response.status === 401) {
@@ -2046,7 +2064,11 @@ async function createAgentWithConnection(connection: Config, options: AgentCreat
 }
 
 async function getAgentWithConnection(connection: Config, agentId: string): Promise<Agent> {
-  const data = await requestWithConnection<AgentData>(connection, "GET", `/agents/${agentId}`);
+  const data = await requestWithConnection<AgentData>(
+    connection,
+    "GET",
+    `/agents/${pathSegment(agentId)}`,
+  );
   return constructAgent(data, connection);
 }
 
@@ -2202,7 +2224,7 @@ export class Agent {
     const data = await requestWithConnection<SignWireResponse>(
       connection,
       "POST",
-      `/agents/${this.agentId}/sign`,
+      `/agents/${pathSegment(this.agentId)}/sign`,
       body,
     );
     const response = mapSignWireToResponse(data);
@@ -2246,7 +2268,12 @@ export class Agent {
       co_signatures?: Array<{ agent_id: string; signature: string; signed_at: string }>;
       countersign_url?: string;
       user_intent_verified?: boolean;
-    }>(this.#connection, "POST", `/agents/${this.agentId}/countersign/${signatureId}`, {});
+    }>(
+      this.#connection,
+      "POST",
+      `/agents/${pathSegment(this.agentId)}/countersign/${pathSegment(signatureId)}`,
+      {},
+    );
 
     return {
       signature: requireField<string>(data, "signature"),
@@ -2293,7 +2320,9 @@ export class Agent {
       status: string;
       started_at: string;
       ended_at?: string;
-    }>(this.#connection, "PATCH", `/sessions/${sessionId}`, { status: options.status ?? "completed" });
+    }>(this.#connection, "PATCH", `/sessions/${pathSegment(sessionId)}`, {
+      status: options.status ?? "completed",
+    });
     this.sessionId = null;
     return {
       sessionId,
@@ -2305,7 +2334,7 @@ export class Agent {
   }
 
   async revoke(options: { reason?: string } = {}): Promise<void> {
-    await requestWithConnection(this.#connection, "POST", `/agents/${this.agentId}/revoke`, {
+    await requestWithConnection(this.#connection, "POST", `/agents/${pathSegment(this.agentId)}/revoke`, {
       reason: options.reason ?? "manual",
     });
   }
@@ -2324,7 +2353,7 @@ export class Agent {
       const status = await requestWithConnection<{ revoked?: boolean; suspended?: boolean; suspended_reason?: string }>(
         this.#connection,
         "GET",
-        `/agents/${this.agentId}/status`,
+        `/agents/${pathSegment(this.agentId)}/status`,
       );
       if (typeof status !== "object" || status === null || Array.isArray(status)) {
         // A non-object response is anomalous, so fail closed instead of
@@ -2489,7 +2518,7 @@ export async function verifySignature(signatureId: string): Promise<Verification
       } & Record<string, unknown>
     >;
     algorithm_registry_version?: string;
-  }>("GET", `/verify/${signatureId}`);
+  }>("GET", `/verify/${pathSegment(signatureId)}`);
 
   return {
     signatureId: requireField<string>(data, "signature_id"),
@@ -2562,14 +2591,26 @@ export async function verify(signatureId: string): Promise<{
   verificationUrl?: string;
   chainHash: string | null;
 }> {
-  const url = `${config.baseUrl.replace(/\/+$/, "")}/verify/${signatureId}`;
+  if (!isAllowedServiceUrl(config.baseUrl)) {
+    throw new AsqavError(
+      `API base URL must use https:// (http:// is allowed only for loopback hosts): ${config.baseUrl}`,
+    );
+  }
+  const url = `${config.baseUrl.replace(/\/+$/, "")}/verify/${pathSegment(signatureId)}`;
   let response: Response;
   try {
     response = await fetch(url, {
       headers: { Accept: "application/json", ...userAgentHeaders() },
+      redirect: "error",
     });
   } catch (err) {
     throw new AsqavConnectionError(url, err);
+  }
+  if (!isSameOrigin(url, response.url)) {
+    throw new AsqavError(`Refusing response redirected away from ${url}`);
+  }
+  if (response.status >= 300 && response.status < 400) {
+    throw new AsqavError(`Refusing redirect from ${url} (HTTP ${response.status})`);
   }
   if (response.status === 404) throw new APIError("Signature not found", 404);
   if (response.status >= 400) {
@@ -2637,7 +2678,7 @@ export async function postAppliedAttestation(
       executor_algorithm: string;
       signature_b64: string;
     };
-  }>("POST", `/signatures/${options.signatureId}/applied-attestation`, {
+  }>("POST", `/signatures/${pathSegment(options.signatureId)}/applied-attestation`, {
     applied_at: options.appliedAt,
     outcome: options.outcome,
     error_code: options.errorCode ?? null,
@@ -2772,7 +2813,19 @@ const DEFAULT_JWKS_URL = "https://api.asqav.com/.well-known/jwks.json";
  * air-gapped and pass it to `verifyReceiptOffline`. Defaults to the public api.asqav.com URL.
  */
 export async function fetchJwks(url: string = DEFAULT_JWKS_URL): Promise<Record<string, unknown>> {
-  const res = await fetch(url, { headers: { Accept: "application/json" } });
+  if (!isAllowedServiceUrl(url, { allowLoopback: false })) {
+    throw new AsqavError(`fetchJwks requires an https URL (got ${url})`);
+  }
+  const res = await fetch(url, {
+    headers: { Accept: "application/json" },
+    redirect: "error",
+  });
+  if (!isSameOrigin(url, res.url)) {
+    throw new AsqavError(`fetchJwks: refusing response redirected away from ${url}`);
+  }
+  if (res.status >= 300 && res.status < 400) {
+    throw new AsqavError(`fetchJwks: refusing redirect from ${url} (HTTP ${res.status})`);
+  }
   if (!res.ok) throw new Error(`fetchJwks: HTTP ${res.status} from ${url}`);
   return res.json() as Promise<Record<string, unknown>>;
 }

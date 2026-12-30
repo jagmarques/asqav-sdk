@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import sys
 from typing import Any
+from urllib.parse import quote as _url_quote
 
 try:
     import typer
@@ -56,6 +57,10 @@ compliance_app = typer.Typer(
 )
 app.add_typer(compliance_app, name="compliance")
 app.add_typer(hook_app, name="hook")
+
+
+def _seg(value: object) -> str:
+    return _url_quote(str(value), safe="")
 
 
 def _version_callback(value: bool) -> None:
@@ -749,7 +754,7 @@ def sessions_end(
     from asqav.client._transport import _patch
 
     try:
-        _patch(f"/sessions/{session_id}", {"status": status})
+        _patch(f"/sessions/{_seg(session_id)}", {"status": status})
     except Exception as exc:
         print(f"Error: {exc}")
         raise typer.Exit(code=1) from exc
@@ -821,7 +826,7 @@ def policies_delete(policy_id: str = typer.Argument(help="Policy ID to delete.")
     from asqav.client._transport import _delete
 
     try:
-        _delete(f"/policies/{policy_id}")
+        _delete(f"/policies/{_seg(policy_id)}")
     except Exception as exc:
         print(f"Error: {exc}")
         raise typer.Exit(code=1) from exc
@@ -902,7 +907,7 @@ def webhooks_delete(webhook_id: str = typer.Argument(help="Webhook ID.")) -> Non
     from asqav.client._transport import _delete
 
     try:
-        _delete(f"/alerts/webhooks/{webhook_id}")
+        _delete(f"/alerts/webhooks/{_seg(webhook_id)}")
     except Exception as exc:
         print(f"Error: {exc}")
         raise typer.Exit(code=1) from exc
@@ -2263,7 +2268,7 @@ def payloads_erase(
     from asqav.client._transport import _delete
 
     try:
-        _delete(f"/signatures/payloads/{signature_id}")
+        _delete(f"/signatures/payloads/{_seg(signature_id)}")
     except Exception as exc:
         print(f"Error erasing payload: {exc}")
         raise typer.Exit(code=1) from exc
@@ -2300,6 +2305,13 @@ def _session_request(
 
     base = resolve_api_base()
     url = _join_url(base, path)
+    from asqav._http import require_secure_url
+
+    try:
+        require_secure_url(url)
+    except ValueError as exc:
+        print(f"Error: {exc}")
+        raise typer.Exit(code=1) from exc
     body = json_mod.dumps(data).encode("utf-8") if data is not None else b"{}"
     req = urllib.request.Request(
         url,
@@ -2366,7 +2378,7 @@ def org_halt(
     body: dict = {}
     if reason:
         body["reason"] = reason
-    out = _session_request("POST", f"/orgs/{org_id}/emergency-halt", body)
+    out = _session_request("POST", f"/orgs/{_seg(org_id)}/emergency-halt", body)
 
     print(f"Emergency halt RAISED for org {org_id}.")
     if isinstance(out, dict):
@@ -2386,7 +2398,7 @@ def org_resume(
     never gated by the halt flag, so an org can always lift its own halt
     (no self-lockout). Admin/owner-scoped via `ASQAV_SESSION_TOKEN`.
     """
-    out = _session_request("POST", f"/orgs/{org_id}/emergency-halt/deactivate", {})
+    out = _session_request("POST", f"/orgs/{_seg(org_id)}/emergency-halt/deactivate", {})
     print(f"Emergency halt LIFTED for org {org_id}. Signing resumes.")
     if isinstance(out, dict) and out.get("emergency_halt") is False:
         print("server confirms: emergency_halt=False")
@@ -2409,7 +2421,7 @@ def org_set_compliance_strict(
 
     body = {"compliance_mode_strict": bool(enable)}
     try:
-        out = _patch(f"/orgs/{org_id}", body)
+        out = _patch(f"/orgs/{_seg(org_id)}", body)
     except Exception as exc:
         print(f"Error updating organization: {exc}")
         raise typer.Exit(code=1) from exc
@@ -2541,7 +2553,7 @@ def keys_revoke(
         if not ok:
             print("Cancelled.")
             raise typer.Exit()
-    out = _session_request("DELETE", f"/keys/{key_id}")
+    out = _session_request("DELETE", f"/keys/{_seg(key_id)}")
     print(f"Revoked API key {key_id}.")
     if isinstance(out, dict) and out.get("message"):
         print(out["message"])
@@ -2890,7 +2902,7 @@ def compliance_download(
 
     url = _client_mod._transport._join_url(
         _client_mod._transport._api_base,
-        f"/compliance-reports/{report_id}/download",
+        f"/compliance-reports/{_seg(report_id)}/download",
     )
     req = urllib.request.Request(
         url,

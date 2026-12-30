@@ -69,7 +69,7 @@ def get_delegation(delegation_id: str) -> DelegationResponse:
     Returns:
         DelegationResponse.
     """
-    data = _transport._get(f"/signing-groups/delegations/{delegation_id}")
+    data = _transport._get(f"/signing-groups/delegations/{_transport._segment(delegation_id)}")
     return _parse_delegation(data)
 
 
@@ -82,7 +82,7 @@ def revoke_delegation(delegation_id: str) -> dict[str, Any]:
     Returns:
         Confirmation dict.
     """
-    return _transport._delete(f"/signing-groups/delegations/{delegation_id}")
+    return _transport._delete(f"/signing-groups/delegations/{_transport._segment(delegation_id)}")
 
 
     # Parse API response into a DelegationResponse.

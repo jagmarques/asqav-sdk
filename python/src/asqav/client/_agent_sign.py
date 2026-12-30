@@ -124,7 +124,7 @@ class _AgentSign:
         tap = _sign_body_tap.get()
         if tap is not None:
             tap(body)
-        data = _transport._post(f"/agents/{self.agent_id}/sign", body)
+        data = _transport._post(f"/agents/{_transport._segment(self.agent_id)}/sign", body)
         response = _signature_response(data)
         try:
             from .. import hooks as _hooks_mod

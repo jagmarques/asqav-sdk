@@ -79,7 +79,7 @@ def get_risk_rule(rule_id: str) -> RiskRuleResponse:
     Returns:
         RiskRuleResponse with rule details.
     """
-    data = _transport._get(f"/risk-rules/{rule_id}")
+    data = _transport._get(f"/risk-rules/{_transport._segment(rule_id)}")
     return _parse_risk_rule(data)
 
 
@@ -97,7 +97,7 @@ def update_risk_rule(
     Returns:
         RiskRuleResponse with updated rule.
     """
-    data = _transport._put(f"/risk-rules/{rule_id}", kwargs)
+    data = _transport._put(f"/risk-rules/{_transport._segment(rule_id)}", kwargs)
     return _parse_risk_rule(data)
 
 
@@ -110,7 +110,7 @@ def delete_risk_rule(rule_id: str) -> dict[str, Any]:
     Returns:
         Confirmation dict.
     """
-    return _transport._delete(f"/risk-rules/{rule_id}")
+    return _transport._delete(f"/risk-rules/{_transport._segment(rule_id)}")
 
 
     # Parse API response into RiskRuleResponse.

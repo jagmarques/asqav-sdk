@@ -28,7 +28,7 @@ class _AgentTokens:
             TokenResponse with the signed token.
         """
         data = _transport._post(
-            f"/agents/{self.agent_id}/tokens",
+            f"/agents/{_transport._segment(self.agent_id)}/tokens",
             {
                 "scope": scope or self.capabilities,
                 "ttl": ttl,
@@ -70,7 +70,7 @@ class _AgentTokens:
             proof = sd_token.present(["role"])
         """
         data = _transport._post(
-            f"/agents/{self.agent_id}/tokens/sd",
+            f"/agents/{_transport._segment(self.agent_id)}/tokens/sd",
             {
                 "claims": claims or {},
                 "disclosable": disclosable or [],

@@ -108,7 +108,10 @@ def export_audit_csv(
         import urllib.error
         import urllib.request
 
+        from .._http import RedirectRefused, require_secure_url, same_origin
+
         url = _transport._join_url(_transport._api_base, path)
+        require_secure_url(url)
         headers = {
             "Authorization": f"Bearer {_transport._api_key}",
             "User-Agent": USER_AGENT,
@@ -117,6 +120,11 @@ def export_audit_csv(
 
         try:
             with urllib.request.urlopen(request, timeout=30) as response:
+                final_url = response.geturl() if hasattr(response, "geturl") else url
+                if isinstance(final_url, str) and final_url and not same_origin(url, final_url):
+                    raise RedirectRefused(
+                        f"{url}: refusing redirect response from {final_url}"
+                    )
                 return response.read().decode("utf-8")
         except urllib.error.HTTPError as e:
             if e.code == 401:

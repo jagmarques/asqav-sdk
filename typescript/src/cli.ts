@@ -35,6 +35,7 @@ import {
   saveCredentials,
 } from "./credentials.js";
 import { SDK_VERSION, userAgentHeaders } from "./userAgent.js";
+import { isAllowedServiceUrl, isSameOrigin, pathSegment } from "./httpSafety.js";
 import { SELF_CONSISTENT_LABEL, verifyAuditPackOffline, type PackReport } from "./auditPackOffline.js";
 import { parseJsonStrict } from "./verifier/canonical.js";
 
@@ -245,7 +246,7 @@ async function cmdSessionsEnd(args: string[]): Promise<void> {
   if (!sessionId) die("Usage: asqav sessions end <session_id> [--status completed]");
   ensureApiKey();
   try {
-    await request("PATCH", `/sessions/${sessionId}`, { status });
+    await request("PATCH", `/sessions/${pathSegment(sessionId)}`, { status });
     process.stdout.write(`Session ${sessionId} -> ${status}\n`);
   } catch (err) {
     die(`Error: ${(err as Error).message}`);
@@ -261,7 +262,7 @@ async function cmdReplay(args: string[]): Promise<void> {
   try {
     const data = await request<{ steps?: unknown[]; chain_integrity?: boolean }>(
       "GET",
-      `/agents/${agentId}/sessions/${sessionId}/replay`,
+      `/agents/${pathSegment(agentId)}/sessions/${pathSegment(sessionId)}/replay`,
     );
     if (hasFlag(args, "json")) {
       process.stdout.write(`${JSON.stringify(data, null, 2)}\n`);
@@ -353,7 +354,11 @@ async function cmdApprove(args: string[]): Promise<void> {
   }
   ensureApiKey();
   try {
-    const data = await request<unknown>("POST", `/sessions/${sessionId}/approve`, { entity_id: entityId });
+    const data = await request<unknown>(
+      "POST",
+      `/sessions/${pathSegment(sessionId)}/approve`,
+      { entity_id: entityId },
+    );
     if (hasFlag(args, "json")) {
       process.stdout.write(`${JSON.stringify(data, null, 2)}\n`);
     } else {
@@ -794,7 +799,7 @@ async function cmdPayloadsErase(args: string[]): Promise<void> {
   }
   ensureApiKey();
   try {
-    await request("DELETE", `/signatures/payloads/${signatureId}`);
+    await request("DELETE", `/signatures/payloads/${pathSegment(signatureId)}`);
     process.stdout.write(`Payload erased for ${signatureId}.\n`);
     process.stdout.write(`Tombstone written; signature remains cryptographically verifiable.\n`);
   } catch (err) {
@@ -814,7 +819,7 @@ async function cmdOrgSetComplianceStrict(args: string[]): Promise<void> {
   try {
     const out = await request<{ compliance_mode_strict?: boolean }>(
       "PATCH",
-      `/orgs/${orgId}`,
+      `/orgs/${pathSegment(orgId)}`,
       { compliance_mode_strict: enable },
     );
     const state = enable ? "enabled" : "disabled";
@@ -846,6 +851,9 @@ async function sessionRequest(
     );
   }
   const baseUrl = resolveApiBase();
+  if (!isAllowedServiceUrl(baseUrl)) {
+    die(`Error: API base URL must use https (http allowed only for loopback): ${baseUrl}`);
+  }
   const url = `${baseUrl.replace(/\/+$/, "")}${path}`;
   let response: Response;
   try {
@@ -857,9 +865,16 @@ async function sessionRequest(
         ...userAgentHeaders(),
       },
       body: JSON.stringify(body),
+      redirect: "error",
     });
   } catch (err) {
     die(`Network error: ${(err as Error).message}`);
+  }
+  if (!isSameOrigin(url, response.url)) {
+    die(`Error: refusing response redirected away from ${url}`);
+  }
+  if (response.status >= 300 && response.status < 400) {
+    die(`Error: refusing redirect from ${url} (HTTP ${response.status})`);
   }
   const text = await response.text();
   if (response.status >= 400) {
@@ -885,7 +900,11 @@ async function cmdOrgHalt(args: string[]): Promise<void> {
   const reason = parseFlag(args, "reason");
   const body: Record<string, unknown> = {};
   if (reason) body.reason = reason;
-  const out = (await sessionRequest("POST", `/orgs/${orgId}/emergency-halt`, body)) as {
+  const out = (await sessionRequest(
+    "POST",
+    `/orgs/${pathSegment(orgId)}/emergency-halt`,
+    body,
+  )) as {
     emergency_halt_at?: string;
     emergency_halt_reason?: string;
   } | null;
@@ -899,7 +918,7 @@ async function cmdOrgResume(args: string[]): Promise<void> {
   if (!orgId) die("Usage: asqav org resume <org_id>");
   const out = (await sessionRequest(
     "POST",
-    `/orgs/${orgId}/emergency-halt/deactivate`,
+    `/orgs/${pathSegment(orgId)}/emergency-halt/deactivate`,
     {},
   )) as { emergency_halt?: boolean } | null;
   process.stdout.write(`Emergency halt LIFTED for org ${orgId}. Signing resumes.\n`);
@@ -950,7 +969,7 @@ async function cmdReplayVerify(args: string[]): Promise<void> {
         previous_receipt_hash?: string;
         previousReceiptHash?: string;
       }>;
-    }>("GET", `/agents/${agentId}/sessions/${sessionId}/replay`);
+    }>("GET", `/agents/${pathSegment(agentId)}/sessions/${pathSegment(sessionId)}/replay`);
     const steps = Array.isArray(data.steps) ? data.steps : [];
     if (steps.length === 0) {
       die("Error: no replay steps returned by the cloud.");
@@ -1014,6 +1033,9 @@ async function cmdMigrateRun(args: string[]): Promise<void> {
     die("Error: API key required. Run `asqav login` or set ASQAV_API_KEY.");
   }
   const baseUrl = resolveApiBase();
+  if (!isAllowedServiceUrl(baseUrl)) {
+    die(`Error: API base URL must use https (http allowed only for loopback): ${baseUrl}`);
+  }
   const url = `${baseUrl.replace(/\/+$/, "")}/maintenance/run-migration-${migration}`;
   try {
     const response = await fetch(url, {
@@ -1025,7 +1047,14 @@ async function cmdMigrateRun(args: string[]): Promise<void> {
         ...userAgentHeaders(),
       },
       body: "{}",
+      redirect: "error",
     });
+    if (!isSameOrigin(url, response.url)) {
+      die(`Error: refusing response redirected away from ${url}`);
+    }
+    if (response.status >= 300 && response.status < 400) {
+      die(`Error: refusing redirect from ${url} (HTTP ${response.status})`);
+    }
     const text = await response.text();
     if (response.status >= 400) {
       die(`HTTP ${response.status} from /maintenance/run-migration-${migration}: ${text}`);
