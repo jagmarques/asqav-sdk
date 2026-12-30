@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
@@ -38,6 +39,24 @@ def _chain_hash_for_envelope(envelope: dict[str, Any]) -> str:
     return hashlib.sha256(_payload_bytes_for_chain(envelope)).hexdigest()
 
 
+def _canonical_hash(value: dict[str, Any]) -> str:
+    return hashlib.sha256(canonical_json(value)).hexdigest()
+
+
+def _hash_or_none(derive: Callable[..., str], *args: Any) -> str | None:
+    """``derive(*args)``, or None when the record has no canonical form."""
+    try:
+        return derive(*args)
+    except (AttributeError, TypeError, ValueError, RecursionError):
+        return None
+
+
+def _chain_error(index: int, own_hash: str | None) -> str | None:
+    if own_hash is not None:
+        return None
+    return f"record {index} has no canonical form, so its hash and the link to it cannot be checked"
+
+
     # Single step in an audit trail replay.
 @dataclass
 class ReplayStep:
@@ -54,6 +73,8 @@ class ReplayStep:
     prev_chain_hash: str | None = None
     # Full signed envelope bytes; verify_chain hashes them byte-for-byte.
     signed_envelope: dict[str, Any] | None = None
+    # Set when the record cannot be hashed; it and its successor are invalid.
+    chain_error: str | None = None
 
 
     # Complete audit trail timeline for a session.
@@ -87,6 +108,7 @@ class ReplayTimeline:
                     "explanation": s.explanation,
                     "prev_chain_hash": s.prev_chain_hash,
                     "signed_envelope": s.signed_envelope,
+                    **({"chain_error": s.chain_error} if s.chain_error else {}),
                 }
                 for s in self.steps
             ],
@@ -136,46 +158,38 @@ class ReplayTimeline:
         return "\n".join(lines)
 
     def verify_chain(self) -> bool:
-        """Recompute each step's predecessor hash and compare to stored ``prev_chain_hash``.
-
-        Mismatch or missing = tampering. Steps lacking ``signed_envelope`` drop
-        ``compliance_chain_valid`` since byte-level integrity cannot be proven.
-        """
+        """Compare each step's ``prev_chain_hash`` with its predecessor's hash.
+        A step without ``signed_envelope`` drops ``compliance_chain_valid``."""
         if not self.steps:
             self.chain_integrity = True
             self.compliance_chain_valid = True
             return True
 
-        prev_hash = FIRST_RECEIPT_SEED
+        prev_hash: str | None = FIRST_RECEIPT_SEED
         all_valid = True
         compliance_valid = True
 
         for step in self.steps:
-            if step.index == 0:
-                step.chain_valid = True
-            else:
-                stored = getattr(step, "prev_chain_hash", None)
-                if stored is None:
-                    step.chain_valid = False
-                    all_valid = False
-                else:
-                    step.chain_valid = stored == prev_hash
-                    if not step.chain_valid:
-                        all_valid = False
-
             envelope = getattr(step, "signed_envelope", None)
             if envelope is not None:
-                prev_hash = _chain_hash_for_envelope(envelope)
+                own_hash = _hash_or_none(_chain_hash_for_envelope, envelope)
             else:
                 compliance_valid = False
-                prev_hash = _step_chain_hash(step, prev_hash)
+                own_hash = _hash_or_none(_step_chain_hash, step, prev_hash)
+
+            stored = getattr(step, "prev_chain_hash", None)
+            linked = step.index == 0 or (stored is not None and stored == prev_hash)
+            step.chain_error = _chain_error(step.index, own_hash)
+            step.chain_valid = linked and own_hash is not None
+            all_valid = all_valid and step.chain_valid
+            prev_hash = own_hash
 
         self.chain_integrity = all_valid
         self.compliance_chain_valid = bool(compliance_valid and all_valid)
         return all_valid
 
 
-def _step_chain_hash(step: ReplayStep, prev_hash: str) -> str:
+def _step_chain_hash(step: ReplayStep, prev_hash: str | None) -> str:
     """Compute the synthetic chain hash a step contributes when no envelope is attached.
 
     Internal-consistency only; callers needing byte-level integrity MUST attach
@@ -188,7 +202,7 @@ def _step_chain_hash(step: ReplayStep, prev_hash: str) -> str:
         "timestamp": step.timestamp,
         "previousReceiptHash": prev_hash,
     }
-    return hashlib.sha256(canonical_json(envelope)).hexdigest()
+    return _canonical_hash(envelope)
 
 
 def _verify_hash_chain(signatures: list[dict]) -> list[bool]:
@@ -202,7 +216,7 @@ def _verify_hash_chain(signatures: list[dict]) -> list[bool]:
         return []
 
     results: list[bool] = []
-    prev_hash = FIRST_RECEIPT_SEED
+    prev_hash: str | None = FIRST_RECEIPT_SEED
 
     for idx, sig in enumerate(signatures):
         stored = sig.get("previousReceiptHash")
@@ -214,7 +228,6 @@ def _verify_hash_chain(signatures: list[dict]) -> list[bool]:
             link_valid = False
         else:
             link_valid = str(stored) == prev_hash
-        results.append(link_valid)
 
         envelope = {
             "signature_id": sig.get("signature_id", ""),
@@ -223,7 +236,8 @@ def _verify_hash_chain(signatures: list[dict]) -> list[bool]:
             "timestamp": sig.get("signed_at", sig.get("timestamp", 0)),
             "previousReceiptHash": prev_hash,
         }
-        prev_hash = hashlib.sha256(canonical_json(envelope)).hexdigest()
+        prev_hash = _hash_or_none(_canonical_hash, envelope)
+        results.append(link_valid and prev_hash is not None)
 
     return results
 
@@ -320,11 +334,11 @@ def _build_timeline(
     else:
         sorted_envelopes = [None] * len(sorted_sigs)
 
-    chain_hashes: list[str] = []
-    prev_hash = FIRST_RECEIPT_SEED
+    chain_hashes: list[str | None] = []
+    prev_hash: str | None = FIRST_RECEIPT_SEED
     for sig, env in zip(sorted_sigs, sorted_envelopes):
         if env is not None:
-            prev_hash = _chain_hash_for_envelope(env)
+            prev_hash = _hash_or_none(_chain_hash_for_envelope, env)
         else:
             envelope = {
                 "signature_id": sig.signature_id,
@@ -333,10 +347,11 @@ def _build_timeline(
                 "timestamp": sig.signed_at,
                 "previousReceiptHash": prev_hash,
             }
-            prev_hash = hashlib.sha256(canonical_json(envelope)).hexdigest()
+            prev_hash = _hash_or_none(_canonical_hash, envelope)
         chain_hashes.append(prev_hash)
 
-    # Freshly built: chain_valid starts True; verify_chain() catches tampering.
+    # Freshly built: a step is valid unless it or its predecessor has no hash;
+    # verify_chain() catches tampering.
     steps: list[ReplayStep] = []
     for i, sig in enumerate(sorted_sigs):
         explanation = _build_explanation(sig.action_type, sig.payload)
@@ -350,16 +365,17 @@ def _build_timeline(
                 timestamp=sig.signed_at,
                 signature_id=sig.signature_id,
                 verification_url=sig.verification_url,
-                chain_valid=True,
+                chain_valid=None not in chain_hashes[max(i - 1, 0) : i + 1],
                 explanation=explanation,
                 prev_chain_hash=prev_chain_hash,
                 signed_envelope=env,
+                chain_error=_chain_error(i, chain_hashes[i]),
             )
         )
 
     start_time = sorted_sigs[0].signed_at if sorted_sigs else None
     end_time = sorted_sigs[-1].signed_at if sorted_sigs else None
-    chain_integrity = True
+    chain_integrity = None not in chain_hashes
     compliance_chain_valid = (
         chain_integrity
         and all(env is not None for env in sorted_envelopes)

@@ -7,6 +7,9 @@ import logging
 from typing import Any
 
 import asqav
+from asqav._detectors import DetectorBlockedError
+
+from ._base import _raise_if_refused
 
 logger = logging.getLogger("asqav.extras.anthropic")
 
@@ -33,9 +36,18 @@ class _SignedMessages:
                 action_type=context["action_type"], context=context,
                 result=response,  # 787: chat completion is the outcome.
             )
+        except DetectorBlockedError:
+            raise
+        except Exception as exc:
+            _raise_if_refused(exc)
+            logger.warning(
+                "asqav sign failed (fail-soft), anthropic:chat:%s is not recorded: %s", model, exc
+            )
+            return response
+        try:
             response._asqav_receipt = sig
-        except Exception:
-            logger.debug("asqav sign failed (fail-soft)", exc_info=True)
+        except Exception as exc:
+            logger.warning("asqav receipt is not attached to the response: %s", exc)
         return response
 
 

@@ -44,6 +44,7 @@ from .client import (
     ApprovalResponse,
     AsqavConnectionError,
     AsqavError,
+    AsqavRefusedError,
     AsqavResponseError,
     AsqavValidationError,
     AuthenticationError,
@@ -60,6 +61,7 @@ from .client import (
     KeyRefreshResponse,
     PreflightResult,
     RateLimitError,
+    ResultNotSignedError,
     RiskRuleResponse,
     RiskSnapshot,
     SDTokenResponse,
@@ -73,6 +75,7 @@ from .client import (
     SigningSessionResponse,
     Span,
     TokenResponse,
+    UnsignableTextError,
     VerificationDetail,
     VerificationResponse,
     add_entity,
@@ -316,11 +319,14 @@ __all__ = [
     "clear_hooks",
     # Exceptions
     "AsqavError",
+    "AsqavRefusedError",
     "AsqavConnectionError",
+    "UnsignableTextError",
     "AsqavValidationError",
     "AsqavResponseError",
     "AuthenticationError",
     "RateLimitError",
+    "ResultNotSignedError",
     "APIError",
     # IETF Compliance Receipts profile
     "RECEIPT_TYPE_NAMESPACE",
@@ -472,7 +478,9 @@ def verify_receipt_offline(
 
     predecessor_payload = None
     if predecessor is not None:
-        predecessor_payload = predecessor.get("payload", predecessor)
+        predecessor_payload = predecessor
+        if isinstance(predecessor, dict):
+            predecessor_payload = predecessor.get("payload", predecessor)
         try:
             strict_json.assert_canonical_integers(predecessor)
         except strict_json.UnsafeIntegerError:

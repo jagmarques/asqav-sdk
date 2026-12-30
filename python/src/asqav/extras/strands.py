@@ -1,5 +1,5 @@
 """Strands Agents integration for asqav (pip install asqav[strands]).
-Signs each model call via the typed hooks API; signing is fail-open."""
+Signs model calls. Refusals and detector blocks raise."""
 
 from __future__ import annotations
 
@@ -22,6 +22,8 @@ except ImportError as err:
     ) from err
 
 from .. import hooks as _asqav_hooks
+from .._detectors import DetectorBlockedError
+from ..client import AsqavRefusedError
 from ._base import AsqavAdapter
 
 logger = logging.getLogger("asqav")
@@ -181,6 +183,8 @@ class AsqavStrandsHooks(AsqavAdapter, HookProvider):
             # 787: bind the model output (or the failure) to the receipt.
             result_value = message if stop_response is not None else error
             self._sign_action(_STRANDS_ACTION, context, result=result_value)
+        except (AsqavRefusedError, DetectorBlockedError):
+            raise
         except Exception as exc:
             logger.warning(
                 "asqav strands after-model-call signing failed (fail-open): %s", exc

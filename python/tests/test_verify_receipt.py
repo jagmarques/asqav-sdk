@@ -698,9 +698,9 @@ def test_run_prints_nonce_axis(capsys) -> None:
     assert "nonce" in out
 
 
-def test_alg_is_reported_verbatim_from_the_wire(capsys) -> None:
-    """The signature algorithm is per-receipt (ML-DSA-65 cloud, Ed25519/ES256
-    local); both surfaces report the wire signature.alg, not a constant."""
+def test_an_unchecked_alg_is_printed_as_a_claim_only(capsys) -> None:
+    """No signature covers signature.alg: without a verifying key the text form
+    marks it as claimed and the structured form reports none."""
     envelope = {
         "payload": _risk_payload(),
         "signature": {"alg": "Ed25519", "kid": "c37probe-org-00001", "sig": "AAAA"},
@@ -708,8 +708,8 @@ def test_alg_is_reported_verbatim_from_the_wire(capsys) -> None:
     }
     v.run(envelope, {"keys": []}, predecessor_payload=None)
     out = capsys.readouterr().out
-    assert "signature.alg:   Ed25519" in out
+    assert "signature.alg:   Ed25519 (claimed by the receipt, not checked)" in out
     result = v.run_structured(envelope, {"keys": []}, None)
-    assert result["alg"] == "Ed25519"
+    assert result["alg"] is None
     # A non-object input carries no wire alg; the field is present and null.
     assert v.run_structured("not-an-object", {"keys": []})["alg"] is None

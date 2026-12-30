@@ -1,6 +1,6 @@
 {
   "corpus": "asqav-verifier-conformance-vectors",
-  "corpus_version": 68,
+  "corpus_version": 69,
   "rolling": true,
   "digest_algorithm": "SHA-256",
   "version_history": [
@@ -343,6 +343,11 @@
       "version": 67,
       "files": 422,
       "digest": "5761a49aec677b5f7884b69a8d63b8b6e2b11cda6764c3e65f689c6c87e99cca"
+    },
+    {
+      "version": 68,
+      "files": 422,
+      "digest": "205d8c338f1d394f6bbcb8041593ac2108f4293bfe481dbfd2361aadb49e11cd"
     }
   ],
   "files": [
@@ -2158,7 +2163,7 @@
     },
     {
       "path": "asqav-54-kms-signed/expected.json",
-      "sha256": "7a9d848b7a16cf41092ec46f16b428a3c29ed5de22683320f2cd01667f50f3a7",
+      "sha256": "b82c90d8a2dc5976d8118e59b809d3f7108d207638499afeb02bd5285eb393fa",
       "bytes": 960
     },
     {
@@ -2173,7 +2178,7 @@
     },
     {
       "path": "asqav-54-kms-signed/receipt.json",
-      "sha256": "208212450294516993e14581fffdcd479a40bf3fc565f551ee160c4eaa79f1e7",
+      "sha256": "2589f54fcb4092643104d69dfce7b1ad2daf565a0efa1ffeacb7af1286e5c00b",
       "bytes": 5918
     },
     {
@@ -2487,5 +2492,5 @@
       ]
     }
   },
-  "digest": "205d8c338f1d394f6bbcb8041593ac2108f4293bfe481dbfd2361aadb49e11cd"
+  "digest": "acaccc5971008f33cab8f2b54eb75c07b7dada2046910727c769b1a5349360ec"
 }

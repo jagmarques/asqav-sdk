@@ -1,7 +1,9 @@
 {
   "CODE_AUTHORSHIP_DOCS_URL": "https://asqav.com/docs/code-authorship-receipt",
+  "KID_NOT_COVERED_NOTE": "signature.kid is missing or names no published key, and the signature does not cover it",
   "RESPONSE_ERROR_DOCS_URL": "https://asqav.com/docs/sdk-errors",
   "RISK_ACCEPTANCE_DOCS_URL": "https://asqav.com/docs/risk-acceptance-receipt",
   "SHA256_HEX_PATTERN": "^sha256:[a-f0-9]{64}$",
-  "TOOL_FINGERPRINT_PATTERN": "^[0-9a-f]{32}$"
+  "TOOL_FINGERPRINT_PATTERN": "^[0-9a-f]{32}$",
+  "UNCOVERED_TEXT_NOTE": "the acknowledgment holds text with no UTF-8 form outside the envelope hash; this result does not cover it"
 }

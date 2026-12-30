@@ -24,8 +24,9 @@ class AsqavCallbackHandler(BaseCallbackHandler, AsqavAdapter):  # type: ignore[m
     """LangChain callback handler that auto-signs chain, tool, and LLM events.
 
     Every chain run, tool call, and LLM interaction is signed via asqav
-    for governance and audit. Signing failures are logged but never raise -
-    governance must not break the user's AI pipeline.
+    for governance and audit.
+    Signing failures are fail-open; a detector that blocks raises,
+    and so does text that cannot be signed before an action.
 
     Args:
         api_key: Optional API key override (uses asqav.init() default).
@@ -178,7 +179,7 @@ def enable_langchain_governance(
     observe: bool = False,
 ) -> AsqavCallbackHandler:
     """Turn on default-on asqav governance for LangChain in one call.
-    Registers a configure hook once; every run signs a receipt, fail-open."""
+    Registers a configure hook once; every run signs a receipt."""
     global _hook_registered
     from langchain_core.tracers.context import register_configure_hook
 

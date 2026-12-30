@@ -15,6 +15,8 @@ except ImportError as err:
         "Install with: pip install asqav[openai-agents]"
     ) from err
 
+from .._detectors import DetectorBlockedError
+from ..client import AsqavRefusedError, UnsignableTextError
 from ._base import AsqavAdapter
 
 logger = logging.getLogger("asqav")
@@ -37,9 +39,9 @@ class GuardrailResult:
 class AsqavGuardrail(AsqavAdapter):
     """Guardrail that signs input/output events on OpenAI agent runs.
 
-    Asqav guardrails are audit-only: they sign governance events but never
-    block agent execution. Both ``run_input_guardrail`` and
-    ``run_output_guardrail`` always return ``GuardrailResult(passed=True)``.
+    Asqav guardrails are audit-only: they sign governance events and judge
+    nothing. Both ``run_input_guardrail`` and ``run_output_guardrail``
+    return ``GuardrailResult(passed=True)`` or raise as they say.
 
     Args:
         api_key: Optional API key override (uses ``asqav.init()`` default).
@@ -63,8 +65,7 @@ class AsqavGuardrail(AsqavAdapter):
         """Sign an agent:input governance event.
 
         Called by the OpenAI Agents SDK before an agent processes input.
-        Signing failures are swallowed (fail-open) so the agent run
-        is never interrupted by governance issues.
+        Refusals, detector blocks and unsignable input raise.
         """
         try:
             agent_name = self._resolve_agent_name(agent)
@@ -81,6 +82,8 @@ class AsqavGuardrail(AsqavAdapter):
                     "input_preview": data_repr,
                 },
             )
+        except (AsqavRefusedError, DetectorBlockedError, UnsignableTextError):
+            raise
         except Exception as exc:
             logger.warning("asqav input guardrail signing failed (fail-open): %s", exc)
         return GuardrailResult(passed=True, output=None)
@@ -91,8 +94,7 @@ class AsqavGuardrail(AsqavAdapter):
         """Sign an agent:output governance event.
 
         Called by the OpenAI Agents SDK after an agent produces output.
-        Signing failures are swallowed (fail-open) so the agent run
-        is never interrupted by governance issues.
+        Refusals and detector blocks raise.
         """
         try:
             agent_name = self._resolve_agent_name(agent)
@@ -110,6 +112,8 @@ class AsqavGuardrail(AsqavAdapter):
                 },
                 result=output_data,
             )
+        except (AsqavRefusedError, DetectorBlockedError):
+            raise
         except Exception as exc:
             logger.warning("asqav output guardrail signing failed (fail-open): %s", exc)
         return GuardrailResult(passed=True, output=None)
@@ -122,8 +126,7 @@ class AsqavTracingProcessor(AsqavAdapter, TracingProcessor):
     ``add_trace_processor``. Each trace start/end and span start/end
     is signed as a governance event through asqav.
 
-    All signing is fail-open - tracing failures are logged but never
-    raise, so the agent pipeline is never interrupted.
+    Refusals, detector blocks and unsignable starts raise.
 
     Args:
         api_key: Optional API key override (uses ``asqav.init()`` default).
@@ -141,6 +144,8 @@ class AsqavTracingProcessor(AsqavAdapter, TracingProcessor):
                     "trace_name": trace.name,
                 },
             )
+        except (AsqavRefusedError, DetectorBlockedError, UnsignableTextError):
+            raise
         except Exception as exc:
             logger.warning("asqav trace:start signing failed (fail-open): %s", exc)
 
@@ -154,6 +159,8 @@ class AsqavTracingProcessor(AsqavAdapter, TracingProcessor):
                     "trace_name": trace.name,
                 },
             )
+        except (AsqavRefusedError, DetectorBlockedError):
+            raise
         except Exception as exc:
             logger.warning("asqav trace:end signing failed (fail-open): %s", exc)
 
@@ -169,6 +176,8 @@ class AsqavTracingProcessor(AsqavAdapter, TracingProcessor):
                     "span_type": type(span_data).__name__,
                 },
             )
+        except (AsqavRefusedError, DetectorBlockedError, UnsignableTextError):
+            raise
         except Exception as exc:
             logger.warning("asqav span:start signing failed (fail-open): %s", exc)
 
@@ -191,6 +200,8 @@ class AsqavTracingProcessor(AsqavAdapter, TracingProcessor):
                         output_repr = output_repr[:200]
                     context["output_preview"] = output_repr
             self._sign_action("span:end", context, result=exported)
+        except (AsqavRefusedError, DetectorBlockedError):
+            raise
         except Exception as exc:
             logger.warning("asqav span:end signing failed (fail-open): %s", exc)
 

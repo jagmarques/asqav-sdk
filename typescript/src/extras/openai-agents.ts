@@ -1,13 +1,7 @@
 // OpenAI Agents JS integration. Wraps the current FunctionTool invoke (or an
 // execute-only tool) so a sign precedes the body unless observe; refusal throws
 
-import { AsqavAdapter, raiseMissingPeer, safeStringify, type AsqavAdapterOptions } from "./_base.js";
-
-const MAX_PREVIEW = 200;
-
-function truncate(s: string, max = MAX_PREVIEW): string {
-  return s.length > max ? s.slice(0, max) : s;
-}
+import { AsqavAdapter, raiseMissingPeer, safeString, safeStringify, truncate, type AsqavAdapterOptions } from "./_base.js";
 
 // Minimal OpenAI Agents JS tool surface: the current FunctionTool has invoke,
 // older shapes exposed execute; nothing is bound to an SDK version
@@ -64,31 +58,32 @@ export class AsqavOpenAIAgentsAdapter extends AsqavAdapter {
         input_preview: truncate(inputPreview),
       },
     });
+    let out: O;
     try {
-      const out = await call();
-      const outStr = safeStringify(out);
-      this.signAction({
-        actionType: "tool:end",
-        context: {
-          tool: String(toolName),
-          output_length: outStr?.length ?? 0,
-          output_preview: truncate(outStr ?? ""),
-        },
-        result: out,
-      });
-      return out;
+      out = await call();
     } catch (err) {
-      this.signAction({
+      await this.signAction({
         actionType: "tool:error",
         context: {
           tool: String(toolName),
           error_type: err instanceof Error ? err.name : typeof err,
-          error: truncate(err instanceof Error ? err.message : String(err)),
+          error: truncate(err instanceof Error ? err.message : safeString(err)),
         },
-        result: err instanceof Error ? `${err.name}: ${err.message}` : String(err),
+        result: err instanceof Error ? `${err.name}: ${err.message}` : safeString(err),
       });
       throw err;
     }
+    const outStr = safeStringify(out);
+    await this.signAction({
+      actionType: "tool:end",
+      context: {
+        tool: String(toolName),
+        output_length: outStr.length,
+        output_preview: truncate(outStr),
+      },
+      result: out,
+    });
+    return out;
   }
 
   // Wrap a tool so each call signs tool:start first, then tool:end or error
@@ -116,9 +111,9 @@ export class AsqavOpenAIAgentsAdapter extends AsqavAdapter {
   }
 
   /** Sign an ``agent:input`` event. Use as an input guardrail. */
-  public onAgentInput(input: unknown, agentName?: string): void {
+  public onAgentInput(input: unknown, agentName?: string): Promise<void> {
     const repr = safeStringify(input);
-    this.signAction({
+    return this.signAction({
       actionType: "agent:input",
       context: {
         agent_name: agentName ?? this.name,
@@ -130,9 +125,9 @@ export class AsqavOpenAIAgentsAdapter extends AsqavAdapter {
   }
 
   /** Sign an ``agent:output`` event. Use as an output guardrail. */
-  public onAgentOutput(output: unknown, agentName?: string): void {
+  public onAgentOutput(output: unknown, agentName?: string): Promise<void> {
     const repr = safeStringify(output);
-    this.signAction({
+    return this.signAction({
       actionType: "agent:output",
       context: {
         agent_name: agentName ?? this.name,

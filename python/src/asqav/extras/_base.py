@@ -12,7 +12,26 @@ import re
 import uuid
 
 from .. import client as _client
-from ..client import Agent, AsqavError, SignatureResponse
+from .._detectors import DetectorBlockedError
+from .._sdk_constants import REFUSAL_STATUS_CODES
+from ..client import (
+    Agent,
+    APIError,
+    AsqavError,
+    AsqavRefusedError,
+    SignatureResponse,
+    UnsignableTextError,
+)
+
+
+def _raise_if_refused(exc: Exception) -> None:
+    if isinstance(exc, AsqavRefusedError):
+        raise exc
+    if not isinstance(exc, APIError) or exc.status_code is None:
+        return
+    if exc.status_code in REFUSAL_STATUS_CODES:
+        raise AsqavRefusedError(str(exc), exc.status_code) from exc
+
 
 logger = logging.getLogger("asqav")
 
@@ -67,11 +86,8 @@ class AsqavAdapter:
         context: dict | None = None,
         **compliance_kwargs,
     ) -> SignatureResponse | None:
-        """Sign an action via the agent; returns ``None`` on failure (fail-open).
-
-        ``compliance_kwargs`` forwards IETF Compliance Receipts fields to
-        ``Agent.sign``.
-        """
+        """Propagate refusals and detector blocks. Reject unsignable input before a call.
+        A transport outage leaves the action unsigned."""
         if self._observe:
             logger.info(
                 "OBSERVE: would sign %s with context %s", action_type, context
@@ -81,8 +97,14 @@ class AsqavAdapter:
             sig = self._agent.sign(action_type, context, **compliance_kwargs)
             self._signatures.append(sig)
             return sig
-        except AsqavError as exc:
-            logger.warning("asqav signing failed (fail-open): %s", exc)
+        except Exception as exc:
+            _raise_if_refused(exc)
+            fail_open = isinstance(exc, AsqavError) and not isinstance(exc, UnsignableTextError)
+            if isinstance(exc, DetectorBlockedError) or (
+                "result" not in compliance_kwargs and not fail_open
+            ):
+                raise
+            _client._agents.warn_unsigned(action_type, exc)
             return None
 
     async def _sign_action_async(
@@ -121,6 +143,6 @@ class AsqavAdapter:
         if self._agent._session_id is not None:
             try:
                 self._agent.end_session(status)
-            except AsqavError as exc:
+            except Exception as exc:
                 logger.warning("asqav end_session failed: %s", exc)
         self._session_id = None

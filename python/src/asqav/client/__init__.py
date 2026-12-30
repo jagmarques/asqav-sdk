@@ -128,6 +128,9 @@ from ._errors import (
     AsqavError as AsqavError,
 )
 from ._errors import (
+    AsqavRefusedError as AsqavRefusedError,
+)
+from ._errors import (
     AsqavResponseError as AsqavResponseError,
 )
 from ._errors import (
@@ -138,6 +141,12 @@ from ._errors import (
 )
 from ._errors import (
     RateLimitError as RateLimitError,
+)
+from ._errors import (
+    ResultNotSignedError as ResultNotSignedError,
+)
+from ._errors import (
+    UnsignableTextError as UnsignableTextError,
 )
 from ._errors import (
     require_field as require_field,

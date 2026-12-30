@@ -10,6 +10,8 @@ from typing import Any
 
 from . import strict_json
 from ._jcs import canonical_json
+from ._sdk_constants import SDK_CONSTANTS
+from .verifier.verify_receipt import _holds_lone_surrogate
 
 __all__ = [
     "ACKNOWLEDGMENT_RECEIPT_TYPE",
@@ -204,6 +206,8 @@ class CounterpartyBindingVerification:
     envelope_hash_matches: bool | None
     kid_matches: bool | None
     label: str | None
+    #: What the outcome does not cover, else None.
+    note: str | None = None
 
 
 def _binding_digest(binding: dict[str, Any]) -> bytes | None:
@@ -275,8 +279,10 @@ def verify_counterparty_binding(
         sig = acknowledgment_envelope.get("signature")
         ack_kid = sig.get("kid") if isinstance(sig, dict) else None
         kid_matches = ack_kid == expect_ack_from
+    uncovered = _holds_lone_surrogate(acknowledgment_envelope)
+    note = SDK_CONSTANTS["UNCOVERED_TEXT_NOTE"] if uncovered else None
     if not envelope_hash_matches:
-        return CounterpartyBindingVerification(False, False, kid_matches, "mismatch")
+        return CounterpartyBindingVerification(False, False, kid_matches, "mismatch", note)
     if kid_matches is False:
-        return CounterpartyBindingVerification(False, True, False, "kid_mismatch")
-    return CounterpartyBindingVerification(True, True, kid_matches, "matches")
+        return CounterpartyBindingVerification(False, True, False, "kid_mismatch", note)
+    return CounterpartyBindingVerification(True, True, kid_matches, "matches", note)

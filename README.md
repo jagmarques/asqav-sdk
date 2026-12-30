@@ -16,8 +16,18 @@ Zero native dependencies in either SDK. Cryptography runs server-side.
 ## Install
 
 ```bash
-pip install asqav            # Python 3.10+
+pip install asqav            # Python 3.11+
 npm install @asqav/sdk       # Node 20.19 through 20.x, or 22.12 and later
+```
+
+## Try locally (no API key)
+
+Run an offline Ed25519 demo or local governance dashboard with no signup, no Docker, and no API key:
+
+```bash
+pip install "asqav[cli,verify]"
+asqav init --local           # offline Ed25519 cryptographic demo
+asqav demo                   # local dashboard at http://localhost:3030
 ```
 
 ## Sign an action
@@ -51,22 +61,33 @@ over the RFC 8785 canonical payload, so the chain link is reproducible on your m
 ```python
 import asqav
 
-result = asqav.verify("sig_example_regulator_cold_verify_2026")
-print(result["verified"])     # False -- deliberately, see below
-print(result["chain_hash"])
+# Live public receipt (valid ML-DSA-65 signature + confirmed witness anchor)
+ok = asqav.verify("sig_V1mf-cgmdP1okMv8ib6qTA")
+print(ok["verified"])         # True
+print(ok["chain_hash"])
+
+# Negative shape example (placeholder bytes, unknown kid -> fails closed)
+bad = asqav.verify("sig_example_regulator_cold_verify_2026")
+print(bad["verified"])        # False -- fails closed when evidence is absent
 ```
 
 ```ts
 import { verify } from "@asqav/sdk";
 
-const result = await verify("sig_example_regulator_cold_verify_2026");
-console.log(result.verified, result.chainHash);
+// Live public receipt (valid ML-DSA-65 signature + confirmed witness anchor)
+const ok = await verify("sig_V1mf-cgmdP1okMv8ib6qTA");
+console.log(ok.verified, ok.chainHash);     // true
+
+// Negative shape example (placeholder bytes, unknown kid -> fails closed)
+const bad = await verify("sig_example_regulator_cold_verify_2026");
+console.log(bad.verified, bad.chainHash);   // false
 ```
 
-That id is a **shape example**: its signature bytes are placeholders and its `kid` resolves to
-no key, so the verifier reports `verified: false` rather than waving it through. Swap in a
-`signature_id` of your own for a receipt that passes. A verifier that says no when the
-evidence is absent is the only kind worth having.
+`sig_V1mf-cgmdP1okMv8ib6qTA` is a live public receipt that passes verification.
+`sig_example_regulator_cold_verify_2026` is a deliberate **negative shape example**: its signature
+bytes are placeholders and its `kid` resolves to no key, so the verifier reports `verified: false`
+rather than waving it through. A verifier that says no when the evidence is absent is the only kind
+worth having.
 
 For a fully offline, zero-trust check that reproduces the signature itself, use
 `asqav.verify_receipt_offline(receipt, jwks)` in Python, `verifyReceiptOffline()` in
@@ -184,7 +205,7 @@ same corpus.
 ## CI
 
 Every push to `main` and every pull request. Only the language whose source changed is
-tested: pytest on Python 3.10/3.11/3.12, npm test on Node 20/22; a `conformance/` change runs
+tested: pytest on Python 3.11/3.12, npm test on Node 20/22; a `conformance/` change runs
 both. The aggregator job `ci-ok` is the single required status check.
 
 `asqav doctor` validates configuration and connectivity in any environment with
@@ -243,8 +264,9 @@ instance of that residual shape.
 
 | Integration | Coverage class | Tier |
 |---|---|---|
-| asqav-claude-code | harness_enforced | Strong |
+| asqav-claude-code | harness_enforced (observe-only) | Detectable |
 | asqav-pi | harness_enforced | Strong |
+| asqav hook pretool (SDK CLI) | harness_enforced | Strong |
 | asqav-google-adk | framework_callback (blocking) | Bounded |
 | asqav-crewai | framework_callback (blocking with fail_closed) | Bounded |
 | asqav-crewai-guardrail | framework_callback (fail-closed) | Strong |
@@ -273,10 +295,10 @@ instance of that residual shape.
 | asqav-kaibanjs | passive | Detectable |
 | asqav-attio | passive | Detectable |
 
-Only 8 of the 29 can actually stop an action; the rest sign after the fact.
+Only 14 of the 30 can actually stop an action; the rest sign after the fact.
 Half the table observes. Read the class column, not the logo wall. (The SDK's
 own adapters carry per-adapter classes under Capture coverage below; this table
-covers the 29 distribution integrations.)
+covers the 29 distribution integrations plus the SDK pretool hook.)
 
 ## Ecosystem
 

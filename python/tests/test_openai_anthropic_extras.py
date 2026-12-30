@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import sys
+import tomllib
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock
@@ -130,6 +131,28 @@ def test_openai_fail_soft_does_not_block_call(monkeypatch):
     assert not hasattr(response, "_asqav_receipt")
 
 
+def test_NEGCTL_openai_refusal_raises(monkeypatch):
+    from asqav.client import APIError
+
+    response = _FakeResponse("gpt-4o", "chatcmpl-refused", None)
+    _install_fake_openai(monkeypatch, response)
+    agent = MagicMock()
+    agent.sign.side_effect = APIError("revoked", 403)
+    _patch_asqav(monkeypatch, agent)
+
+    client = AsqavOpenAI(openai_api_key="sk-x", asqav_api_key="sk_live_y")
+    refusal = None
+    try:
+        client.chat.completions.create(model="gpt-4o", messages=[])
+    except APIError as exc:
+        refusal = exc
+    assert refusal is not None, "cloud refusal was swallowed"
+    from asqav.client import AsqavRefusedError
+
+    assert isinstance(refusal, AsqavRefusedError)
+    assert refusal.status_code == 403
+
+
 def test_openai_real_llm_error_propagates(monkeypatch):
     response = _FakeResponse("gpt-4o", "chatcmpl-3", None)
     _, completions = _install_fake_openai(monkeypatch, response)
@@ -227,6 +250,20 @@ def test_anthropic_fail_soft_does_not_block_call(monkeypatch):
     assert not hasattr(response, "_asqav_receipt")
 
 
+def test_anthropic_refusal_raises(monkeypatch):
+    from asqav.client import APIError, AsqavRefusedError
+
+    response = _FakeResponse("claude-sonnet-4-20250514", "msg-refused", None)
+    _install_fake_anthropic(monkeypatch, response)
+    agent = MagicMock()
+    agent.sign.side_effect = APIError("revoked", 403)
+    _patch_asqav(monkeypatch, agent)
+
+    client = AsqavAnthropic(anthropic_api_key="sk-ant-x", asqav_api_key="sk_live_y")
+    with pytest.raises(AsqavRefusedError):
+        client.messages.create(model="claude-sonnet-4-20250514", max_tokens=16)
+
+
 def test_anthropic_real_llm_error_propagates(monkeypatch):
     response = _FakeResponse("claude-sonnet-4-20250514", "msg_3", None)
     _, messages = _install_fake_anthropic(monkeypatch, response)
@@ -271,11 +308,6 @@ def test_anthropic_context_leaks_no_secrets_or_content(monkeypatch):
 
 def test_pyproject_defines_openai_and_anthropic_extras():
     pyproject_path = Path(__file__).parent.parent / "pyproject.toml"
-    try:
-        import tomllib
-    except ModuleNotFoundError:
-        import tomli as tomllib  # type: ignore[no-redef]
-
     with open(pyproject_path, "rb") as fh:
         data = tomllib.load(fh)
 

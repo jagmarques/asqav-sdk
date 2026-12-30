@@ -51,8 +51,8 @@ class AsqavLlamaIndexHandler(AsqavAdapter, BaseCallbackHandler):  # type: ignore
     and records signed governance events for LLM calls, queries, retrieval,
     function/tool calls, agent steps, embeddings, reranking, and sub-questions.
 
-    Signing is fail-open: Asqav failures are logged but never raised, so
-    LlamaIndex pipelines keep running even when Asqav is unreachable.
+    Signing failures are fail-open; a detector that blocks raises,
+    and so does text that cannot be signed before an action.
 
     Args:
         api_key: Optional API key override (uses ``asqav.init()`` default).

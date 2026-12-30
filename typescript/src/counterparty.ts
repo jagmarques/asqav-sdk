@@ -1,13 +1,16 @@
 /**
- * Counterparty acknowledgment binding helpers for the IETF Compliance Receipts profile. The binding
- * travels on the signed payload of B's `protectmcp:acknowledgment` receipt and gates verification.
+ * Counterparty acknowledgment binding helpers for the IETF Compliance Receipts
+ * profile. The binding travels on the signed payload of B's
+ * `protectmcp:acknowledgment` receipt and gates verification
  */
 
 import { createHash } from "node:crypto";
 
+import SDK_CONSTANTS from "../../python/src/asqav/sdk_constants.json";
 import { canonicalJson } from "./jcs.js";
 import {
   exceedsDepth,
+  hasLoneSurrogate,
   isPreservedContainer,
   isRawFloatLeaf,
   parseJsonPreservingFloats,
@@ -32,14 +35,17 @@ export interface CounterpartyBinding {
 }
 
 /**
- * Per-axis outcome of the SDK-side counterparty-binding check; `label` is matches | mismatch |
- * unresolved | kid_mismatch, mirroring the cloud's `counterparty_binding_verified` axis.
+ * Per-axis outcome of the SDK-side counterparty-binding check; `label` is
+ * matches | mismatch | unresolved | kid_mismatch, mirroring the cloud's
+ * `counterparty_binding_verified` axis
  */
 export interface CounterpartyBindingVerification {
   valid: boolean | null;
   envelopeHashMatches: boolean | null;
   kidMatches: boolean | null;
   label: "matches" | "mismatch" | "unresolved" | "kid_mismatch" | "malformed" | "legacy_scope" | "unrecognised_scope" | "profile_unsupported" | null;
+  /** What the outcome does not cover; absent when there is nothing to add. */
+  note?: string;
 }
 
 export const BINDING_SCOPE = "envelope_minus_anchors";
@@ -205,8 +211,9 @@ export function computeCounterpartyBinding(
 }
 
 /**
- * Re-derive and compare the binding's `envelope_hash`, returning a label that separates a tampered
- * handoff from a missing originator. `kidMatches` is null when `expect_ack_from` was not declared.
+ * Re-derive and compare the binding's `envelope_hash`, returning a label that
+ * separates a tampered handoff from a missing originator. `kidMatches` is null
+ * when `expect_ack_from` was not declared
  */
 export function verifyCounterpartyBinding(
   acknowledgmentEnvelope: Record<string, unknown>,
@@ -265,13 +272,14 @@ export function verifyCounterpartyBinding(
     kidMatches = ackKid === expectAckFrom;
   }
 
+  const note = hasLoneSurrogate(acknowledgmentEnvelope) ? { note: SDK_CONSTANTS.UNCOVERED_TEXT_NOTE } : {};
   if (!envelopeHashMatches) {
-    return { valid: false, envelopeHashMatches: false, kidMatches, label: "mismatch" };
+    return { valid: false, envelopeHashMatches: false, kidMatches, label: "mismatch", ...note };
   }
   if (kidMatches === false) {
-    return { valid: false, envelopeHashMatches: true, kidMatches: false, label: "kid_mismatch" };
+    return { valid: false, envelopeHashMatches: true, kidMatches: false, label: "kid_mismatch", ...note };
   }
-  return { valid: true, envelopeHashMatches: true, kidMatches, label: "matches" };
+  return { valid: true, envelopeHashMatches: true, kidMatches, label: "matches", ...note };
 }
 
 function bindingDigest(binding: Record<string, unknown>): Buffer | null {

@@ -1,6 +1,7 @@
 /**
- * Offline replay / chain verification for the IETF Compliance Receipts profile: walk ordered envelopes
- * for one agent, re-derive each `previousReceiptHash`, report mismatches. Network-free by design.
+ * Offline replay / chain verification for the IETF Compliance Receipts profile:
+ * walk ordered envelopes for one agent, re-derive each `previousReceiptHash`,
+ * report mismatches. Network-free by design
  */
 
 import { createHash } from "node:crypto";
@@ -13,8 +14,9 @@ export const FIRST_RECEIPT_SEED = "0".repeat(64);
 /** A single record in the chain to verify. */
 export interface ChainRecord {
   /**
-   * The full signed envelope as a JSON object; must include `previousReceiptHash`. Other fields pass
-   * through as-is into the JCS canonical bytes.
+   * The full signed envelope as a JSON object; must include
+   * `previousReceiptHash`. Other fields pass through as-is into the JCS
+   * canonical bytes
    */
   signedEnvelope: Record<string, unknown>;
   /** Optional pre-computed chain hash for this record. When omitted,
@@ -32,11 +34,13 @@ export interface ChainStepResult {
   expectedPreviousReceiptHash: string;
   /** What this record claims its predecessor was. */
   actualPreviousReceiptHash: string;
-  /** This record's derived chain hash. */
+  /** This record's derived chain hash, empty when `error` is set. */
   derivedChainHash: string;
+  /** Set when the record cannot be hashed; it and its successor are invalid. */
+  error?: string;
   /**
-   * When `chainHash` was supplied on the input, true if it matches the derived value, catching
-   * storage-side mutation. Undefined when not supplied.
+   * When `chainHash` was supplied on the input, true if it matches the derived
+   * value, catching storage-side mutation. Undefined when not supplied
    */
   storedChainHashMatches?: boolean;
 }
@@ -48,14 +52,15 @@ export interface ChainVerificationResult {
 }
 
 /**
- * Reserved for future verifier knobs. No keys are accepted today; any unrecognized key throws so
- * silent-fallback bugs surface immediately.
+ * Reserved for future verifier knobs. No keys are accepted today; any
+ * unrecognized key throws so silent-fallback bugs surface immediately
  */
 export type VerifyChainOptions = Record<string, never>;
 
 /**
- * Re-derive the chain over an ordered list of signed envelopes for one agent (oldest first) and return
- * per-step plus aggregate validity. Throws TypeError on any unrecognized `options` key.
+ * Re-derive the chain over an ordered list of signed envelopes for one agent
+ * (oldest first) and return per-step plus aggregate validity. Throws TypeError
+ * on any unrecognized `options` key
  */
 export function verifyChain(
   records: ChainRecord[],
@@ -73,18 +78,13 @@ export function verifyChain(
 
   const steps: ChainStepResult[] = [];
   let allValid = true;
-  let expectedPrev = FIRST_RECEIPT_SEED;
+  let expectedPrev: string | null = FIRST_RECEIPT_SEED;
 
   for (let i = 0; i < records.length; i++) {
     const record = records[i];
-    const env = record.signedEnvelope;
-    const chainInput = payloadForChain(env);
-    const actualPrev = String(
-      chainInput.previousReceiptHash ?? chainInput.previous_receipt_hash ?? "",
-    );
-    const derived = sha256Hex(canonicalJson(chainInput));
+    const { actualPrev, derived } = linkOf(record.signedEnvelope);
 
-    const chainValid = actualPrev === expectedPrev;
+    const chainValid = derived !== null && actualPrev === expectedPrev;
     if (!chainValid) allValid = false;
 
     let storedChainHashMatches: boolean | undefined;
@@ -96,16 +96,31 @@ export function verifyChain(
     steps.push({
       index: i,
       chainValid,
-      expectedPreviousReceiptHash: expectedPrev,
+      expectedPreviousReceiptHash: expectedPrev ?? "",
       actualPreviousReceiptHash: actualPrev,
-      derivedChainHash: derived,
+      derivedChainHash: derived ?? "",
       storedChainHashMatches,
+      ...(derived === null
+        ? { error: `record ${i} has no canonical form, so its hash and the link to it cannot be checked` }
+        : {}),
     });
 
     expectedPrev = derived;
   }
 
   return { chainIntegrity: allValid, steps };
+}
+
+/** A record's claimed link and its hash; null when it has no canonical form. */
+function linkOf(envelope: Record<string, unknown>): { actualPrev: string; derived: string | null } {
+  let actualPrev = "";
+  try {
+    const chainInput = payloadForChain(envelope);
+    actualPrev = String(chainInput.previousReceiptHash ?? chainInput.previous_receipt_hash ?? "");
+    return { actualPrev, derived: sha256Hex(canonicalJson(chainInput)) };
+  } catch {
+    return { actualPrev, derived: null };
+  }
 }
 
 /**
@@ -118,8 +133,9 @@ export function deriveChainHash(envelope: Record<string, unknown>): string {
 }
 
 /**
- * Return the inner compliance payload the cloud hashes for the chain link, unwrapping the bundle-shaped
- * `{payload, signature, anchors}` wrapper when present.
+ * Return the inner compliance payload the cloud hashes for the chain link,
+ * unwrapping the bundle-shaped `{payload, signature, anchors}` wrapper when
+ * present
  */
 function payloadForChain(
   envelope: Record<string, unknown>,

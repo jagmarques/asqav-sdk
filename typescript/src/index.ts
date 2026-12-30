@@ -13,6 +13,7 @@ import {
 import { canonicalizeAction } from "./canonicalize.js";
 import { _dispatchAfter, _dispatchBefore } from "./hooks.js";
 import { canonicalJson, toJsonSafeResult } from "./jcs.js";
+import { hasLoneSurrogate, utf8Bytes } from "./verifier/canonical.js";
 import { type Mode, resolveMode } from "./mode.js";
 import {
   type ContextSchema,
@@ -39,7 +40,9 @@ export type {
   CheckPeerReceiptOptions,
 } from "./acceptor.js";
 
-/** Allowed values for `receiptType` per the IETF Compliance Receipts profile. */
+/**
+ * Allowed values for `receiptType` per the IETF Compliance Receipts profile
+ */
 export const RECEIPT_TYPE_NAMESPACE = [
   "protectmcp:decision",
   "protectmcp:restraint",
@@ -47,11 +50,13 @@ export const RECEIPT_TYPE_NAMESPACE = [
   "protectmcp:lifecycle:configuration_change",
   // risk-acceptance / exception receipt; no-policy lifecycle opt-out.
   "protectmcp:lifecycle:risk_acceptance",
-  // code-authorship receipt; producer-asserted record of who authored a code change.
+  // code-authorship receipt; producer-asserted record of who authored a code
+  // change
   "protectmcp:lifecycle:code_authorship",
   "protectmcp:acknowledgment",
   "protectmcp:observation",
-  // observation receipts with a result_digest use the :result_bound suffix for auditor indexing.
+  // observation receipts with a result_digest use the :result_bound suffix for
+  // auditor indexing
   "protectmcp:observation:result_bound",
 ] as const;
 export type ReceiptType = (typeof RECEIPT_TYPE_NAMESPACE)[number];
@@ -76,8 +81,10 @@ export const CODE_AUTHORSHIP_CHANGE_CLASS_NAMESPACE = [
  * receipt; the binding object travels on B's signed payload. */
 export const ACKNOWLEDGMENT_RECEIPT_TYPE = "protectmcp:acknowledgment" as const;
 
-/** DORA RTS JC 2024-33 Annex II field 3.23 canonical incident classification: six
- * values, the only tokens the cloud accepts. */
+/**
+ * DORA RTS JC 2024-33 Annex II field 3.23 canonical incident classification:
+ * six values, the only tokens the cloud accepts
+ */
 export const DORA_INCIDENT_CLASS_NAMESPACE = [
   "cybersecurity_related",
   "process_failure",
@@ -95,21 +102,29 @@ export const HIPAA_INCIDENT_CLASS_NAMESPACE = [
 ] as const;
 export type HipaaIncidentClass = (typeof HIPAA_INCIDENT_CLASS_NAMESPACE)[number];
 
-/** Union of every canonical incident_class token the SDK accepts. The cloud's
- * `core/incident_vocabulary.py` is authoritative; this mirror saves a round-trip. */
+/**
+ * Union of every canonical incident_class token the SDK accepts. The cloud's
+ * `core/incident_vocabulary.py` is authoritative; this mirror saves a
+ * round-trip
+ */
 export const INCIDENT_CLASS_NAMESPACE = [
   ...DORA_INCIDENT_CLASS_NAMESPACE,
   ...HIPAA_INCIDENT_CLASS_NAMESPACE,
 ] as const;
 export type IncidentClass = (typeof INCIDENT_CLASS_NAMESPACE)[number];
 
-/** Sandbox state vocabulary per the High-Risk gate. The cloud enforces this enum;
- * the SDK refuses out-of-vocabulary values before the HTTP roundtrip. */
+/**
+ * Sandbox state vocabulary per the High-Risk gate. The cloud enforces this
+ * enum; the SDK refuses out-of-vocabulary values before the HTTP roundtrip
+ */
 export const SANDBOX_STATE_NAMESPACE = ["enabled", "disabled", "unavailable"] as const;
 export type SandboxState = (typeof SANDBOX_STATE_NAMESPACE)[number];
 
-/** Producer-side `capture_topology` vocabulary mirroring the cloud SignRequest Literal.
- * ADVISORY: the server stamps the authoritative value from the ingress route. */
+/**
+ * Producer-side `capture_topology` vocabulary mirroring the cloud SignRequest
+ * Literal. ADVISORY: the server stamps the authoritative value from the ingress
+ * route
+ */
 export const CAPTURE_TOPOLOGY_NAMESPACE = [
   "in_process_sdk",
   "network_proxy",
@@ -120,13 +135,17 @@ export const CAPTURE_TOPOLOGY_NAMESPACE = [
 ] as const;
 export type CaptureTopology = (typeof CAPTURE_TOPOLOGY_NAMESPACE)[number];
 
-/** Durable-anchoring witnesses Asqav ships. The cloud `witness_policy` extension
- * accepts only this set; `rekor` is rejected as it is not a shipped witness. */
+/**
+ * Durable-anchoring witnesses Asqav ships. The cloud `witness_policy` extension
+ * accepts only this set; `rekor` is rejected as it is not a shipped witness
+ */
 export const WITNESS_NAMESPACE = ["rfc3161", "opentimestamps"] as const;
 export type Witness = (typeof WITNESS_NAMESPACE)[number];
 
-/** Caller-declared N-of-M durable-anchoring quorum. `required` must be in
- * `[1, witnesses.length]` and `witnesses` a non-empty subset of the shipped two. */
+/**
+ * Caller-declared N-of-M durable-anchoring quorum. `required` must be in `[1,
+ * witnesses.length]` and `witnesses` a non-empty subset of the shipped two
+ */
 export interface WitnessPolicy {
   required: number;
   witnesses: Witness[];
@@ -143,8 +162,10 @@ export type PolicyDecision = "permit" | "deny" | "rate_limit" | "none";
  * lifecycle receipts emitted under `policyDecision="none"` (IETF -04). */
 export type Decision = "allow" | "deny" | "rate_limit" | "observation";
 
-/** Map an original `policyDecision` token to the spec-shape `decision`. The
- * `none -> observation` row is gated to lifecycle receipts on the cloud side. */
+/**
+ * Map an original `policyDecision` token to the spec-shape `decision`. The
+ * `none -> observation` row is gated to lifecycle receipts on the cloud side
+ */
 export const DECISION_MAP: Readonly<Record<string, Decision>> = Object.freeze({
   permit: "allow",
   allow: "allow",
@@ -153,8 +174,10 @@ export const DECISION_MAP: Readonly<Record<string, Decision>> = Object.freeze({
   none: "observation",
 });
 
-/** Translate `policyDecision` to the spec-shape `decision`. Falls back to `"deny"` so a
- * misconfigured caller never publishes an out-of-vocabulary token. */
+/**
+ * Translate `policyDecision` to the spec-shape `decision`. Falls back to
+ * `"deny"` so a misconfigured caller never publishes an out-of-vocabulary token
+ */
 export function mapPolicyDecisionToDecision(
   policyDecision: string | null | undefined,
 ): Decision {
@@ -214,7 +237,7 @@ export {
   type CodeAuthorshipResult,
   type CodeAuthorshipVerification,
 } from "./codeAuthorship.js";
-// Structured receipts (criterion 328): opt-in schema validation helpers.
+// Structured receipts: opt-in schema validation helpers
 export {
   ValidationError,
   validateContextSchema,
@@ -224,7 +247,7 @@ export {
   type ContextSchemaFieldType,
 } from "./schema.js";
 
-// Detector plugins (criterion 331): pluggable DLP/policy gate.
+// Detector plugins: pluggable DLP/policy gate
 export {
   DetectorBlockedError,
   registerDetector,
@@ -368,9 +391,28 @@ export class AsqavConnectionError extends APIError {
   }
 }
 
+/** Text to sign holds a lone surrogate, so no receipt was made or sent. */
+export class UnsignableTextError extends AsqavError {
+  constructor(where: string) {
+    super(
+      `action not recorded: ${where} holds a lone surrogate (a character cut in half), ` +
+        "which has no UTF-8 form; no receipt was made. Cut text between whole characters.",
+    );
+    this.name = "UnsignableTextError";
+  }
+}
+
+/** Throw UnsignableTextError naming the first entry with a lone surrogate */
+function refuseLoneSurrogate(values: Record<string, unknown>): void {
+  for (const [where, value] of Object.entries(values)) {
+    if (hasLoneSurrogate(value)) throw new UnsignableTextError(where);
+  }
+}
+
 function oneLine(text: string, limit = 200): string {
   const flat = text.split(/\s+/).filter(Boolean).join(" ");
-  return flat.length <= limit ? flat : `${flat.slice(0, limit - 3)}...`;
+  const chars = Array.from(flat);
+  return chars.length <= limit ? flat : `${chars.slice(0, limit - 3).join("")}...`;
 }
 
 function causeText(cause: unknown): string {
@@ -418,8 +460,10 @@ export function _errorMessage(status: number, text: string): string {
   return `HTTP ${status} with a non-JSON body (often a proxy or gateway error page)`;
 }
 
-/** Thrown when a cloud response omits a field the SDK requires (rule 3.9), so a caller
- * gets a typed error naming the field instead of a silent `undefined`. */
+/**
+ * Thrown when a cloud response omits a field the SDK requires (rule 3.9), so a
+ * caller gets a typed error naming the field instead of a silent `undefined`
+ */
 export class AsqavResponseError extends AsqavError {
   constructor(message: string, docsUrl?: string) {
     super(message, docsUrl);
@@ -430,8 +474,11 @@ export class AsqavResponseError extends AsqavError {
 /** Docs page anchoring missing-required-field response errors (rule 3.9). */
 export const RESPONSE_ERROR_DOCS_URL = SDK_CONSTANTS.RESPONSE_ERROR_DOCS_URL;
 
-/** Return `obj[key]` or throw `AsqavResponseError` if the field is absent, so a missing
- * response field throws one typed error instead of reading `undefined` at runtime. */
+/**
+ * Return `obj[key]` or throw `AsqavResponseError` if the field is absent, so a
+ * missing response field throws one typed error instead of reading `undefined`
+ * at runtime
+ */
 function requireField<T = unknown>(obj: object, key: string): T {
   const rec = obj as Record<string, unknown>;
   if (!(key in rec) || rec[key] === undefined) {
@@ -449,8 +496,9 @@ export interface InitOptions {
   apiKey?: string;
   baseUrl?: string;
   /**
-   * Wire mode for ``Agent.sign``. Defaults to ``"auto"``: hash-only for ``*.asqav.com``,
-   * full-payload otherwise. Reads ``ASQAV_MODE`` when ``"auto"``.
+   * Wire mode for ``Agent.sign``. Defaults to ``"auto"``: hash-only for
+   * ``*.asqav.com``, full-payload otherwise. Reads ``ASQAV_MODE`` when
+   * ``"auto"``
    */
   mode?: "auto" | "hash-only" | "full-payload";
   /** Optional 32-byte salt you generate and hold. CAVEAT: the
@@ -462,8 +510,10 @@ export interface InitOptions {
 
 export interface AgentCreateOptions {
   name: string;
-  /** One of `ml-dsa-65` (default), `ml-dsa-44`, `ml-dsa-87`, `ed25519`, or `es256`.
-   * Validated client-side; the cloud is the source of truth. */
+  /**
+   * One of `ml-dsa-65` (default), `ml-dsa-44`, `ml-dsa-87`, `ed25519`, or
+   * `es256`. Validated client-side; the cloud is the source of truth
+   */
   algorithm?: SupportedAlgorithm | string;
   capabilities?: string[];
 }
@@ -489,21 +539,32 @@ export interface SignOptions {
   /** Optional parent action ID for linking child actions to their parent
    * in a workflow. Powers the agent graph view. */
   parentId?: string;
-  /** Optional agent_ids in the same org expected to countersign this record; each peer
-   * calls ``agent.countersign(signatureId)``. */
+  /**
+   * Optional agent_ids in the same org expected to countersign this record;
+   * each peer calls ``agent.countersign(signatureId)``
+   */
   coSigners?: string[];
-  /** Optional resolvable man_<token> mandate this sign is authorised under. The cloud
-   * re-verifies it and builds the signed attestation; it is never a request input. */
+  /**
+   * Optional resolvable man_<token> mandate this sign is authorised under. The
+   * cloud re-verifies it and builds the signed attestation; it is never a
+   * request input
+   */
   mandateId?: string;
   /** Optional user-intent envelope. The end user signs a digest of the
    * action and the SDK passes it through to the backend verbatim. */
   userIntent?: UserIntent;
-  /** Optional opaque per-call token. The cloud refuses one a live signature for the
-   * same agent already holds, answering HTTP 409, so it does bound replay inside that
-   * receipt's validity window. Set the window with `validSeconds` or `expiresAt`. */
+  /**
+   * Optional opaque per-call token. The cloud refuses one a live signature for
+   * the same agent already holds, answering HTTP 409, so it does bound replay
+   * inside that receipt's validity window. Set the window with `validSeconds`
+   * or `expiresAt`
+   */
   nonce?: string;
-  /** Optional validity window in seconds, setting `valid_until = signed_at + validSeconds`.
-   * Mutually exclusive with `expiresAt`; passing both throws `expiry_collision_guard`. */
+  /**
+   * Optional validity window in seconds, setting `valid_until = signed_at +
+   * validSeconds`. Mutually exclusive with `expiresAt`; passing both throws
+   * `expiry_collision_guard`
+   */
   validSeconds?: number;
   /** Counterparty pin: base64 executor pubkey expected on attestation;
    * other keys -> 403 `executor_key_mismatch`. */
@@ -511,12 +572,16 @@ export interface SignOptions {
 
   // === IETF Compliance Receipts profile fields ===
 
-  /** Emit the receipt under the IETF profile: fail-closed anchoring, a raised retention
-   * floor, and the v3-20 envelope fields. Defaults to false. */
+  /**
+   * Emit the receipt under the IETF profile: fail-closed anchoring, a raised
+   * retention floor, and the v3-20 envelope fields. Defaults to false
+   */
   complianceMode?: boolean;
 
-  /** `sha256:<hex>` of the canonical Action object. Computed client-side when omitted
-   * under `complianceMode=true`, over `{action_type, context}`. */
+  /**
+   * `sha256:<hex>` of the canonical Action object. Computed client-side when
+   * omitted under `complianceMode=true`, over `{action_type, context}`
+   */
   actionRef?: string;
 
   /** High-Risk gate. Caller-supplied; defaults to `"unavailable"` when
@@ -538,24 +603,37 @@ export interface SignOptions {
    * `Organization.legal_entity` when omitted. */
   issuerId?: string;
 
-  /** Digest of the request payload. Accepts `"sha256:<hex>"` or the wire object form
-   * `{ hash, size?, preview? }`. */
+  /**
+   * Digest of the request payload. Accepts `"sha256:<hex>"` or the wire object
+   * form `{ hash, size?, preview? }`
+   */
   payloadDigest?: string | { hash: string; size?: number; preview?: string };
 
-  /** Receipt namespace: `protectmcp:` decision | restraint | lifecycle | acknowledgment |
-   * observation. Defaults to `protectmcp:decision`. Validated client-side. */
+  /**
+   * Receipt namespace: `protectmcp:` decision | restraint | lifecycle |
+   * acknowledgment | observation. Defaults to `protectmcp:decision`. Validated
+   * client-side
+   */
   receiptType?: ReceiptType;
 
-  /** Machine-readable code for `policy_decision in {deny, rate_limit}`, drawn from the
-   * IETF rejection-reason vocabulary. The cloud is the source of truth. */
+  /**
+   * Machine-readable code for `policy_decision in {deny, rate_limit}`, drawn
+   * from the IETF rejection-reason vocabulary. The cloud is the source of truth
+   */
   reason?: string;
 
-  /** Policy decision: `permit` (default), `deny`, `rate_limit`, or `none`. `none` needs a
-   * `protectmcp:lifecycle` receiptType; `deny` / `rate_limit` need `reason`. */
+  /**
+   * Policy decision: `permit` (default), `deny`, `rate_limit`, or `none`.
+   * `none` needs a `protectmcp:lifecycle` receiptType; `deny` / `rate_limit`
+   * need `reason`
+   */
   policyDecision?: PolicyDecision;
 
-  /** Producer-side topology, stamped on the audit-pack manifest and never on the signed
-   * payload. Advisory; `passive_telemetry` requires `protectmcp:observation`. */
+  /**
+   * Producer-side topology, stamped on the audit-pack manifest and never on the
+   * signed payload. Advisory; `passive_telemetry` requires
+   * `protectmcp:observation`
+   */
   captureTopology?: CaptureTopology;
 
   // === NSA CSI U/OO/6030316-26 alignment (cloud 0.5.0) ===
@@ -575,20 +653,28 @@ export interface SignOptions {
    * `toolFingerprint`, the SDK computes the fingerprint client-side via JCS. */
   toolSchema?: Record<string, unknown>;
 
-  /** Explicit fingerprint over the canonical `{tool_name, schema}` blob, 32 bare lowercase
-   * hex chars (SHA-256[:32]). Use `computeToolFingerprint` to avoid drift. */
+  /**
+   * Explicit fingerprint over the canonical `{tool_name, schema}` blob, 32 bare
+   * lowercase hex chars (SHA-256[:32]). Use `computeToolFingerprint` to avoid
+   * drift
+   */
   toolFingerprint?: string;
 
-  /** `sha256:<hex>` of the agent's runtime configuration manifest, REQUIRED for
-   * `protectmcp:lifecycle:configuration_change`. Use `computeConfigManifestDigest`. */
+  /**
+   * `sha256:<hex>` of the agent's runtime configuration manifest, REQUIRED for
+   * `protectmcp:lifecycle:configuration_change`. Use
+   * `computeConfigManifestDigest`
+   */
   configManifestDigest?: string;
 
   /** `sha256:<hex>` of the agent's CVE inventory snapshot at signing time. Use
    * `computeCveInventoryDigest` to avoid drift. */
   cveInventoryDigest?: string;
 
-  /** Build-provenance 4-tuple: `sha256:<hex>` of the executable that invoked the action,
-   * binding build-side provenance into the signed receipt. */
+  /**
+   * Build-provenance 4-tuple: `sha256:<hex>` of the executable that invoked the
+   * action, binding build-side provenance into the signed receipt
+   */
   executableHash?: string;
 
   /** Build-provenance 4-tuple. `sha256:<hex>` of the canonical CycloneDX
@@ -603,8 +689,11 @@ export interface SignOptions {
    * Rekor entry covering the executing build. */
   supplyChainPointer?: string;
 
-  /** Caller-supplied MITRE ATT&CK technique ids. Self-declared, never Asqav-verified; any
-   * populated taxonomy list sets `framework_mappings_self_declared=true`. */
+  /**
+   * Caller-supplied MITRE ATT&CK technique ids. Self-declared, never
+   * Asqav-verified; any populated taxonomy list sets
+   * `framework_mappings_self_declared=true`
+   */
   mitreTechniques?: string[];
 
   /** Caller-supplied list of MITRE ATLAS ids for AI-system threats
@@ -615,7 +704,10 @@ export interface SignOptions {
    * (e.g. `["LLM01", "LLM02"]`). Self-declared. */
   owaspLlmTop10?: string[];
 
-  /** Caller-supplied OWASP Agentic Top 10 ids ASI01 through ASI10, without an edition suffix. Self-declared. */
+  /**
+   * Caller-supplied OWASP Agentic Top 10 ids ASI01 through ASI10, without an
+   * edition suffix. Self-declared
+   */
   owaspAgenticTop10?: string[];
 
   /** Caller-supplied list of NIST AI RMF function ids and subcategories
@@ -630,16 +722,24 @@ export interface SignOptions {
    * `["Article-12", "Article-15", "Article-50"]`). Self-declared. */
   euAiActArticles?: string[];
 
-  /** Caller-supplied base64 RFC 3161 TimeStampResp (DER), preserved for offline TSA chain
-   * verification independent of cloud-issued anchors. */
+  /**
+   * Caller-supplied base64 RFC 3161 TimeStampResp (DER), preserved for offline
+   * TSA chain verification independent of cloud-issued anchors
+   */
   rfc3161Timestamp?: string;
 
-  /** Caller-declared N-of-M durable-anchoring quorum `{ required, witnesses }`. Reaches
-   * `witness_quorum_met` only when `required` witnesses hold a real inclusion proof. */
+  /**
+   * Caller-declared N-of-M durable-anchoring quorum `{ required, witnesses }`.
+   * Reaches `witness_quorum_met` only when `required` witnesses hold a real
+   * inclusion proof
+   */
   witnessPolicy?: WitnessPolicy;
 
-  /** Risk-acceptance receipt: identity that authored the acceptance, REQUIRED on
-   * `protectmcp:lifecycle:risk_acceptance`. Bound into the signed bytes, never authenticated. */
+  /**
+   * Risk-acceptance receipt: identity that authored the acceptance, REQUIRED on
+   * `protectmcp:lifecycle:risk_acceptance`. Bound into the signed bytes, never
+   * authenticated
+   */
   approverId?: string;
 
   /** Risk-acceptance receipt: identity that requested the acceptance.
@@ -654,12 +754,17 @@ export interface SignOptions {
    * acceptance. Producer-asserted; Asqav-attested time is the anchors. */
   acceptedAt?: string;
 
-  /** Risk-acceptance receipt: pointer to the prior acceptance this one replaces. The chain
-   * stays immutable; supersession is a forward pointer only. */
+  /**
+   * Risk-acceptance receipt: pointer to the prior acceptance this one replaces.
+   * The chain stays immutable; supersession is a forward pointer only
+   */
   supersedes?: string;
 
-  /** Risk-acceptance receipt: `sha256:<64 hex>` of the SARIF artifact the acceptance rested
-   * on. Proves that SARIF existed unaltered; Asqav does not re-run the scan. */
+  /**
+   * Risk-acceptance receipt: `sha256:<64 hex>` of the SARIF artifact the
+   * acceptance rested on. Proves that SARIF existed unaltered; Asqav does not
+   * re-run the scan
+   */
   sarifDigest?: string;
 
   /** Risk-acceptance receipt: opaque pointer to a finding / rule id inside
@@ -670,20 +775,27 @@ export interface SignOptions {
    * approval id. Free-text correlation anchor. */
   approvalRef?: string;
 
-  /** Risk-acceptance receipt: producer-asserted risk snapshot, wired as `risk_snapshot`. A
-   * numeric without `snapshotSource` is rejected so it is never read as an Asqav score. */
+  /**
+   * Risk-acceptance receipt: producer-asserted risk snapshot, wired as
+   * `risk_snapshot`. A numeric without `snapshotSource` is rejected so it is
+   * never read as an Asqav score
+   */
   riskSnapshot?: RiskSnapshot;
 
   /** Invocation pointer (`invocation_ref`), producer-asserted and unfenced:
    * names one invocation only, no uniqueness or exactly-once promise */
   invocationRef?: string;
 
-  /** Code-authorship receipt: opaque repository pointer, REQUIRED on
-   * `protectmcp:lifecycle:code_authorship`. Recorded, never resolved by Asqav. */
+  /**
+   * Code-authorship receipt: opaque repository pointer, REQUIRED on
+   * `protectmcp:lifecycle:code_authorship`. Recorded, never resolved by Asqav
+   */
   repoRef?: string;
 
-  /** Code-authorship receipt: commit sha of the change, REQUIRED on
-   * `protectmcp:lifecycle:code_authorship`. Recorded, never fetched or verified. */
+  /**
+   * Code-authorship receipt: commit sha of the change, REQUIRED on
+   * `protectmcp:lifecycle:code_authorship`. Recorded, never fetched or verified
+   */
   commitSha?: string;
 
   /** Code-authorship receipt: base sha the change is measured against.
@@ -706,21 +818,28 @@ export interface SignOptions {
    * one of read|write|delete|execute|deploy. */
   changeClass?: string;
 
-  /** Code-authorship receipt: producer-asserted author, wired as `authored_by`. A populated
-   * `modelId` / `modelVersion` requires `attestationSource`. */
+  /**
+   * Code-authorship receipt: producer-asserted author, wired as `authored_by`.
+   * A populated `modelId` / `modelVersion` requires `attestationSource`
+   */
   authoredBy?: AuthoredBy;
 
   /** Binds this receipt to the peer receipt it acknowledges; only on
    * receiptType=protectmcp:acknowledgment under compliance mode. */
   counterpartyBinding?: CounterpartyBinding;
 
-  /** Optional schema for context (criterion 328). Validates and normalises context before
-   * signing; throws ValidationError on mismatch. */
+  /**
+   * Optional schema for context. Validates and normalises context before
+   * signing; throws ValidationError on mismatch
+   */
   contextSchema?: ContextSchema | ((ctx: Record<string, unknown>) => void);
 }
 
-/** Producer-asserted point-in-time snapshot of third-party risk signals, mirroring the cloud
- * RiskSnapshot. A numeric without `snapshotSource` is rejected; numerics are strings on the wire. */
+/**
+ * Producer-asserted point-in-time snapshot of third-party risk signals,
+ * mirroring the cloud RiskSnapshot. A numeric without `snapshotSource` is
+ * rejected; numerics are strings on the wire
+ */
 export interface RiskSnapshot {
   /** RFC 3339 read-time of the signals (REQUIRED). Producer-asserted. */
   snapshotAt: string;
@@ -732,20 +851,29 @@ export interface RiskSnapshot {
   cvss?: string;
   /** CVSS vector string snapshot. Producer-asserted; not parsed by Asqav. */
   cvssVector?: string;
-  /** Whether the CVE was in the named KEV catalog at snapshotAt, as observed. */
+  /**
+   * Whether the CVE was in the named KEV catalog at snapshotAt, as observed
+   */
   kevListed?: boolean;
-  /** CVE ids the snapshot pertains to; non-empty array, entries <= 128 chars. */
+  /**
+   * CVE ids the snapshot pertains to; non-empty array, entries <= 128 chars
+   */
   cveIds?: string[];
 }
 
-/** Producer-asserted author of a code change, mirroring the cloud AuthoredBy. A populated
- * `modelId` / `modelVersion` requires `attestationSource`; wired as snake_case. */
+/**
+ * Producer-asserted author of a code change, mirroring the cloud AuthoredBy. A
+ * populated `modelId` / `modelVersion` requires `attestationSource`; wired as
+ * snake_case
+ */
 export interface AuthoredBy {
   /** Human author identity (free-text id / email). Producer-asserted. */
   humanId?: string;
   /** Model id if a model authored the change. Requires attestationSource. */
   modelId?: string;
-  /** Model version if a model authored the change. Requires attestationSource. */
+  /**
+   * Model version if a model authored the change. Requires attestationSource
+   */
   modelVersion?: string;
   /** Free-text label naming where the machine-authorship claim came from.
    * REQUIRED when modelId / modelVersion is present. */
@@ -759,8 +887,10 @@ export interface CoSignature {
 }
 
 export interface SignatureResponse {
-  /** Polymorphic: base64 string in non-compliance mode, `{alg, kid, sig}` under compliance
-   * mode. Use `signatureEnvelope()` for the dict form. */
+  /**
+   * Polymorphic: base64 string in non-compliance mode, `{alg, kid, sig}` under
+   * compliance mode. Use `signatureEnvelope()` for the dict form
+   */
   signature: string | SignatureEnvelope;
   signatureId: string;
   actionId: string;
@@ -789,8 +919,10 @@ export interface SignatureResponse {
   receiptType?: string;
   /** Resolved legal entity for this receipt. */
   issuerId?: string;
-  /** Original `policy_decision` echoed from the request, kept for backward compat with
-   * tooling built against the pre-spec implementation. */
+  /**
+   * Original `policy_decision` echoed from the request, kept for backward
+   * compat with tooling built against the pre-spec implementation
+   */
   policyDecision?: PolicyDecision;
   /** Spec-shape `decision`: echoed from cloud or mapped from
    * `policyDecision` for older servers. Undefined for non-compliance. */
@@ -798,8 +930,10 @@ export interface SignatureResponse {
   /** Compliance Receipts envelope: the canonical signed dict. None on
    * non-compliance receipts. */
   payload?: Record<string, unknown>;
-  /** Compliance Receipts envelope: the type-discriminated anchors array. None on
-   * non-compliance receipts; `[]` before anchors land. */
+  /**
+   * Compliance Receipts envelope: the type-discriminated anchors array. None on
+   * non-compliance receipts; `[]` before anchors land
+   */
   anchors?: AnchorEntry[];
 }
 
@@ -834,34 +968,48 @@ export interface VerificationDetail {
     | string;
   /** Skew vs verifier wall clock; beyond the cloud's bound -> reject. */
   signedAtSkewSeconds?: number;
-  /** True when the cloud could rederive the chain hash from the stored `signed_envelope`
-   * and the predecessor matches. Undefined on non-compliance-mode records. */
+  /**
+   * True when the cloud could rederive the chain hash from the stored
+   * `signed_envelope` and the predecessor matches. Undefined on
+   * non-compliance-mode records
+   */
   chainValid?: boolean;
   /** OTS proof bool form. True when the OpenTimestamps proof rederived. */
   anchorValidOts?: boolean;
   /** Timestamp anchor bool form. True when the timestamp rederived. */
   anchorValidRfc3161?: boolean;
-  /** Tri-state OTS status: `pending` inside the upgrade window, `invalid` on corruption or
-   * staleness, `valid` for the Bitcoin block-confirmed case. */
+  /**
+   * Tri-state OTS status: `pending` inside the upgrade window, `invalid` on
+   * corruption or staleness, `valid` for the Bitcoin block-confirmed case
+   */
   anchorStatusOts?: "valid" | "pending" | "invalid";
   /** Timestamp anchor outcome. Deterministic at issuance; never
    * `pending`. */
   anchorStatusRfc3161?: "valid" | "pending" | "invalid";
-  /** REQUIRED-fields presence check, surfacing column names NULLed post-issuance. Empty or
-   * undefined means every required field is present. */
+  /**
+   * REQUIRED-fields presence check, surfacing column names NULLed
+   * post-issuance. Empty or undefined means every required field is present
+   */
   missingFields?: string[];
   /** True when the policy digest at issuance resolved to a known artefact. */
   policyDigestResolved?: boolean;
-  /** Set when more than one receipt exists for the (action_ref, issuer_id) pair. A reporting
-   * flag, not a verification downgrade. */
+  /**
+   * Set when more than one receipt exists for the (action_ref, issuer_id) pair.
+   * A reporting flag, not a verification downgrade
+   */
   duplicateEmissionCandidate?: boolean | string;
-  /** Regulator tokens the cloud derived for the receipt (e.g. `eu_ai_act`, `dora`). Empty or
-   * undefined on non-compliance-mode receipts. */
+  /**
+   * Regulator tokens the cloud derived for the receipt (e.g. `eu_ai_act`,
+   * `dora`). Empty or undefined on non-compliance-mode receipts
+   */
   regimesSatisfied?: string[];
 }
 
-/** Execution-evidence projection on a verification response. `label` is one of result_bound |
- * digest_present | none_by_design | absent; `resultDigest` echoes the bound hash. */
+/**
+ * Execution-evidence projection on a verification response. `label` is one of
+ * result_bound | digest_present | none_by_design | absent; `resultDigest`
+ * echoes the bound hash
+ */
 export interface ExecutionEvidence {
   present: boolean;
   label: "result_bound" | "digest_present" | "none_by_design" | "absent" | string;
@@ -870,8 +1018,11 @@ export interface ExecutionEvidence {
   noneByDesign?: boolean;
 }
 
-/** Anchor attestation state: `status` is none | pending | confirmed | failed. Field names are
- * provider-agnostic so the shape survives a switch off OpenTimestamps + Bitcoin. */
+/**
+ * Anchor attestation state: `status` is none | pending | confirmed | failed.
+ * Field names are provider-agnostic so the shape survives a switch off
+ * OpenTimestamps + Bitcoin
+ */
 export interface BitcoinAnchorStatus {
   status: "none" | "pending" | "confirmed" | "failed" | string;
   anchorTxRef?: string | null;
@@ -901,8 +1052,11 @@ export interface VerificationResponse {
   /** IETF projection of the signed envelope: `{alg, kid}`. Undefined on
    * non-compliance-mode receipts. */
   signatureEnvelope?: { alg: string; kid: string } & Record<string, string>;
-  /** IETF anchors projection: `{type, value, ...}` per anchor, `type` being
-   * `"opentimestamps"` or `"rfc3161"`. Undefined on non-compliance-mode receipts. */
+  /**
+   * IETF anchors projection: `{type, value, ...}` per anchor, `type` being
+   * `"opentimestamps"` or `"rfc3161"`. Undefined on non-compliance-mode
+   * receipts
+   */
   anchors?: Array<
     {
       type: "opentimestamps" | "rfc3161" | string;
@@ -1031,7 +1185,9 @@ export interface GovernOptions {
   apiKey?: string;
   /** Human-readable name for the new agent (default: "default-agent"). */
   agentName?: string;
-  /** If supplied, retrieves the existing agent instead of creating a new one. */
+  /**
+   * If supplied, retrieves the existing agent instead of creating a new one
+   */
   agentId?: string;
   /** Signing algorithm (default: "ml-dsa-65"). */
   algorithm?: string;
@@ -1048,8 +1204,9 @@ export interface GovernOptions {
   orgSalt?: Uint8Array;
 }
 
-/** One-call governance entrypoint: init + Agent.create (or Agent.get).
- * Pass apiKey (or ASQAV_API_KEY) and agentName; supply agentId to fetch existing.
+/**
+ * One-call governance entrypoint: init + Agent.create (or Agent.get). Pass
+ * apiKey (or ASQAV_API_KEY) and agentName; supply agentId to fetch existing
  */
 export async function govern(options: GovernOptions = {}): Promise<Agent> {
   init({
@@ -1167,8 +1324,9 @@ async function requestWithConnection<T>(
 // === Sign body builder (mode-aware) ===
 
 /**
- * Merge explicit kwargs into the caller's context as underscored sentinel keys so the
- * hash-only metadata builder picks them up. Returns the original ref when none were present.
+ * Merge explicit kwargs into the caller's context as underscored sentinel keys
+ * so the hash-only metadata builder picks them up. Returns the original ref
+ * when none were present
  */
 function surfaceKwargsIntoContext(options: SignOptions): Record<string, unknown> {
   const initial = options.context ?? {};
@@ -1187,14 +1345,16 @@ function surfaceKwargsIntoContext(options: SignOptions): Record<string, unknown>
 }
 
 /**
- * Fail-fast vocabulary checks pre-roundtrip; cloud stays source of truth, throws first offense.
+ * Fail-fast vocabulary checks pre-roundtrip; cloud stays source of truth,
+ * throws first offense
  */
 const OWASP_AGENTIC_TOP10_IDS = new Set([
   "ASI01", "ASI02", "ASI03", "ASI04", "ASI05", "ASI06", "ASI07", "ASI08", "ASI09", "ASI10",
 ]);
 
 function validateSignExtensions(options: SignOptions): void {
-  // Rule 11 lockstep: per-field tokens mirror cloud <field>_not_sha256_wire_form.
+  // Rule 11 lockstep: per-field tokens mirror cloud
+  // <field>_not_sha256_wire_form
   const _digestChecks: Array<[string, string | undefined]> = [
     ["config_manifest_digest", options.configManifestDigest],
     ["cve_inventory_digest", options.cveInventoryDigest],
@@ -1224,8 +1384,8 @@ function validateSignExtensions(options: SignOptions): void {
       );
     }
   }
-  // Threat-framework taxonomy validators; verbatim guard tokens kept in lockstep
-  // with the cloud SignRequest validator.
+  // Threat-framework taxonomy validators; verbatim guard tokens kept in
+  // lockstep with the cloud SignRequest validator
   const _taxonomyChecks: Array<[string, string[] | undefined]> = [
     ["mitre_techniques", options.mitreTechniques],
     ["mitre_atlas", options.mitreAtlas],
@@ -1269,7 +1429,8 @@ function validateSignExtensions(options: SignOptions): void {
       );
     }
     try {
-      // Buffer is a Node global; no require() needed - avoids CJS shim in .mjs bundle.
+      // Buffer is a Node global; no require() needed - avoids CJS shim in .mjs
+      // bundle
       const decoded = Buffer.from(t, "base64");
       const reencoded = decoded.toString("base64");
       // Reject when re-encoded form differs (catches non-canonical padding).
@@ -1386,8 +1547,9 @@ function validateCounterpartyBinding(options: SignOptions, complianceMode: boole
 }
 
 /**
- * Reject malformed `witnessPolicy` before the HTTP roundtrip, in lockstep with the cloud
- * extension. Guard tokens match the Python SDK so errors round-trip through the vectors.
+ * Reject malformed `witnessPolicy` before the HTTP roundtrip, in lockstep with
+ * the cloud extension. Guard tokens match the Python SDK so errors round-trip
+ * through the vectors
  */
 function validateWitnessPolicy(value: WitnessPolicy | undefined): void {
   if (value === undefined) return;
@@ -1427,8 +1589,8 @@ function validateWitnessPolicy(value: WitnessPolicy | undefined): void {
 }
 
 /**
- * Reject `incident_class` values outside the canonical union. Accepts a single value, an
- * array, or undefined / empty string (skip).
+ * Reject `incident_class` values outside the canonical union. Accepts a single
+ * value, an array, or undefined / empty string (skip)
  */
 function validateIncidentClass(value: string | string[] | undefined): void {
   if (value === undefined || value === "") return;
@@ -1446,8 +1608,8 @@ function validateIncidentClass(value: string | string[] | undefined): void {
 const RISK_ACCEPTANCE_RECEIPT_TYPE = "protectmcp:lifecycle:risk_acceptance";
 
 /**
- * Reject a malformed `riskSnapshot` before the HTTP roundtrip, in lockstep with the cloud
- * validator. Verbatim guard tokens match the Python SDK.
+ * Reject a malformed `riskSnapshot` before the HTTP roundtrip, in lockstep with
+ * the cloud validator. Verbatim guard tokens match the Python SDK
  */
 function validateRiskSnapshot(rs: RiskSnapshot | undefined): void {
   if (rs === undefined) return;
@@ -1500,8 +1662,9 @@ function validateRiskSnapshot(rs: RiskSnapshot | undefined): void {
 }
 
 /**
- * Reject malformed risk-acceptance receipts before the HTTP roundtrip, in lockstep with the
- * cloud validator. `complianceMode` is required so the fields reach the signed bytes.
+ * Reject malformed risk-acceptance receipts before the HTTP roundtrip, in
+ * lockstep with the cloud validator. `complianceMode` is required so the fields
+ * reach the signed bytes
  */
 function validateRiskAcceptance(options: SignOptions, complianceMode: boolean): void {
   if (options.sarifDigest !== undefined && !SHA256_HEX_RE.test(options.sarifDigest)) {
@@ -1562,8 +1725,9 @@ function validateRiskAcceptance(options: SignOptions, complianceMode: boolean): 
 const CODE_AUTHORSHIP_RECEIPT_TYPE = "protectmcp:lifecycle:code_authorship";
 
 /**
- * Reject a malformed `authoredBy` before the HTTP roundtrip: a populated `modelId` /
- * `modelVersion` requires `attestationSource` so the claim is never read as Asqav-verified.
+ * Reject a malformed `authoredBy` before the HTTP roundtrip: a populated
+ * `modelId` / `modelVersion` requires `attestationSource` so the claim is never
+ * read as Asqav-verified
  */
 function validateAuthoredBy(ab: AuthoredBy | undefined): void {
   if (ab === undefined) return;
@@ -1583,8 +1747,9 @@ function validateAuthoredBy(ab: AuthoredBy | undefined): void {
 }
 
 /**
- * Reject malformed code-authorship receipts before the HTTP roundtrip, in lockstep with the
- * cloud validator. Every field is producer-asserted and recorded, never verified.
+ * Reject malformed code-authorship receipts before the HTTP roundtrip, in
+ * lockstep with the cloud validator. Every field is producer-asserted and
+ * recorded, never verified
  */
 function validateCodeAuthorship(options: SignOptions, complianceMode: boolean): void {
   if (options.changeDigest !== undefined && !SHA256_HEX_RE.test(options.changeDigest)) {
@@ -1640,8 +1805,8 @@ function validateCodeAuthorship(options: SignOptions, complianceMode: boolean): 
 }
 
 /**
- * Derive `action_ref` locally when omitted under compliance mode, matching the cloud's
- * `hash_action` shape. Returns the caller's value verbatim otherwise.
+ * Derive `action_ref` locally when omitted under compliance mode, matching the
+ * cloud's `hash_action` shape. Returns the caller's value verbatim otherwise
  */
 function deriveActionRef(
   complianceMode: boolean,
@@ -1655,16 +1820,24 @@ function deriveActionRef(
   return `sha256:${hex}`;
 }
 
-/** Wire format for every caller-supplied digest field. The cloud accepts the same exact-match
- * form, and the regex matches the helper outputs byte-for-byte. */
+/**
+ * Wire format for every caller-supplied digest field. The cloud accepts the
+ * same exact-match form, and the regex matches the helper outputs byte-for-byte
+ */
 const SHA256_HEX_RE = new RegExp(SDK_CONSTANTS.SHA256_HEX_PATTERN);
 
-/** Wire format for `tool_fingerprint`: 32 bare lowercase hex chars (SHA-256[:32]), not the
- * self-describing `sha256:<hex>` form the other digests use. */
+/**
+ * Wire format for `tool_fingerprint`: 32 bare lowercase hex chars
+ * (SHA-256[:32]), not the self-describing `sha256:<hex>` form the other digests
+ * use
+ */
 const TOOL_FINGERPRINT_RE = new RegExp(SDK_CONSTANTS.TOOL_FINGERPRINT_PATTERN);
 
-/** Compute a deterministic 32-bare-hex fingerprint over `{tool_name, schema}` per NSA CSI
- * U/OO/6030316-26. Byte-deterministic under JCS so the SDK and cloud agree. */
+/**
+ * Compute a deterministic 32-bare-hex fingerprint over `{tool_name, schema}`
+ * per NSA CSI U/OO/6030316-26. Byte-deterministic under JCS so the SDK and
+ * cloud agree
+ */
 export function computeToolFingerprint(
   toolName: string,
   toolSchema: Record<string, unknown> | undefined,
@@ -1674,8 +1847,11 @@ export function computeToolFingerprint(
   return hex.slice(0, 32);
 }
 
-/** Compute the canonical `sha256:<hex>` of a runtime configuration manifest, byte-deterministic
- * under JCS so two auditors with the same object produce identical digests. */
+/**
+ * Compute the canonical `sha256:<hex>` of a runtime configuration manifest,
+ * byte-deterministic under JCS so two auditors with the same object produce
+ * identical digests
+ */
 export function computeConfigManifestDigest(
   manifest: Record<string, unknown>,
 ): string {
@@ -1683,26 +1859,32 @@ export function computeConfigManifestDigest(
   return `sha256:${hex}`;
 }
 
-/** Compute the canonical `sha256:<hex>` of a CVE inventory snapshot, byte-deterministic under
- * JCS. Output matches `SHA256_HEX_RE` byte-for-byte. */
+/**
+ * Compute the canonical `sha256:<hex>` of a CVE inventory snapshot,
+ * byte-deterministic under JCS. Output matches `SHA256_HEX_RE` byte-for-byte
+ */
 export function computeCveInventoryDigest(cveList: unknown[]): string {
   const hex = createHash("sha256").update(canonicalJson(cveList)).digest("hex");
   return `sha256:${hex}`;
 }
 
-/** Return a 24-hex-char value for the `nonce` wire field. The cloud refuses a value a live
- * signature for the same agent already holds, answering HTTP 409; set the window it is scoped
- * to with `validSeconds`. */
+/**
+ * Return a 24-hex-char value for the `nonce` wire field. The cloud refuses a
+ * value a live signature for the same agent already holds, answering HTTP 409;
+ * set the window it is scoped to with `validSeconds`
+ */
 export function generateNonce(): string {
-  // Use Web Crypto (Node >=19 + browsers); avoids require("crypto") CJS shim in the .mjs bundle.
+  // Use Web Crypto (Node >=19 + browsers); avoids require("crypto") CJS shim in
+  // the .mjs bundle
   const buf = new Uint8Array(12);
   globalThis.crypto.getRandomValues(buf);
   return Array.from(buf, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 /**
- * Tack the optional non-IETF wire fields onto the body when supplied, filling `nonce` when
- * the caller omits one. Mutates `body` in place for parity with the inline original.
+ * Tack the optional non-IETF wire fields onto the body when supplied, filling
+ * `nonce` when the caller omits one. Mutates `body` in place for parity with
+ * the inline original
  */
 function applyOptionalWireFields(
   body: Record<string, unknown>,
@@ -1715,7 +1897,8 @@ function applyOptionalWireFields(
     body.mandate_id = options.mandateId;
   }
   body.nonce = options.nonce ?? generateNonce();
-  // Convert an absolute expiresAt to a client-computed valid_seconds (cloud owns time-binding).
+  // Convert an absolute expiresAt to a client-computed valid_seconds (cloud
+  // owns time-binding)
   if (options.validSeconds !== undefined) {
     body.valid_seconds = options.validSeconds;
   } else if (options.expiresAt !== undefined) {
@@ -1730,8 +1913,10 @@ function applyOptionalWireFields(
   }
 }
 
-/** Convert a camelCase `RiskSnapshot` to its snake_case wire object. Returns undefined when no
- * snapshot is supplied, so the field is omitted from the wire. */
+/**
+ * Convert a camelCase `RiskSnapshot` to its snake_case wire object. Returns
+ * undefined when no snapshot is supplied, so the field is omitted from the wire
+ */
 function riskSnapshotToWire(rs: RiskSnapshot | undefined): Record<string, unknown> | undefined {
   if (rs === undefined) return undefined;
   const wire: Record<string, unknown> = {
@@ -1746,8 +1931,10 @@ function riskSnapshotToWire(rs: RiskSnapshot | undefined): Record<string, unknow
   return wire;
 }
 
-/** Convert a camelCase `AuthoredBy` to its snake_case wire object. Returns undefined when no
- * author is supplied, so the field is omitted from the wire. */
+/**
+ * Convert a camelCase `AuthoredBy` to its snake_case wire object. Returns
+ * undefined when no author is supplied, so the field is omitted from the wire
+ */
 function authoredByToWire(ab: AuthoredBy | undefined): Record<string, unknown> | undefined {
   if (ab === undefined) return undefined;
   const wire: Record<string, unknown> = {};
@@ -1758,8 +1945,11 @@ function authoredByToWire(ab: AuthoredBy | undefined): Record<string, unknown> |
   return wire;
 }
 
-/** Snake_case wire-key projection of the optional IETF fields that do not depend on
- * `complianceMode`. A const table so the `applyComplianceFields` loop stays single-pass. */
+/**
+ * Snake_case wire-key projection of the optional IETF fields that do not depend
+ * on `complianceMode`. A const table so the `applyComplianceFields` loop stays
+ * single-pass
+ */
 const IETF_OPTIONAL_FIELD_MAP: ReadonlyArray<{
   wire: string;
   read: (o: SignOptions) => unknown;
@@ -1825,8 +2015,9 @@ const IETF_OPTIONAL_FIELD_MAP: ReadonlyArray<{
 ];
 
 /**
- * Project IETF Compliance Receipts profile fields onto the request body using snake_case wire
- * keys, then the decision / topology fields that depend on `complianceMode`.
+ * Project IETF Compliance Receipts profile fields onto the request body using
+ * snake_case wire keys, then the decision / topology fields that depend on
+ * `complianceMode`
  */
 function applyComplianceFields(
   body: Record<string, unknown>,
@@ -1843,8 +2034,11 @@ function applyComplianceFields(
   applyDecisionFields(body, options, complianceMode);
 }
 
-/** Attach `policy_decision`, the spec-shape `decision` mirror, and the compliance-only
- * `capture_topology`. Split out so `applyComplianceFields` stays a flat loop. */
+/**
+ * Attach `policy_decision`, the spec-shape `decision` mirror, and the
+ * compliance-only `capture_topology`. Split out so `applyComplianceFields`
+ * stays a flat loop
+ */
 function applyDecisionFields(
   body: Record<string, unknown>,
   options: SignOptions,
@@ -1890,8 +2084,9 @@ interface SignWireResponse {
 }
 
 /**
- * Shape the snake_case wire response into the camelCase `SignatureResponse`. Prefers
- * cloud-supplied `decision`, mapping from `policy_decision` for older clouds.
+ * Shape the snake_case wire response into the camelCase
+ * `SignatureResponse`. Prefers cloud-supplied `decision`, mapping from
+ * `policy_decision` for older clouds
  */
 function mapSignWireToResponse(data: SignWireResponse): SignatureResponse {
   // Some clouds nest these under `payload` instead of top level.
@@ -1953,7 +2148,7 @@ export function digestResultValue(
   const raw: Uint8Array = result instanceof Uint8Array
     ? result
     : typeof result === "string"
-      ? Buffer.from(result, "utf-8")
+      ? utf8Bytes(result)
       : canonicalJson(result);
   return `sha256:${createHash("sha256").update(raw).digest("hex")}`;
 }
@@ -1966,7 +2161,8 @@ async function buildSignBody(connection: Config, args: BuildSignBodyArgs): Promi
     const hex = salt
       ? createHmac("sha256", Buffer.from(salt)).update(canonical).digest("hex")
       : createHash("sha256").update(canonical).digest("hex");
-    // Wire digest keeps the sha256:<32-byte hex> shape; hash_algo names the keyedness
+    // Wire digest keeps the sha256:<32-byte hex> shape; hash_algo names the
+    // keyedness
     const hashAlgo = salt ? "hmac-sha256" : "sha256";
     const digest = `sha256:${hex}`;
     const metadata: Record<string, unknown> = {
@@ -2006,12 +2202,14 @@ async function buildSignBody(connection: Config, args: BuildSignBodyArgs): Promi
 
 const _WRITE_SQL_PREFIX = "data:write:sql:";
 const _DELETE_SQL_PREFIX = "data:delete:sql:";
-// Matches destructive SQL verbs as whole words (non-letter boundary on each side).
+// Matches destructive SQL verbs as whole words (non-letter boundary on each
+// side)
 const _DESTRUCTIVE_VERB_RE = /(?<![A-Za-z])(DELETE|DROP|TRUNCATE|ALTER|GRANT|REVOKE|REPLACE|COPY|UPSERT)(?![A-Za-z])/i;
 
 /**
- * Return match candidates for an action type, normalised (trim + lowercase) so case variants
- * cannot dodge the prefix check. A destructive SQL write also yields a `data:delete:sql:` candidate.
+ * Return match candidates for an action type, normalised (trim + lowercase) so
+ * case variants cannot dodge the prefix check. A destructive SQL write also
+ * yields a `data:delete:sql:` candidate
  */
 function _actionCandidates(actionType: string): string[] {
   const normalized = actionType.trim().toLowerCase();
@@ -2176,8 +2374,8 @@ export class Agent {
     const afterHookContext = _dispatchBefore(options.actionType, initialContext);
     const complianceMode = options.complianceMode !== false;
 
-    // Opt-in schema validation + normalization (criterion 328).
-    // Runs after hook dispatch so the validated form is what gets signed.
+    // Opt-in schema validation + normalization. Runs after hook
+    // dispatch so the validated form is what gets signed
     let finalContext = afterHookContext;
     if (options.contextSchema !== undefined) {
       const schema = options.contextSchema;
@@ -2189,8 +2387,8 @@ export class Agent {
       finalContext = normalizeContext(finalContext) ?? finalContext;
     }
 
-    // Pluggable detector gate (criterion 331).
-    // Runs after schema normalize; DetectorBlockedError is thrown on deny.
+    // Pluggable detector gate. Runs after schema normalize;
+    // DetectorBlockedError is thrown on deny
     const _detectorRecords = await runDetectors(options.actionType, finalContext);
     if (_detectorRecords.length > 0) {
       // Stamp verdicts into context so they travel inside the signed body.
@@ -2198,9 +2396,15 @@ export class Agent {
     }
 
     // Default-send the outcome: explicit resultDigest wins, else digest result
-    const effectiveOptions = options.resultDigest !== undefined || options.result === undefined
-      ? options
-      : { ...options, resultDigest: digestResultValue(toJsonSafeResult(options.result) as never) };
+    const digestsResult = options.resultDigest === undefined && options.result !== undefined;
+    const safeResult = digestsResult
+      ? options.result instanceof Uint8Array ? options.result : toJsonSafeResult(options.result)
+      : undefined;
+    const { contextSchema: _schema, ...sentOptions } = options;
+    refuseLoneSurrogate({ ...sentOptions, context: finalContext, result: safeResult });
+    const effectiveOptions = digestsResult
+      ? { ...options, resultDigest: digestResultValue(safeResult as never) }
+      : options;
 
     validateSignOptions(effectiveOptions, complianceMode);
 
@@ -2340,8 +2544,9 @@ export class Agent {
   }
 
   /**
-   * Pre-flight check combining revocation/suspension status and policy. Fail-closed: an incomplete
-   * sub-check leaves checksComplete and cleared false, so a fetch error never clears.
+   * Pre-flight check combining revocation/suspension status and
+   * policy. Fail-closed: an incomplete sub-check leaves checksComplete and
+   * cleared false, so a fetch error never clears
    */
   async preflight(actionType: string): Promise<PreflightResult> {
     let agentActive = true;
@@ -2575,8 +2780,8 @@ export async function verifySignature(signatureId: string): Promise<Verification
 }
 
 /**
- * Publicly verify a receipt by id; no API key or `init()` required. Recomputes `chainHash`
- * locally so the chain link stays reproducible offline.
+ * Publicly verify a receipt by id; no API key or `init()` required. Recomputes
+ * `chainHash` locally so the chain link stays reproducible offline
  */
 export async function verify(signatureId: string): Promise<{
   verified: boolean;
@@ -2663,8 +2868,11 @@ export async function verify(signatureId: string): Promise<{
   };
 }
 
-/** Post the executor side of an action, signed over the canonical
- * `{applied_at, error_code, outcome, signature_id}`. An unpinned executor key is rejected with 403. */
+/**
+ * Post the executor side of an action, signed over the canonical `{applied_at,
+ * error_code, outcome, signature_id}`. An unpinned executor key is rejected
+ * with 403
+ */
 export async function postAppliedAttestation(
   options: AppliedAttestationOptions,
 ): Promise<AppliedAttestationResponse> {
@@ -2702,8 +2910,10 @@ export async function postAppliedAttestation(
   };
 }
 
-/** List rejected sign / verify / replay attempts for the caller's org. Public verify
- * rejections (org NULL) are filtered out by design. */
+/**
+ * List rejected sign / verify / replay attempts for the caller's org. Public
+ * verify rejections (org NULL) are filtered out by design
+ */
 export async function listRejectedAttempts(
   options: ListRejectedAttemptsOptions = {},
 ): Promise<RejectedAttemptList> {
@@ -2809,8 +3019,9 @@ export async function exportAuditJson(
 const DEFAULT_JWKS_URL = "https://api.asqav.com/.well-known/jwks.json";
 
 /**
- * Fetch the Asqav public JWKS directory as a plain object; snapshot it before going
- * air-gapped and pass it to `verifyReceiptOffline`. Defaults to the public api.asqav.com URL.
+ * Fetch the Asqav public JWKS directory as a plain object; snapshot it before
+ * going air-gapped and pass it to `verifyReceiptOffline`. Defaults to the
+ * public api.asqav.com URL
  */
 export async function fetchJwks(url: string = DEFAULT_JWKS_URL): Promise<Record<string, unknown>> {
   if (!isAllowedServiceUrl(url, { allowLoopback: false })) {
