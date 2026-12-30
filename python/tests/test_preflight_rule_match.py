@@ -60,4 +60,7 @@ async def test_async_preflight(case):
 def test_negctl_a_rule_that_covers_the_action_blocks():
     # NEGCTL: a block rule that matches must never read as cleared
     with patch("asqav.client._transport._get", side_effect=answers("data:*")):
-        check(Agent(**AGENT).preflight("data:read"), {"cleared": False})
+        result = Agent(**AGENT).preflight("data:read")
+    assert result.checks_complete is True
+    assert result.cleared is False
+    assert result.policy_allowed is False

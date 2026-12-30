@@ -167,13 +167,10 @@ def _verified_after_changing(monkeypatch, member):
 
 def test_negctl_a_changed_proof_option_is_signed(monkeypatch):
     # NEGCTL: a proof option other than the value is under the signature
-    vector, seen = _verified_after_changing(monkeypatch, "created")
-    assert seen == f"Finding: changed receipt answered verified: {vector}"
-
-
-def test_a_changed_proof_value_is_not_signed(monkeypatch):
     _vector, seen = _verified_after_changing(monkeypatch, "proofValue")
     assert seen == "oracle verified"
+    vector, seen = _verified_after_changing(monkeypatch, "created")
+    assert seen == f"Finding: changed receipt answered verified: {vector}"
 
 
 def test_negctl_aerf_unsigned_members_are_the_adapters():
