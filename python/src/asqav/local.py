@@ -39,7 +39,8 @@ class LocalQueue:
             or _DEFAULT_QUEUE_DIR
         )
         self.queue_dir = _validated_queue_dir(resolved)
-        self.queue_dir.mkdir(parents=True, exist_ok=True)
+        self.queue_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(self.queue_dir, 0o700)
 
         # Queue an action for later sync. Returns the queue item ID.
     def enqueue(
@@ -62,9 +63,11 @@ class LocalQueue:
         }
 
         # Write-then-rename: a crash never leaves a truncated .json behind.
+        from ._private_fs import write_private_file
+
         filepath = self.queue_dir / f"{item_id}.json"
         tmp_path = self.queue_dir / f"{item_id}.json.tmp"
-        tmp_path.write_text(json.dumps(payload, indent=2))
+        write_private_file(tmp_path, json.dumps(payload, indent=2).encode("utf-8"))
         os.replace(tmp_path, filepath)
         return item_id
 

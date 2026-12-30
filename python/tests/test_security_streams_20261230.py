@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+import re
+import stat
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -11,14 +14,17 @@ import pytest
 import yaml
 
 from asqav import _http, cli_hook
+from asqav._private_fs import write_private_file
 from asqav.client import Agent, AsqavConnectionError
 from asqav.client import _transport
+from asqav.local import LocalQueue
 from asqav.verifier.verify_receipt import (
     VerifierInputError,
     _SameHostRedirectHandler,
 )
 
 CI = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ci.yml"
+WORKFLOWS = CI.parent
 
 
 class _Resp:
@@ -173,3 +179,46 @@ def test_verifier_redirect_refuses_downgrade_port_or_host(newurl: str) -> None:
     req = urllib.request.Request("https://issuer.example/.well-known/jwks.json")
     with pytest.raises(VerifierInputError, match="redirect"):
         handler.redirect_request(req, None, 302, "Found", {}, newurl)
+
+
+_USES_RE = re.compile(r"\buses:\s*([^\s#]+)")
+_PINNED_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}$")
+
+
+def _mutable_uses(text: str) -> list[str]:
+    return [u for u in _USES_RE.findall(text) if not _PINNED_RE.match(u)]
+
+
+def test_every_workflow_action_ref_is_pinned_to_a_commit_sha() -> None:
+    for workflow in sorted(WORKFLOWS.glob("*.yml")):
+        assert _mutable_uses(workflow.read_text()) == [], workflow.name
+
+
+def test_mutable_action_refs_are_refused() -> None:
+    planted = "uses: actions/checkout@v4\nuses: pypa/gh-action-pypi-publish@release/v1\n"
+    assert len(_mutable_uses(planted)) == 2
+
+
+def test_publish_npm_install_is_exact_version() -> None:
+    text = (WORKFLOWS / "publish.yml").read_text()
+    assert "npm install -g npm@11.5.1" in text
+    assert "npm install -g npm@^" not in text
+
+
+def test_private_file_creation_is_exclusive_0600(tmp_path: Path) -> None:
+    target = tmp_path / "key.pem"
+    write_private_file(target, b"secret")
+    assert stat.S_IMODE(os.stat(target).st_mode) == 0o600
+    assert target.read_bytes() == b"secret"
+    with pytest.raises(FileExistsError):
+        write_private_file(target, b"overwrite")
+    assert target.read_bytes() == b"secret"
+
+
+def test_queue_item_files_and_dir_are_private(tmp_path: Path) -> None:
+    queue_dir = tmp_path / "queue"
+    queue = LocalQueue(queue_dir=str(queue_dir))
+    item_id = queue.enqueue("agent_abc", "api:call", {"private": "context"})
+    item = queue_dir / f"{item_id}.json"
+    assert stat.S_IMODE(os.stat(item).st_mode) == 0o600
+    assert stat.S_IMODE(os.stat(queue_dir).st_mode) == 0o700

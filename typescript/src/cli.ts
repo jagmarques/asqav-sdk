@@ -944,7 +944,17 @@ async function cmdKeysGenerate(args: string[]): Promise<void> {
       const fs = await import("node:fs/promises");
       // Write the PKCS#8 DER bytes (base64-decoded) so the file is the
       // raw key material the cloud signing path expects.
-      await fs.writeFile(out, Buffer.from(kp.privateKeyPkcs8B64, "base64"), { mode: 0o600 });
+      const handle = await fs.open(out, "wx", 0o600);
+      try {
+        await handle.chmod(0o600);
+        const mode = (await handle.stat()).mode & 0o777;
+        if (mode !== 0o600) {
+          throw new Error(`refusing ${out}: file mode is not 0600`);
+        }
+        await handle.writeFile(Buffer.from(kp.privateKeyPkcs8B64, "base64"));
+      } finally {
+        await handle.close();
+      }
       process.stdout.write(`Private key (PKCS#8 DER) written to ${out} (mode 0600).\n`);
     }
     process.stdout.write(`--- public key (SPKI DER, base64) ---\n${kp.publicKeySpkiB64}\n`);

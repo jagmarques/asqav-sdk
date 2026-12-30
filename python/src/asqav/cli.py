@@ -2471,17 +2471,13 @@ def keys_generate(
         raise typer.Exit(code=1) from exc
 
     if out:
+        from asqav._private_fs import write_private_file
+
         try:
-            with open(out, "wb") as f:
-                f.write(kp.private_key_pem)
+            write_private_file(out, kp.private_key_pem)
         except OSError as exc:
             print(f"Error writing key file: {exc}")
             raise typer.Exit(code=1) from exc
-        try:
-            os_module = __import__("os")
-            os_module.chmod(out, 0o600)
-        except Exception:
-            pass
         print(f"Private key written to {out} (mode 0600).")
 
     print("--- public key ---")
