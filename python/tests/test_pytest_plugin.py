@@ -38,6 +38,25 @@ def _restored_state():
         _reset_state_for_tests()
 
 
+@pytest.mark.parametrize("leak", [False, True])
+def test_plugin_state_guard(leak: bool) -> None:
+    from . import conftest
+
+    with _restored_state() as state:
+        assert not state.enabled
+        assert hasattr(conftest, "pytest_runtest_call")
+        guard = conftest.pytest_runtest_call(None)
+        next(guard)
+        state.enabled = leak
+        if leak:
+            with pytest.raises(AssertionError, match="left the asqav pytest plugin enabled"):
+                next(guard)
+        else:
+            with pytest.raises(StopIteration):
+                next(guard)
+        assert not _get_state_for_tests().enabled
+
+
 def _config(**opts) -> MagicMock:  # type: ignore[no-untyped-def]
     cfg = MagicMock()
     defaults = {
