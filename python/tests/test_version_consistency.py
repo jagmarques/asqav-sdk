@@ -1,4 +1,5 @@
-"""Version consistency: asqav __version__ matches the pyproject.toml version.
+"""Version consistency: asqav __version__ matches the pyproject.toml version,
+and the built package names the Python versions it supports.
 
 A mismatch yanked 0.3.7 from PyPI (pyproject.toml shipped a version
 different from asqav.__version__).
@@ -6,24 +7,15 @@ different from asqav.__version__).
 
 from __future__ import annotations
 
-import sys
+import tomllib
+from importlib.metadata import metadata
 from pathlib import Path
 
-import pytest
-
-if sys.version_info >= (3, 11):
-    import tomllib
-else:  # pragma: no cover - Python 3.10 fallback
-    try:
-        import tomli as tomllib  # type: ignore[import-not-found, no-redef]
-    except ImportError:  # pragma: no cover
-        tomllib = None  # type: ignore[assignment]
-
+from packaging.specifiers import SpecifierSet
 
 PYPROJECT = Path(__file__).resolve().parent.parent / "pyproject.toml"
 
 
-@pytest.mark.skipif(tomllib is None, reason="No TOML parser available (Python 3.10 without tomli)")
 def test_dunder_version_matches_pyproject() -> None:
     from asqav import __version__
 
@@ -37,3 +29,11 @@ def test_dunder_version_matches_pyproject() -> None:
         f"version ({pyproject_version!r}). This is the same drift bug that "
         f"yanked 0.3.7 from PyPI - bump both together."
     )
+
+
+def test_the_built_package_refuses_python_310_and_takes_311() -> None:
+    # pip reads the value that the build wrote, not pyproject.toml
+    supported = SpecifierSet(metadata("asqav")["Requires-Python"])
+
+    assert "3.10.19" not in supported, f"Requires-Python {supported} lets pip install on 3.10"
+    assert "3.11.0" in supported, f"Requires-Python {supported} shuts out 3.11"

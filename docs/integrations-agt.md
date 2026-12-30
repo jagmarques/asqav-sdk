@@ -42,7 +42,6 @@ held by the Asqav service, not in a hardware security module.
   branch (`authorize_receipt`, `external_authorizer`, `trusted_authorizer_keys`)
   after 5.0.0. It has not reached PyPI yet. This module was tested against AGT
   commit `c767f8333f413bd1a93e82836b7aa226280b61ae` for that path.
-- AGT needs Python 3.11 or later, so the extra installs nothing on 3.10.
 
 AGT's own verifier references the Asqav receipt only on AGT builds that ship the
 external-authorization profile, which is unreleased as of commit `c767f83`. On

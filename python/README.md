@@ -243,7 +243,7 @@ The full list is in the IETF profile under "What a Compliance Receipt Does Not P
 
 ## Requirements
 
-Python 3.10+. Uses `httpx`. Zero native dependencies.
+Python 3.11+. Uses `httpx`. Zero native dependencies.
 
 ## Standards
 

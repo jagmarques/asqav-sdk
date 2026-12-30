@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import sys
+import tomllib
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock
@@ -307,11 +308,6 @@ def test_anthropic_context_leaks_no_secrets_or_content(monkeypatch):
 
 def test_pyproject_defines_openai_and_anthropic_extras():
     pyproject_path = Path(__file__).parent.parent / "pyproject.toml"
-    try:
-        import tomllib
-    except ModuleNotFoundError:
-        import tomli as tomllib  # type: ignore[no-redef]
-
     with open(pyproject_path, "rb") as fh:
         data = tomllib.load(fh)
 
