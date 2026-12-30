@@ -119,23 +119,6 @@ def ask(live: subprocess.Popen, line: str, timeout: float = 10) -> dict:
     return json.loads(answer)
 
 
-def test_ask_reaps_a_child_that_leaves_a_partial_response(bench: Bench) -> None:
-    code = "import sys; print('{', end='', flush=True); sys.stdin.read()"
-    live = subprocess.Popen(
-        [sys.executable, "-c", code], env=bench.env, text=True, bufsize=1,
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-    )
-    try:
-        assert select.select([live.stdout], [], [], 5)[0]
-        with pytest.raises(TimeoutError, match="incomplete wrapper response"):
-            ask(live, call(1), timeout=0.25)
-        assert live.returncode == -signal.SIGKILL
-    finally:
-        if live.poll() is None:
-            live.kill()
-        live.communicate(timeout=5)
-
-
 def ended(live: subprocess.Popen) -> int | str:
     try:
         return live.wait(timeout=20)
@@ -309,8 +292,25 @@ def test_exit_code_and_missing_command(bench: Bench) -> None:
 
 
 def test_live_file_is_valid_locked_and_closed_on_sigterm(bench: Bench) -> None:
+    code = "import sys; print('{', end='', flush=True); sys.stdin.read()"
+    live = subprocess.Popen(
+        [sys.executable, "-c", code], env=bench.env, text=True, bufsize=1,
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    )
+    try:
+        assert select.select([live.stdout], [], [], 5)[0]
+        with pytest.raises(TimeoutError, match="incomplete wrapper response"):
+            ask(live, call(1), timeout=0.25)
+        assert live.returncode == -signal.SIGKILL
+    finally:
+        if live.poll() is None:
+            live.kill()
+        live.communicate(timeout=5)
+    help_text = bench.cli("wrap", "--help")
+    assert help_text.returncode == 0, help_text.stderr
     with bench.live() as live:
-        assert "result" in ask(live, call(1))
+        reply = ask(live, call(1))
+        assert reply.get("result") is not None, reply
         assert [c["event"] for c in bench.contexts()] == ["tool_call"]
         assert bench.verify().returncode == 0
         second = bench.wrap(call(2))

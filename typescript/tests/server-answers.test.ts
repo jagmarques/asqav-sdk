@@ -301,6 +301,8 @@ describe("session responses", () => {
     const one = agent();
     answer(JSON.stringify(sessionBody));
     await one.startSession();
+    answer(JSON.stringify({ ...sessionBody, session_id: false }));
+    await expect(one.endSession()).rejects.toBeInstanceOf(AsqavResponseError);
     answer(JSON.stringify({ ...sessionBody, session_id: "different" }));
     await expect(one.endSession()).resolves.toMatchObject({ sessionId: "ses_1" });
   });
