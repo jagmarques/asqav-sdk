@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import Any
 
 from .._useragent import USER_AGENT
@@ -12,6 +14,8 @@ from ._agent_session import get_session_signatures
 from ._errors import APIError, AsqavError, AuthenticationError, RateLimitError
 from ._models import SigningSessionResponse
 from ._verify import verify_signature
+
+_ATTESTATION_ACTION_TYPE = "attestation:generate"
 
 # --- List Signing Sessions ---
 
@@ -108,7 +112,7 @@ def export_audit_csv(
         import urllib.error
         import urllib.request
 
-        from .._http import RedirectRefused, require_secure_url, same_origin
+        from .._http import open_no_redirect, require_secure_url
 
         url = _transport._join_url(_transport._api_base, path)
         require_secure_url(url)
@@ -119,13 +123,7 @@ def export_audit_csv(
         request = urllib.request.Request(url, headers=headers, method="GET")
 
         try:
-            with urllib.request.urlopen(request, timeout=30) as response:
-                final_url = response.geturl() if hasattr(response, "geturl") else url
-                if isinstance(final_url, str) and final_url and not same_origin(url, final_url):
-                    raise RedirectRefused(
-                        f"{url}: refusing redirect response from {final_url}"
-                    )
-                return response.read().decode("utf-8")
+            return open_no_redirect(request, timeout=30).decode("utf-8")
         except urllib.error.HTTPError as e:
             if e.code == 401:
                 raise AuthenticationError("Invalid API key") from e
@@ -168,8 +166,6 @@ def generate_attestation(
             session_id="sess_xyz",
         )
     """
-    import hashlib
-    import json
     from datetime import datetime, timezone
 
     agent = Agent.get(agent_id)
@@ -240,7 +236,7 @@ def verify_attestation(attestation: dict[str, Any]) -> dict[str, Any]:
         Dict with verification results:
             - valid: Whether the attestation signature itself is valid.
             - signatures_checked: Number of signatures verified.
-            - all_valid: Whether every signature in the list passed verification.
+            - all_valid: Whether the non-empty signature list passed verification.
 
     Example:
         attestation = asqav.generate_attestation("agt_abc123", session_id="sess_xyz")
@@ -248,41 +244,29 @@ def verify_attestation(attestation: dict[str, Any]) -> dict[str, Any]:
         if result["valid"] and result["all_valid"]:
             print("Attestation fully verified")
     """
-    import hashlib
-    import json
+    stored_hash = attestation.get("attestation_hash")
+    doc_content = _attestation_content(attestation)
+    computed_hash = _attestation_hash_of(doc_content)
+    hash_valid = isinstance(stored_hash, str) and computed_hash == stored_hash
 
-    # Verify the attestation hash matches the document content
-    stored_hash = attestation.get("attestation_hash", "")
-    doc_content = {
-        k: v
-        for k, v in attestation.items()
-        if k not in ("attestation_hash", "attestation_signature")
-    }
-    content_bytes = json.dumps(doc_content, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    computed_hash = hashlib.sha256(content_bytes).hexdigest()
-
-    hash_valid = computed_hash == stored_hash
-
-    # Verify the attestation signature
-    attestation_sig = attestation.get("attestation_signature", {})
-    attestation_sig_id = attestation_sig.get("signature_id", "")
-
+    attestation_sig = attestation.get("attestation_signature")
     attestation_valid = False
-    if attestation_sig_id:
-        try:
-            result = verify_signature(attestation_sig_id)
-            attestation_valid = result.verified
-        except (APIError, AsqavError):
-            attestation_valid = False
+    if hash_valid and isinstance(attestation_sig, dict):
+        sig_id = attestation_sig.get("signature_id")
+        if isinstance(sig_id, str) and sig_id:
+            attestation_valid = _verify_attestation_signature(
+                sig_id, attestation, stored_hash
+            )
 
-    # Verify each signature in the list
-    signatures = attestation.get("signatures", [])
+    signatures = attestation.get("signatures")
     signatures_checked = 0
-    all_valid = True
-
-    for sig in signatures:
+    all_valid = isinstance(signatures, list) and bool(signatures)
+    for sig in signatures if isinstance(signatures, list) else []:
+        if not isinstance(sig, dict):
+            all_valid = False
+            continue
         sig_id = sig.get("signature_id", "")
-        if not sig_id:
+        if not isinstance(sig_id, str) or not sig_id:
             all_valid = False
             continue
         try:
@@ -294,10 +278,56 @@ def verify_attestation(attestation: dict[str, Any]) -> dict[str, Any]:
             signatures_checked += 1
             all_valid = False
 
-    # If no signatures to check, all_valid stays True (vacuously true)
-
     return {
         "valid": hash_valid and attestation_valid,
         "signatures_checked": signatures_checked,
         "all_valid": all_valid,
     }
+
+
+def _attestation_content(attestation: dict[str, Any]) -> dict[str, Any]:
+    return {
+        k: v
+        for k, v in attestation.items()
+        if k not in ("attestation_hash", "attestation_signature")
+    }
+
+
+def _attestation_hash_of(content: dict[str, Any]) -> str:
+    content_bytes = json.dumps(content, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(content_bytes).hexdigest()
+
+
+def _verify_attestation_signature(
+    sig_id: str, attestation: dict[str, Any], stored_hash: str
+) -> bool:
+    try:
+        result = verify_signature(sig_id)
+    except (APIError, AsqavError):
+        return False
+    return (
+        result.verified is True
+        and result.action_type == _ATTESTATION_ACTION_TYPE
+        and result.agent_id == attestation.get("agent_id")
+        and _attestation_payload_matches(result.payload, attestation, stored_hash)
+    )
+
+
+def _attestation_payload_matches(
+    payload: Any, attestation: dict[str, Any], stored_hash: str
+) -> bool:
+    if not isinstance(payload, dict):
+        return False
+    context = payload.get("context")
+    if isinstance(payload.get("attestation_hash"), str):
+        source = payload
+    elif isinstance(context, dict) and isinstance(context.get("attestation_hash"), str):
+        source = context
+    else:
+        return False
+    if source.get("attestation_hash") != stored_hash:
+        return False
+    for key in ("agent_id", "session_id"):
+        if key in source and source[key] != attestation.get(key):
+            return False
+    return True

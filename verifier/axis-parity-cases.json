@@ -2375,7 +2375,7 @@
       "name": "context that cannot canonicalise skips recomputation",
       "payload": {
         "context": {
-          "x": 1e1000
+          "x": Infinity
         },
         "payload_digest": {
           "hash": "f50d36c1739463e571da8e929fdeb3bc35c5bf86051c653d6a61deedcb10944e"
@@ -2865,6 +2865,282 @@
       "expect": {
         "result": "FAIL",
         "note_contains": "is not base64",
+        "valid": false,
+        "failure_class": "invalid"
+      }
+    },
+    {
+      "name": "profiled binding with matching terms passes",
+      "payload": {
+        "issuer_id": "issuer",
+        "counterparty_binding": {
+          "receipt_ref": "sig_origin",
+          "scope": "envelope_minus_anchors",
+          "expect_ack_from": "ack-key",
+          "envelope_hash": "yPbSdOVGwzzsNGZmIArWY/PviQOyWU/BDxSra4TvK94=",
+          "profile_version": "0.1",
+          "terms": {
+            "fee": "0.50",
+            "jurisdiction": "EU"
+          },
+          "terms_digest": "wFTYqz30+QyyD/F1J+/wA3KTCWb8uK2kdilms/D3EZA="
+        }
+      },
+      "originating_envelope": {
+        "payload": {
+          "v": 1,
+          "type": "protectmcp:decision",
+          "issuer_id": "origin"
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "kid": "origin-key",
+          "sig": "+/8="
+        },
+        "anchors": [
+          {
+            "type": "rfc3161",
+            "value": "first"
+          },
+          {
+            "type": "opentimestamps",
+            "value": "second"
+          }
+        ]
+      },
+      "acknowledging_kid": "ack-key",
+      "expect": {
+        "result": "PASS",
+        "note_contains": "rederives",
+        "valid": true,
+        "failure_class": null
+      }
+    },
+    {
+      "name": "profiled binding with mismatched terms digest fails",
+      "payload": {
+        "issuer_id": "issuer",
+        "counterparty_binding": {
+          "receipt_ref": "sig_origin",
+          "scope": "envelope_minus_anchors",
+          "expect_ack_from": "ack-key",
+          "envelope_hash": "yPbSdOVGwzzsNGZmIArWY/PviQOyWU/BDxSra4TvK94=",
+          "profile_version": "0.1",
+          "terms": {
+            "fee": "0.50",
+            "jurisdiction": "EU"
+          },
+          "terms_digest": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+        }
+      },
+      "originating_envelope": {
+        "payload": {
+          "v": 1,
+          "type": "protectmcp:decision",
+          "issuer_id": "origin"
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "kid": "origin-key",
+          "sig": "+/8="
+        },
+        "anchors": [
+          {
+            "type": "rfc3161",
+            "value": "first"
+          },
+          {
+            "type": "opentimestamps",
+            "value": "second"
+          }
+        ]
+      },
+      "acknowledging_kid": "ack-key",
+      "expect": {
+        "result": "FAIL",
+        "note_contains": "counterparty_terms_mismatch: terms_digest does not recompute over terms",
+        "valid": false,
+        "failure_class": "invalid"
+      }
+    },
+    {
+      "name": "profiled binding with unsupported profile version skips",
+      "payload": {
+        "issuer_id": "issuer",
+        "counterparty_binding": {
+          "receipt_ref": "sig_origin",
+          "scope": "envelope_minus_anchors",
+          "expect_ack_from": "ack-key",
+          "envelope_hash": "yPbSdOVGwzzsNGZmIArWY/PviQOyWU/BDxSra4TvK94=",
+          "profile_version": "9.9",
+          "terms": {
+            "fee": "0.50",
+            "jurisdiction": "EU"
+          },
+          "terms_digest": "wFTYqz30+QyyD/F1J+/wA3KTCWb8uK2kdilms/D3EZA="
+        }
+      },
+      "originating_envelope": {
+        "payload": {
+          "v": 1,
+          "type": "protectmcp:decision",
+          "issuer_id": "origin"
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "kid": "origin-key",
+          "sig": "+/8="
+        },
+        "anchors": [
+          {
+            "type": "rfc3161",
+            "value": "first"
+          },
+          {
+            "type": "opentimestamps",
+            "value": "second"
+          }
+        ]
+      },
+      "acknowledging_kid": "ack-key",
+      "expect": {
+        "result": "SKIPPED",
+        "note_contains": "profile_unsupported: the signed profile version is unsupported",
+        "valid": null,
+        "failure_class": "unverifiable"
+      }
+    },
+    {
+      "name": "profiled binding with unknown member fails",
+      "payload": {
+        "issuer_id": "issuer",
+        "counterparty_binding": {
+          "receipt_ref": "sig_origin",
+          "scope": "envelope_minus_anchors",
+          "expect_ack_from": "ack-key",
+          "envelope_hash": "yPbSdOVGwzzsNGZmIArWY/PviQOyWU/BDxSra4TvK94=",
+          "profile_version": "0.1",
+          "unexpected": true
+        }
+      },
+      "originating_envelope": {
+        "payload": {
+          "v": 1,
+          "type": "protectmcp:decision",
+          "issuer_id": "origin"
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "kid": "origin-key",
+          "sig": "+/8="
+        },
+        "anchors": [
+          {
+            "type": "rfc3161",
+            "value": "first"
+          },
+          {
+            "type": "opentimestamps",
+            "value": "second"
+          }
+        ]
+      },
+      "acknowledging_kid": "ack-key",
+      "expect": {
+        "result": "FAIL",
+        "note_contains": "carries a member this verifier does not implement",
+        "valid": false,
+        "failure_class": "invalid"
+      }
+    },
+    {
+      "name": "profiled binding terms without digest fails",
+      "payload": {
+        "issuer_id": "issuer",
+        "counterparty_binding": {
+          "receipt_ref": "sig_origin",
+          "scope": "envelope_minus_anchors",
+          "expect_ack_from": "ack-key",
+          "envelope_hash": "yPbSdOVGwzzsNGZmIArWY/PviQOyWU/BDxSra4TvK94=",
+          "profile_version": "0.1",
+          "terms": {
+            "fee": "0.50",
+            "jurisdiction": "EU"
+          }
+        }
+      },
+      "originating_envelope": {
+        "payload": {
+          "v": 1,
+          "type": "protectmcp:decision",
+          "issuer_id": "origin"
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "kid": "origin-key",
+          "sig": "+/8="
+        },
+        "anchors": [
+          {
+            "type": "rfc3161",
+            "value": "first"
+          },
+          {
+            "type": "opentimestamps",
+            "value": "second"
+          }
+        ]
+      },
+      "acknowledging_kid": "ack-key",
+      "expect": {
+        "result": "FAIL",
+        "note_contains": "terms and terms_digest must travel together",
+        "valid": false,
+        "failure_class": "invalid"
+      }
+    },
+    {
+      "name": "profiled binding with negative-zero terms fails",
+      "payload": {
+        "issuer_id": "issuer",
+        "counterparty_binding": {
+          "receipt_ref": "sig_origin",
+          "scope": "envelope_minus_anchors",
+          "expect_ack_from": "ack-key",
+          "envelope_hash": "yPbSdOVGwzzsNGZmIArWY/PviQOyWU/BDxSra4TvK94=",
+          "profile_version": "0.1",
+          "terms": {
+            "rate": -0.0
+          },
+          "terms_digest": "wFTYqz30+QyyD/F1J+/wA3KTCWb8uK2kdilms/D3EZA="
+        }
+      },
+      "originating_envelope": {
+        "payload": {
+          "v": 1,
+          "type": "protectmcp:decision",
+          "issuer_id": "origin"
+        },
+        "signature": {
+          "alg": "Ed25519",
+          "kid": "origin-key",
+          "sig": "+/8="
+        },
+        "anchors": [
+          {
+            "type": "rfc3161",
+            "value": "first"
+          },
+          {
+            "type": "opentimestamps",
+            "value": "second"
+          }
+        ]
+      },
+      "acknowledging_kid": "ack-key",
+      "expect": {
+        "result": "FAIL",
+        "note_contains": "terms are not canonically encodable",
         "valid": false,
         "failure_class": "invalid"
       }

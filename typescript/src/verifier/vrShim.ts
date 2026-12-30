@@ -5,6 +5,7 @@
 
 import { asqavJcs, exceedsDepth } from "./canonical.js";
 import { sha256Hex, type VerifyState } from "./crypto.js";
+import { BINDING_MEMBERS, PROFILE_VERSION, termsDigestOf } from "../counterparty.js";
 
 /** Mirrors `core/integrity.py` FIRST_RECEIPT_SEED (64 zeros). */
 export const FIRST_RECEIPT_SEED = "0".repeat(64);
@@ -1307,6 +1308,49 @@ export function boundCounterpartyKid(kid: unknown, signingKid: unknown, signingI
   return typeof kid === "string" && (kid === signingKid || kid === signingIssuer) ? kid : null;
 }
 
+function checkCounterpartyProfile(
+  cpb: Record<string, unknown>,
+): readonly [VerifyState, string] | null {
+  const profileDeclared =
+    (cpb.profile_version !== undefined && cpb.profile_version !== null) ||
+    Object.hasOwn(cpb, "terms") ||
+    Object.hasOwn(cpb, "terms_digest");
+  if (!profileDeclared) return null;
+  const profileVersion = cpb.profile_version;
+  if (profileVersion !== undefined && profileVersion !== null) {
+    if (profileVersion !== PROFILE_VERSION) {
+      return ["SKIPPED", "profile_unsupported: the signed profile version is unsupported"];
+    }
+    if (Object.keys(cpb).some(key => !BINDING_MEMBERS.has(key))) {
+      return ["FAIL", "counterparty_binding carries a member this verifier does not implement"];
+    }
+  }
+  if (Object.hasOwn(cpb, "terms") || Object.hasOwn(cpb, "terms_digest")) {
+    return checkCounterpartyTerms(cpb);
+  }
+  return null;
+}
+
+function checkCounterpartyTerms(
+  cpb: Record<string, unknown>,
+): readonly [VerifyState, string] | null {
+  const terms = cpb.terms;
+  const termsDigest = cpb.terms_digest;
+  if (!isRecord(terms) || typeof termsDigest !== "string") {
+    return ["FAIL", "counterparty_binding terms and terms_digest must travel together"];
+  }
+  let recomputed: string;
+  try {
+    recomputed = termsDigestOf(terms);
+  } catch {
+    return ["FAIL", "counterparty_binding terms are not canonically encodable"];
+  }
+  if (recomputed !== termsDigest) {
+    return ["FAIL", "counterparty_terms_mismatch: terms_digest does not recompute over terms"];
+  }
+  return null;
+}
+
 export function checkCounterpartyBinding(
   payload: unknown,
   originator?: unknown,
@@ -1326,6 +1370,8 @@ export function checkCounterpartyBinding(
   if (cpb.scope !== "envelope_minus_anchors") {
     return ["SKIPPED", "unrecognised_scope: the signed digest scope is unsupported"];
   }
+  const profileFailure = checkCounterpartyProfile(cpb);
+  if (profileFailure !== null) return profileFailure;
   const receiptRef = cpb.receipt_ref;
   const envelopeHash = cpb.envelope_hash;
   if (typeof receiptRef !== "string" || receiptRef.length === 0) {

@@ -271,7 +271,6 @@ def _fetch_jwks(timeout: float) -> dict[str, Any]:
     stop = time.monotonic() + timeout
     base = _jwks_url()
     _http.require_secure_url(base)
-    _http.ensure_no_redirect_opener()
     keys: list[dict[str, Any]] = []
     offset = 0
     for _ in range(_JWKS_PAGE_CAP):
@@ -280,15 +279,10 @@ def _fetch_jwks(timeout: float) -> dict[str, Any]:
             raise HookDeadlineExceeded(f"JWK Set fetch outlived its {timeout:g}s budget")
         url = base if not offset else f"{base}?offset={offset}"
         request = urllib.request.Request(url, headers={"User-Agent": "asqav-hook"})
-        with urllib.request.urlopen(
+        raw = _http.open_no_redirect(
             request, timeout=max(min(left, timeout), _MIN_SOCKET_TIMEOUT_SECONDS)
-        ) as response:
-            final_url = response.geturl() if hasattr(response, "geturl") else url
-            if isinstance(final_url, str) and final_url and not _http.same_origin(url, final_url):
-                raise _http.RedirectRefused(
-                    f"{url}: refusing redirect response from {final_url}"
-                )
-            page = json_mod.loads(response.read().decode("utf-8"))
+        )
+        page = json_mod.loads(raw.decode("utf-8"))
         keys.extend(_validated_jwks_keys(page))
         nxt = page.get("next_offset")
         if not isinstance(nxt, int) or nxt <= offset:

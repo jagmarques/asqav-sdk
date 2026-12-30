@@ -35,11 +35,11 @@ def _fetch_verification(url: str) -> dict[str, Any]:
     import urllib.request
 
     from .. import strict_json
+    from .._http import open_no_redirect
 
     try:
         req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-        with urllib.request.urlopen(req, timeout=30) as response:
-            raw = response.read()
+        raw = open_no_redirect(req, timeout=30)
     except urllib.error.HTTPError as e:
         if e.code == 404:
             raise APIError("Signature not found", 404) from e

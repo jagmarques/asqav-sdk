@@ -12,6 +12,7 @@ import {
 import { asqavJcs } from "../src/verifier/canonical.js";
 import { verify } from "../src/verifier/core.js";
 import { ADAPTERS } from "../src/verifier/index.js";
+import { verifyReceiptOffline } from "../src/index.js";
 
 const CASES_FILE = resolve(__dirname, "..", "..", "verifier", "axis-parity-cases.json");
 const TABLE = JSON.parse(readFileSync(CASES_FILE, "utf-8"));
@@ -161,11 +162,14 @@ describe("receipt-internal integrity parity", () => {
   });
 
   // Genuinely Ed25519-signed over its final payload (criterion 727)
-  function genuinelySigned(digest: Record<string, unknown>): {
+  function genuinelySigned(
+    digest: Record<string, unknown>,
+    extra: Record<string, unknown> = {},
+  ): {
     doc: Record<string, unknown>;
     provider: Record<string, unknown>;
   } {
-    const doc = receipt({ payload_digest: digest });
+    const doc = receipt({ payload_digest: digest, ...extra });
     const payload = doc.payload as Record<string, unknown>;
     const { privateKey, publicKey } = generateKeyPairSync("ed25519");
     const sig = sign(null, Buffer.from(asqavJcs(payload)), privateKey).toString("base64");
@@ -204,5 +208,55 @@ describe("receipt-internal integrity parity", () => {
     expect(r.axes.find((a) => a.axis === "signature")!.result).toBe("PASS");
     const axis = r.axes.find((a) => a.axis === "payload_digest")!;
     expect(axis.result, axis.note).toBe("PASS");
+  });
+
+  function counterpartyOriginatorHash(originator: Record<string, unknown>): string {
+    return createHash("sha256")
+      .update(Buffer.from(asqavJcs({ payload: originator.payload, signature: originator.signature })))
+      .digest("base64");
+  }
+
+  it("rejects a genuinely signed receipt with tampered counterparty terms", () => {
+    const originator = receipt();
+    const binding = {
+      scope: "envelope_minus_anchors",
+      receipt_ref: "sig_origin",
+      envelope_hash: counterpartyOriginatorHash(originator),
+      profile_version: "0.1",
+      terms: { fee: "0.50" },
+      terms_digest: Buffer.alloc(32).toString("base64"),
+    };
+    const { doc, provider } = genuinelySigned(
+      { hash: HONEST, size: asqavJcs(CTX).length },
+      { counterparty_binding: binding },
+    );
+    const r = verifyReceiptOffline(doc, provider, null, originator);
+    expect(r.axes.find((a) => a.axis === "signature")!.result).toBe("PASS");
+    const axis = r.axes.find((a) => a.axis === "counterparty")!;
+    expect(axis.result, axis.note).toBe("FAIL");
+    expect(axis.failureClass).toBe("invalid");
+    expect(axis.note).toContain("counterparty_terms_mismatch");
+    expect(r.verdict).toBe("unverified");
+  });
+
+  it("does not verify a genuinely signed receipt with an unsupported profile version", () => {
+    const originator = receipt();
+    const binding = {
+      scope: "envelope_minus_anchors",
+      receipt_ref: "sig_origin",
+      envelope_hash: counterpartyOriginatorHash(originator),
+      profile_version: "9.9",
+    };
+    const { doc, provider } = genuinelySigned(
+      { hash: HONEST, size: asqavJcs(CTX).length },
+      { counterparty_binding: binding },
+    );
+    const r = verifyReceiptOffline(doc, provider, null, originator);
+    expect(r.axes.find((a) => a.axis === "signature")!.result).toBe("PASS");
+    const axis = r.axes.find((a) => a.axis === "counterparty")!;
+    expect(axis.result, axis.note).toBe("SKIPPED");
+    expect(axis.failureClass).toBe("unverifiable");
+    expect(axis.note).toContain("profile_unsupported");
+    expect(r.verdict).toBe("unverified");
   });
 });

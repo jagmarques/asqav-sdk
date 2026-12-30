@@ -63,3 +63,19 @@ def ensure_no_redirect_opener() -> None:
         opener = urllib.request.build_opener(NoRedirectHandler)
         urllib.request.install_opener(opener)
         _opener_installed = True
+
+
+def open_no_redirect(
+    request: urllib.request.Request, *, timeout: float | None = None
+) -> bytes:
+    """Read one response, refusing redirects and any cross-origin final URL."""
+    ensure_no_redirect_opener()
+    url = request.full_url
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        status = getattr(response, "status", None)
+        if isinstance(status, int) and 300 <= status < 400:
+            raise RedirectRefused(f"{url}: refusing redirect response ({status})")
+        final_url = response.geturl() if hasattr(response, "geturl") else url
+        if isinstance(final_url, str) and final_url and not same_origin(url, final_url):
+            raise RedirectRefused(f"{url}: refusing redirect response from {final_url}")
+        return response.read()

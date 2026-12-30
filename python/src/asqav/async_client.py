@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -197,17 +198,22 @@ class AsyncAgent:
         receipt_type: str | None = None,
         action_ref: str | None = None,
         compliance_mode: bool | None = None,
+        context_schema: dict[str, Any] | Callable[[dict[str, Any]], None] | None = None,
     ) -> SignatureResponse:
-        from .client._sign_body import _build_sign_body, _digest_result_value
+        from .client._sign_body import (
+            _build_sign_body,
+            _digest_result_value,
+            _prepare_sign_context,
+        )
 
-        if tool_name or model_name or parent_id:
-            context = dict(context) if context else {}
-            if tool_name:
-                context["_tool_name"] = tool_name
-            if model_name:
-                context["_model_name"] = model_name
-            if parent_id:
-                context["_parent_id"] = parent_id
+        action_type, context = _prepare_sign_context(
+            action_type=action_type,
+            context=context,
+            context_schema=context_schema,
+            tool_name=tool_name,
+            model_name=model_name,
+            parent_id=parent_id,
+        )
 
         # Default-send the outcome (criterion 787): explicit digest wins.
         if result_digest is None and result is not None:

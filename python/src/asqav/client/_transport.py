@@ -11,10 +11,9 @@ from typing import Any
 from urllib.parse import quote as _quote
 
 from .._http import (
-    RedirectRefused,
     ensure_no_redirect_opener,
+    open_no_redirect,
     require_secure_url,
-    same_origin,
 )
 from .._useragent import USER_AGENT
 from ..credentials import resolve_api_base, resolve_api_key
@@ -296,7 +295,6 @@ def _urllib_request(
 
     url = _join_url(_api_base, path)
     require_secure_url(url)
-    ensure_no_redirect_opener()
     headers = {
         "X-API-Key": _api_key,
         "Content-Type": "application/json",
@@ -307,18 +305,15 @@ def _urllib_request(
 
     def _do_request() -> dict[str, Any]:
         request = urllib.request.Request(url, data=body, headers=headers, method=method)
-        with urllib.request.urlopen(request, timeout=_timeout) as response:
-            final_url = response.geturl() if hasattr(response, "geturl") else url
-            if isinstance(final_url, str) and final_url and not same_origin(url, final_url):
-                raise RedirectRefused(f"{url}: refusing redirect response from {final_url}")
-            # Strict ingest (419): a duplicated member name fails the response.
-            from .. import strict_json
+        raw = open_no_redirect(request, timeout=_timeout)
+        # Strict ingest (419): a duplicated member name fails the response.
+        from .. import strict_json
 
-            try:
-                result: dict[str, Any] = strict_json.loads(response.read().decode("utf-8"))
-            except (_json.JSONDecodeError, UnicodeDecodeError) as exc:
-                raise _non_json_error(exc) from exc
-            return result
+        try:
+            result: dict[str, Any] = strict_json.loads(raw.decode("utf-8"))
+        except (_json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise _non_json_error(exc) from exc
+        return result
 
     try:
         return _with_retry(_do_request)

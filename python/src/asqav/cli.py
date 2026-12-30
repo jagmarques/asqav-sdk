@@ -63,6 +63,16 @@ def _seg(value: object) -> str:
     return _url_quote(str(value), safe="")
 
 
+def _require_secure(url: str) -> None:
+    from asqav._http import require_secure_url
+
+    try:
+        require_secure_url(url)
+    except ValueError as exc:
+        print(f"Error: {exc}")
+        raise typer.Exit(code=1) from exc
+
+
 def _version_callback(value: bool) -> None:
     if value:
         print(f"asqav {__version__}")
@@ -1505,12 +1515,14 @@ def doctor() -> None:
     from asqav import client as _client_mod
 
     edge_url = _client_mod._transport._join_url(_client_mod._transport._api_base, "/health")
+    _require_secure(edge_url)
     edge_req = urllib.request.Request(
         edge_url, headers={"User-Agent": USER_AGENT}, method="GET"
     )
     try:
-        with urllib.request.urlopen(edge_req, timeout=10):
-            pass
+        from asqav._http import open_no_redirect
+
+        open_no_redirect(edge_req, timeout=10)
         typer.echo(
             typer.style("PASS", fg=typer.colors.GREEN, bold=True)
             + "  API edge accepts this client (sign path reachable)"
@@ -2305,13 +2317,7 @@ def _session_request(
 
     base = resolve_api_base()
     url = _join_url(base, path)
-    from asqav._http import require_secure_url
-
-    try:
-        require_secure_url(url)
-    except ValueError as exc:
-        print(f"Error: {exc}")
-        raise typer.Exit(code=1) from exc
+    _require_secure(url)
     body = json_mod.dumps(data).encode("utf-8") if data is not None else b"{}"
     req = urllib.request.Request(
         url,
@@ -2324,8 +2330,9 @@ def _session_request(
         data=body if method in {"POST", "PATCH", "PUT", "DELETE"} else None,
     )
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            raw = resp.read().decode("utf-8")
+        from asqav._http import open_no_redirect
+
+        raw = open_no_redirect(req, timeout=30).decode("utf-8")
     except urllib.error.HTTPError as exc:
         try:
             detail = exc.read().decode("utf-8")
@@ -2682,6 +2689,7 @@ def migrate_run(
 
     base = resolve_api_base()
     url = _join_url(base, f"/maintenance/run-migration-{migration}")
+    _require_secure(url)
 
     import urllib.error
     import urllib.request
@@ -2698,8 +2706,9 @@ def migrate_run(
         data=b"{}",
     )
     try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            body = resp.read().decode("utf-8")
+        from asqav._http import open_no_redirect
+
+        body = open_no_redirect(req, timeout=60).decode("utf-8")
     except urllib.error.HTTPError as exc:
         try:
             detail = exc.read().decode("utf-8")
@@ -2900,14 +2909,16 @@ def compliance_download(
         _client_mod._transport._api_base,
         f"/compliance-reports/{_seg(report_id)}/download",
     )
+    _require_secure(url)
     req = urllib.request.Request(
         url,
         method="GET",
         headers={"X-API-Key": _client_mod._transport._api_key or "", "User-Agent": USER_AGENT},
     )
     try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            data = resp.read()
+        from asqav._http import open_no_redirect
+
+        data = open_no_redirect(req, timeout=60)
     except urllib.error.HTTPError as exc:
         try:
             detail = exc.read().decode("utf-8")

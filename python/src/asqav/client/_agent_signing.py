@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
-from ..patterns import resolve_pattern
 from ..phases import sign_with_phases as _sign_with_phases
 from . import _transport
 from ._agent_sign import _signature_response
 from ._common import _hash_value
 from ._models import SignatureResponse
-from ._sign_body import _build_sign_body
+from ._sign_body import _build_sign_body, _prepare_sign_context
 
 
 class _AgentSigning:
@@ -42,12 +42,15 @@ class _AgentSigning:
     def sign_batch(
         self,
         actions: list[dict[str, Any]],
+        *,
+        context_schema: dict[str, Any] | Callable[[dict[str, Any]], None] | None = None,
     ) -> list[SignatureResponse | None]:
         """Sign multiple actions in one HTTP roundtrip.
 
         Each item in ``actions`` is a dict with ``action_type`` (required) and
-        optional ``context``. The server signs each action through the full
-        single-sign pipeline. One bad action does not abort the batch.
+        optional ``context``. Each action runs the same sign-body pipeline as
+        sign(): before-hooks, schema validation, detectors and normalization.
+        One bad action does not abort the batch.
 
         Returns a list parallel to ``actions``. Each element is either a
         SignatureResponse on success or None on failure. To inspect failures,
@@ -56,6 +59,7 @@ class _AgentSigning:
         Args:
             actions: List of {"action_type": str, "context": dict | None}.
                     Max 100 per call.
+            context_schema: Optional schema validated against every action.
 
         Returns:
             List of SignatureResponse or None, same length as ``actions``.
@@ -69,11 +73,16 @@ class _AgentSigning:
         for a in actions:
             if "action_type" not in a:
                 raise ValueError("each action must include 'action_type'")
+            action_type, context = _prepare_sign_context(
+                action_type=a["action_type"],
+                context=a.get("context") or {},
+                context_schema=context_schema,
+            )
             # Same per-item builder as sign(): the context is digested locally.
             body_actions.append(
                 _build_sign_body(
-                    action_type=resolve_pattern(a["action_type"]),
-                    context=a.get("context") or {},
+                    action_type=action_type,
+                    context=context,
                     session_id=self._session_id,
                     agent_id=self.agent_id,
                 )

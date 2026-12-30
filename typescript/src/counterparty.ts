@@ -47,7 +47,7 @@ export const BINDING_SCOPE = "envelope_minus_anchors";
 /** Interaction profile version this SDK can speak (must-understand). */
 export const PROFILE_VERSION = "0.1";
 
-const BINDING_MEMBERS = new Set([
+export const BINDING_MEMBERS = new Set([
   "envelope_hash",
   "receipt_ref",
   "expect_ack_from",
