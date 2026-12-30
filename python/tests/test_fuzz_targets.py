@@ -180,24 +180,43 @@ def _receipt_case(target, vector):
     return {"vector": vector, "slot": 0, "inputs": inputs, "engine": "oracle"}
 
 
-def test_negctl_sequence_signing_bytes(monkeypatch):
+@pytest.mark.parametrize(
+    "mode", ["real", "float", "bool", "invalid-receipt", "invalid-source", "non-object"]
+)
+def test_negctl_sequence_signing_bytes(monkeypatch, mode):
     # NEGCTL: strict JCS equates the two numbers but keeps the boolean distinct
     target = fuzz_targets.Receipts()
-    case = _receipt_case(target, DID_GENESIS)
+    vector = DID_GENESIS
+    case = _receipt_case(target, vector)
     chain = case["inputs"][0]["credentialSubject"]["chain"]
     assert type(chain["sequence"]) is int and chain["sequence"] == 1
-    chain["sequence"] = 1.0
-    assert _outcome(target, case) == "oracle verified"
+    if mode == "real":
+        chain["sequence"] = 1.0
+        assert _outcome(target, case) == "oracle verified"
+        return
     monkeypatch.setattr(
         fuzz_targets.runner, "verify_inputs", lambda *_a: SimpleNamespace(verdict="verified")
     )
-    chain["sequence"] = True
-    assert _outcome(target, case) == f"Finding: changed receipt answered verified: {DID_GENESIS}"
-    chain["sequence"] = float("inf")
-    invalid = "Finding: verified agentreceipts has no signing input: ValueError"
-    assert _outcome(target, case) == invalid
-    target.rows = [(DID_GENESIS, "agentreceipts", case["inputs"])]
-    assert _outcome(target, case).startswith("ValueError:")
+    if mode == "float":
+        case_float = case
+        chain["sequence"] = 1.0
+        assert _outcome(target, case_float) == "oracle verified"
+    elif mode == "bool":
+        case_bool = case
+        chain["sequence"] = True
+        assert _outcome(target, case_bool) == f"Finding: changed receipt answered verified: {vector}"
+    elif mode == "non-object":
+        case["inputs"][0] = []
+        assert _outcome(target, case).startswith("Finding: ")
+    elif mode == "invalid-receipt":
+        chain["sequence"] = float("inf")
+        invalid = "Finding: verified agentreceipts has no signing input: ValueError"
+        assert _outcome(target, case) == invalid
+    else:
+        assert mode == "invalid-source"
+        chain["sequence"] = float("inf")
+        target.rows = [(DID_GENESIS, "agentreceipts", case["inputs"])]
+        assert _outcome(target, case).startswith("ValueError:")
 
 
 def _member_changes(doc, unsigned):
