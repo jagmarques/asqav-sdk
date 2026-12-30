@@ -89,6 +89,13 @@ class ScanTests(unittest.TestCase):
         ):
             self.assertEqual(problems(workflow(line)), [], line)
 
+    def test_quoted_subpath_keeps_the_repository_and_release(self):
+        step = f"- uses: 'a/b/c/d.yml@{HASH}' # v1.2.3"
+        self.assertEqual(
+            checker().scan(workflow(step)),
+            [(4, f"a/b/c/d.yml@{HASH}", None, ("a/b", HASH, "v1.2.3"))],
+        )
+
     def test_compact_flow_maps(self):
         pinned = '{"uses":"actions/checkout@' + HASH + '"}'
         loose = '{"uses":"actions/checkout@v4"}'

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Check tracked action pins and optionally verify their release tags."""
+"""Run check_action_pins.py [--tags] [root]. Use --tags to verify release tags.
+Exit 1 for loose pins, 2 for no files or a Git or input error."""
 
 import argparse
 from pathlib import Path
