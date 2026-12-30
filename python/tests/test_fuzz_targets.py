@@ -82,12 +82,13 @@ def _outcome(target, case) -> str:
 def test_negctl_a_receipt_file_passed_with_exit_zero(monkeypatch, changed):
     # NEGCTL: a planted program exits 0 for a changed signed payload
     target = fuzz_targets.ReceiptFiles()
-    vector, inputs = next(row for row in target.rows if "payload" in row[1][0])
+    vector = "asqav-01-genesis-permit"
+    inputs = next(data for name, data in target.rows if name == vector)
     receipt = dict(inputs[0])
     if changed:
         receipt["payload"] = {**receipt["payload"], "changed": 1}
+        monkeypatch.setattr(fuzz_targets.verify_receipt, "main", lambda: 0)
     files = [json.dumps(receipt).encode(), json.dumps(inputs[3]).encode()]
-    monkeypatch.setattr(fuzz_targets.verify_receipt, "main", lambda: 0)
     seen = _outcome(target, {"vector": vector, "slot": 0, "files": files})
     finding = f"Finding: exit code 0 for a changed receipt: {vector}"
     assert seen == (finding if changed else "exit 0")
