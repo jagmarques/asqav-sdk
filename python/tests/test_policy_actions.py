@@ -3,6 +3,7 @@
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from click import unstyle
 from typer.testing import CliRunner
 
 from asqav._sdk_constants import SDK_CONSTANTS
@@ -38,7 +39,7 @@ async def test_cli_policy_round_trip():
     actions = SDK_CONSTANTS["POLICY_ACTIONS"]
     assert set(actions) == {"alert", "block", "block_and_alert", "suspend_agent"}
     assert set(SDK_CONSTANTS["BLOCK_POLICY_ACTIONS"]) == {"block", "block_and_alert"}
-    help_line = " ".join(help_text.output.replace("│", " ").split())
+    help_line = " ".join(unstyle(help_text.output).replace("│", " ").split())
     assert f"One of: {', '.join(actions)}." in help_line
     assert "log," not in help_line
     for action in actions:
@@ -58,7 +59,7 @@ async def test_cli_policy_round_trip():
 def test_NEGCTL_cli_rejects_unsupported_action_before_post(action):
     result, post = create(action)
     assert result.exit_code == 2, result.output
-    assert "--action" in result.output
+    assert "--action" in unstyle(result.output)
     post.assert_not_called()
 
 
