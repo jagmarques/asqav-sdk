@@ -56,6 +56,7 @@ def uses_entries(document):
                 many = isinstance(value, SequenceNode)
                 for merged in value.value if many else [value]:
                     yield from entries(merged, name)
+                continue
             if name is None or isinstance(key, ScalarNode) and key.value == name:
                 yield key, value
 

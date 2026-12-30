@@ -233,6 +233,13 @@ jobs:
             text = composite("{uses: a/b@v4}").replace("composite", word)
             self.assertEqual(len(problems(text)), 1, word)
 
+    def test_negctl_merged_job_named_uses_is_not_an_action(self):
+        jobs = "jobs:\n  <<:\n    uses:\n      runs-on: ubuntu-latest\n      steps:\n"
+        pinned = jobs + indent(GOOD, "  ")
+        self.assertEqual(problems(pinned), [])
+        loose = pinned.replace(HASH, "v4")
+        self.assertEqual(problems(loose), ["is not pinned to a full commit hash"])
+
     def test_negctl_a_merge_key_does_not_hide_an_action(self):
         # NEGCTL: a loose action brought in by a merge key
         anchors = "x: &s {uses: a/b@v4}\ny: &l [*s]\n"
