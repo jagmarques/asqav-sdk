@@ -89,13 +89,6 @@ class ScanTests(unittest.TestCase):
         ):
             self.assertEqual(problems(workflow(line)), [], line)
 
-    def test_quoted_subpath_keeps_the_repository_and_release(self):
-        step = f"- uses: 'a/b/c/d.yml@{HASH}' # v1.2.3"
-        self.assertEqual(
-            checker().scan(workflow(step)),
-            [(4, f"a/b/c/d.yml@{HASH}", None, ("a/b", HASH, "v1.2.3"))],
-        )
-
     def test_compact_flow_maps(self):
         pinned = '{"uses":"actions/checkout@' + HASH + '"}'
         loose = '{"uses":"actions/checkout@v4"}'
@@ -248,6 +241,17 @@ jobs:
         self.assertEqual(problems(loose), ["is not pinned to a full commit hash"])
 
     def test_negctl_a_merge_key_does_not_hide_an_action(self):
+        step = f"- uses: 'a/b/c/d.yml@{HASH}' # v1.2.3"
+        self.assertEqual(
+            checker().scan(workflow(step)),
+            [(4, f"a/b/c/d.yml@{HASH}", None, ("a/b", HASH, "v1.2.3"))],
+        )
+
+        merged = workflow(f"- <<: {{uses: 'a/b/c/d.yml@{HASH}'}} # v1.2.3")
+        self.assertEqual(
+            checker().scan(merged),
+            [(4, f"a/b/c/d.yml@{HASH}", None, ("a/b", HASH, "v1.2.3"))],
+        )
         # NEGCTL: a loose action brought in by a merge key
         anchors = "x: &s {uses: a/b@v4}\ny: &l [*s]\n"
         for steps in ("- <<: *s", "- <<: [*s]", "- {name: n, <<: *s}"):
