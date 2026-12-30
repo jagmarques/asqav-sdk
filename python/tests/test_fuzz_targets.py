@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import itertools
 import json
 import socket
@@ -16,6 +17,7 @@ import pytest
 
 from asqav.verifier.oracle.adapters import aerf
 from tests import fuzz_targets
+from tests.tsa_testkit import mint_ml_dsa_anchor
 
 SEED = 1224
 
@@ -79,15 +81,29 @@ def _outcome(target, case) -> str:
 
 
 @pytest.mark.parametrize("changed", [False, True])
-def test_negctl_a_receipt_file_passed_with_exit_zero(monkeypatch, changed):
+def test_negctl_a_receipt_file_passed_with_exit_zero(monkeypatch, tmp_path, changed):
     # NEGCTL: a planted program exits 0 for a changed signed payload
     target = fuzz_targets.ReceiptFiles()
     vector = "asqav-01-genesis-permit"
     inputs = next(data for name, data in target.rows if name == vector)
     receipt = dict(inputs[0])
+    verifier = fuzz_targets.verify_receipt
+    digest = hashlib.sha256(verifier.envelope_minus_anchors_jcs(receipt)).digest()
+    stamp, public_key = mint_ml_dsa_anchor(digest)
+    receipt["anchors"] = [{"type": "rfc3161", "value": stamp}]
+    pin = tmp_path / "tsa.pub"
+    pin.write_bytes(public_key)
+    main = verifier.main
+
+    def verify_with_pin():
+        sys.argv.extend(["--tsa-key", str(pin)])
+        return main()
+
     if changed:
         receipt["payload"] = {**receipt["payload"], "changed": 1}
-        monkeypatch.setattr(fuzz_targets.verify_receipt, "main", lambda: 0)
+        monkeypatch.setattr(verifier, "main", lambda: 0)
+    else:
+        monkeypatch.setattr(verifier, "main", verify_with_pin)
     files = [json.dumps(receipt).encode(), json.dumps(inputs[3]).encode()]
     seen = _outcome(target, {"vector": vector, "slot": 0, "files": files})
     finding = f"Finding: exit code 0 for a changed receipt: {vector}"
@@ -165,7 +181,8 @@ def test_negctl_a_fuzz_run_reaches_no_network(monkeypatch):
 
 def _test_functions(source: str) -> list[str]:
     nodes = ast.walk(ast.parse(source))
-    found = (n for n in nodes if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)))
+    definitions = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+    found = (n for n in nodes if isinstance(n, definitions))
     return [n.name for n in found if n.name.lower().startswith("test")]
 
 
