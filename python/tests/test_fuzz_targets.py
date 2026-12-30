@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import ast
+import copy
 import hashlib
 import itertools
 import json
@@ -15,12 +16,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from asqav.verifier.oracle.adapters import aerf
 from tests import fuzz_targets
 from tests.tsa_testkit import mint_ml_dsa_anchor
 
 SEED = 1224
 GENESIS = "asqav-01-genesis-permit"
+DID_GENESIS = "agentreceipts-01-didkey-genesis"
 
 
 def test_short_run_has_no_findings():
@@ -173,8 +174,70 @@ def test_negctl_a_changed_proof_option_is_signed(monkeypatch):
     assert seen == f"Finding: changed receipt answered verified: {vector}"
 
 
-def test_negctl_aerf_unsigned_members_are_the_adapters():
-    assert fuzz_targets.UNSIGNED["aerf"] is aerf._STRIP
+def _receipt_case(target, vector):
+    source = next(i for n, _f, i in target.rows if n == vector)
+    inputs = [copy.deepcopy(source[0]), *source[1:]]
+    return {"vector": vector, "slot": 0, "inputs": inputs, "engine": "oracle"}
+
+
+def test_negctl_sequence_signing_bytes(monkeypatch):
+    # NEGCTL: strict JCS equates the two numbers but keeps the boolean distinct
+    target = fuzz_targets.Receipts()
+    case = _receipt_case(target, DID_GENESIS)
+    chain = case["inputs"][0]["credentialSubject"]["chain"]
+    assert type(chain["sequence"]) is int and chain["sequence"] == 1
+    chain["sequence"] = 1.0
+    assert _outcome(target, case) == "oracle verified"
+    monkeypatch.setattr(
+        fuzz_targets.runner, "verify_inputs", lambda *_a: SimpleNamespace(verdict="verified")
+    )
+    chain["sequence"] = True
+    assert _outcome(target, case) == f"Finding: changed receipt answered verified: {DID_GENESIS}"
+    chain["sequence"] = float("inf")
+    invalid = "Finding: verified agentreceipts has no signing input: ValueError"
+    assert _outcome(target, case) == invalid
+    target.rows = [(DID_GENESIS, "agentreceipts", case["inputs"])]
+    assert _outcome(target, case).startswith("ValueError:")
+
+
+def _member_changes(doc, unsigned):
+    for member in sorted(doc.keys() | (unsigned - {"proof.proofValue"})):
+        value = {"changed": 1} if isinstance(doc.get(member), dict) else "changed"
+        yield member, {**doc, member: value}
+    if "proof.proofValue" in unsigned:
+        for member in doc["proof"]:
+            proof = {**doc["proof"], member: "changed"}
+            yield f"proof.{member}", {**doc, "proof": proof}
+
+
+@pytest.mark.parametrize(
+    "vector, unsigned",
+    [
+        (GENESIS, {"signature", "anchors"}),
+        ("asqav-05-hash-mode-prod", {"payload", "algorithm", "key_id", "signature_b64", "anchors"}),
+        (
+            "aerf-01-genesis",
+            {"signature", "timestamp", "parent_signature", "parent_key_id", "log_inclusion_proof"},
+        ),
+        ("acta-01-genesis", {"signature"}),
+        (DID_GENESIS, {"proof"}),
+        ("w3c-vc-01-didweb-happy-path", {"proof.proofValue"}),
+        ("authproof-01-genesis-real-sdk", {"signature"}),
+        ("pipelock-ev2-01-proxy-decision", {"signature"}),
+    ],
+)
+def test_negctl_signed_members(monkeypatch, vector, unsigned):
+    # NEGCTL: the expected members must be independent of the verifier
+    target = fuzz_targets.Receipts()
+    case = _receipt_case(target, vector)
+    monkeypatch.setattr(
+        fuzz_targets.runner, "verify_inputs", lambda *_a: SimpleNamespace(verdict="verified")
+    )
+    finding = f"Finding: changed receipt answered verified: {vector}"
+    for member, receipt in _member_changes(case["inputs"][0], unsigned):
+        case["inputs"][0] = receipt
+        expected = "oracle verified" if member in unsigned else finding
+        assert _outcome(target, case) == expected, member
 
 
 def test_negctl_a_scheduling_delay_is_no_finding(monkeypatch):

@@ -30,8 +30,7 @@ import asqav
 from asqav import strict_json
 from asqav.client import _transport
 from asqav.verifier import pack_verify, vc_export, verify_receipt
-from asqav.verifier.oracle import runner
-from asqav.verifier.oracle.adapters import aerf, asqav_native, w3c_vc
+from asqav.verifier.oracle import ADAPTERS, runner
 
 ROOT = Path(__file__).resolve().parents[2]
 VECTORS = ROOT / "verifier" / "conformance-vectors"
@@ -361,34 +360,15 @@ def _vector_inputs() -> list[tuple[str, str, tuple]]:
     return out
 
 
-#: Outer members that no signature of the format covers
-UNSIGNED = {
-    "aerf": aerf._STRIP,
-    "agentreceipts": {"proof"},
-    "authproof": {"signature"},
-    "pipelock-evidence-v2": {"signature"},
-    "w3c-vc": {"proof"},
-}
-
-
-def _signed_part(fmt: str, doc: Any) -> Any:
-    """What the signature covers: a change to anything else may still verify."""
-    if not isinstance(doc, dict):
-        return doc
-    if fmt in UNSIGNED:
-        signed = {k: v for k, v in doc.items() if k not in UNSIGNED[fmt]}
-        if fmt == "w3c-vc":
-            # The proof members beside proofValue are signed too
-            signed["proof"] = w3c_vc._proof_options(doc)
-        return signed
-    if isinstance(doc.get("payload"), dict):
-        return doc["payload"]
-    return asqav_native._flat_signed_fields(doc)
-
-
-def _signed_json(fmt: str, doc: Any) -> str:
-    # Python equates booleans with integers even inside nested objects
-    return json.dumps(_signed_part(fmt, doc), sort_keys=True)
+def _same_signed_bytes(fmt: str, source: dict, receipt: Any) -> bool:
+    # A mutation must not get to choose a different format
+    adapter = next(a for a in ADAPTERS if a.name == fmt)
+    expected = adapter.signing_input(source)
+    try:
+        actual = adapter.signing_input(receipt)
+    except Exception as exc:
+        raise Finding(f"verified {fmt} has no signing input: {type(exc).__name__}") from exc
+    return expected == actual
 
 
 class Receipts(Target):
@@ -420,7 +400,7 @@ class Receipts(Target):
             )["verdict"]
         if case["slot"] == 0 and str(verdict).startswith("verified"):
             fmt, source = next((f, i[0]) for n, f, i in self.rows if n == case["vector"])
-            if _signed_json(fmt, source) != _signed_json(fmt, receipt):
+            if not _same_signed_bytes(fmt, source, receipt):
                 raise Finding(f"changed receipt answered {verdict}: {case['vector']}")
         return f"{case['engine']} {verdict}"
 
@@ -459,8 +439,7 @@ class ReceiptFiles(Target):
             except ValueError as exc:
                 raise Finding("exit code 0 for a file that is not JSON") from exc
             source = next(i for n, i in self.rows if n == case["vector"])[0]
-            fmt = "asqav-native"
-            if _signed_json(fmt, receipt) != _signed_json(fmt, source):
+            if not _same_signed_bytes("asqav-native", source, receipt):
                 raise Finding(f"exit code 0 for a changed receipt: {case['vector']}")
         return f"exit {code}"
 
