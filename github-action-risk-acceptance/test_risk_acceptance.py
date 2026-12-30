@@ -283,40 +283,41 @@ def test_audit_unverified_receipt_fails():
     assert warnings == []
 
 
-def test_audit_hash_mode_payload_none_warns_not_evaluable():
+def test_audit_hash_mode_payload_none_fails_closed():
     failures, warnings = mod.evaluate_audit({"sig_a": _hash_mode_receipt("sig_a")})
-    assert failures == []
-    assert len(warnings) == 1
-    assert warnings[0].startswith("sig_a: ")
-    assert "NOT EVALUABLE" in warnings[0]
-    assert "hash-mode" in warnings[0]
+    assert len(failures) == 1
+    assert failures[0].startswith("sig_a: ")
+    assert "NOT EVALUABLE" in failures[0]
+    assert "hash-mode" in failures[0]
+    assert warnings == []
 
 
-def test_audit_hash_mode_warning_does_not_mask_expiry():
+def test_audit_hash_mode_failure_does_not_mask_expiry():
     rec = _hash_mode_receipt(
         "sig_a", verified=False, validation_label=mod.EXPIRED_LABEL
     )
     failures, warnings = mod.evaluate_audit({"sig_a": rec})
-    assert len(failures) == 1
-    assert "expired" in failures[0]
-    assert len(warnings) == 1
-    assert "NOT EVALUABLE" in warnings[0]
+    assert len(failures) == 2
+    assert any("expired" in line for line in failures)
+    assert any("NOT EVALUABLE" in line for line in failures)
+    assert warnings == []
 
 
-def test_main_audit_surfaces_warning_and_exits_zero(monkeypatch, capsys, tmp_path):
+def test_main_audit_fails_on_unprovable_receipt_and_exits_nonzero(
+    monkeypatch, capsys, tmp_path
+):
     manifest = tmp_path / "suppressions.txt"
     manifest.write_text("sig_a\n")
     monkeypatch.setenv("ASQAV_MODE", "audit")
     monkeypatch.setenv("ASQAV_API_KEY", "sk_test")
     monkeypatch.setenv("ASQAV_SUPPRESSION_MANIFEST", str(manifest))
     monkeypatch.setattr(
-        mod, "audit", lambda **kw: ([], [f"sig_a: {mod.NOT_EVALUABLE_MSG}"])
+        mod, "audit", lambda **kw: ([f"sig_a: {mod.NOT_EVALUABLE_MSG}"], [])
     )
 
     rc = mod.main()
 
     captured = capsys.readouterr()
-    assert rc == 0
-    assert "::warning::sig_a:" in captured.out
+    assert rc == 1
+    assert "FAIL sig_a:" in captured.err
     assert "NOT EVALUABLE" in captured.err
-    assert "NOT EVALUABLE for 1 hash-mode receipt(s)" in captured.out

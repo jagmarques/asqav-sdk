@@ -15,11 +15,10 @@ public verify endpoint and exits nonzero when any referenced receipt is
 missing, fails verification, or is expired (server-evaluated valid_until).
 The receipt-type and supersession checks read the receipt payload, and the
 public verify surface returns no payload for hash-mode receipts (the SDK
-default against the Asqav cloud). For those receipts the audit emits a
-prominent warning marking both checks NOT EVALUABLE instead of skipping them
-without a trace. When the payload is present, a wrong receipt_type fails the
-audit and supersession is detected client-side from the `supersedes` field
-across the fetched set, with no list endpoint required.
+default against the Asqav cloud). For those receipts the audit fails closed
+because both checks are NOT EVALUABLE. When the payload is present, a wrong
+receipt_type fails the audit and supersession is detected client-side from
+the `supersedes` field across the fetched set, with no list endpoint required.
 """
 
 from __future__ import annotations
@@ -36,7 +35,7 @@ from typing import Any
 RECEIPT_TYPE = "protectmcp:lifecycle:risk_acceptance"
 #: validation_label the cloud verify cascade emits for a lapsed valid_until.
 EXPIRED_LABEL = "signature_expired"
-#: warning text for receipts whose payload the verify surface does not return.
+#: failure text for receipts whose payload the verify surface does not return.
 NOT_EVALUABLE_MSG = (
     "receipt_type and supersedes are NOT EVALUABLE from the public verify "
     "surface for hash-mode receipts (no payload returned). The signature, "
@@ -274,17 +273,17 @@ def evaluate_audit(
 
     A manifest id fails when the receipt is missing, fails verification, is
     expired (the server-evaluated validation_label), carries a payload with a
-    receipt type other than risk_acceptance, or is named in the `supersedes`
-    field of another fetched receipt. The type and supersession checks read
+    receipt type other than risk_acceptance, is named in the `supersedes`
+    field of another fetched receipt, or has no payload so its type and
+    supersession cannot be proven. The type and supersession checks read
     the payload; a receipt fetched with payload=None (hash-mode receipts
-    return none) gets a warning marking those checks NOT EVALUABLE rather
-    than a quiet pass.
+    return none) fails the audit instead of passing on warnings alone.
     """
     failures: list[str] = []
     warnings: list[str] = []
     superseded_by: dict[str, str] = {}
     for sig_id, rec in receipts.items():
-        if rec is None or not rec.get("payload"):
+        if rec is None or not isinstance(rec.get("payload"), dict):
             continue
         target = rec["payload"].get("supersedes")
         if isinstance(target, str) and target:
@@ -300,8 +299,10 @@ def evaluate_audit(
         elif not rec.get("verified"):
             failures.append(f"{sig_id}: failed verification (validation_label={label}).")
         payload = rec.get("payload")
-        if payload is None:
-            warnings.append(f"{sig_id}: {NOT_EVALUABLE_MSG}")
+        if not isinstance(payload, dict):
+            failures.append(
+                f"{sig_id}: cannot prove receipt_type or supersession: {NOT_EVALUABLE_MSG}"
+            )
         else:
             rtype = payload.get("receipt_type")
             if rtype != RECEIPT_TYPE:
@@ -389,24 +390,19 @@ def _main_audit() -> int:
     for line in warnings:
         print(f"::warning::{line}")
         print(f"WARNING {line}", file=sys.stderr)
-    if failures:
+    if failures or warnings:
         for line in failures:
             print(f"FAIL {line}", file=sys.stderr)
+        for line in warnings:
+            print(f"FAIL {line}", file=sys.stderr)
         print(
-            f"{len(failures)} suppression(s) rest on an expired, superseded, "
-            "or invalid risk-acceptance receipt. Remove the suppression or "
-            "mint a new acceptance.",
+            f"{len(failures) + len(warnings)} suppression(s) rest on an expired, "
+            "superseded, invalid, or unprovable risk-acceptance receipt. "
+            "Remove the suppression or mint a new acceptance.",
             file=sys.stderr,
         )
         return 1
-    if warnings:
-        print(
-            "All evaluable checks passed: every manifest receipt verified "
-            f"and unexpired. receipt_type and supersedes were NOT EVALUABLE "
-            f"for {len(warnings)} hash-mode receipt(s), see warnings above."
-        )
-    else:
-        print("All manifest receipts verified, unexpired, and unsuperseded.")
+    print("All manifest receipts verified, unexpired, and unsuperseded.")
     return 0
 
 
