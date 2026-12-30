@@ -494,3 +494,31 @@ def test_negctl_an_agent_command_reads_no_agents_only_from_a_list(server, monkey
         assert "response is not a JSON array" in result.output
     server.answer({"agents": []})
     assert CliRunner().invoke(cli.app, command).exit_code == 0
+
+
+LIST_COMMANDS = {
+    "policies list": None,
+    "webhooks list": None,
+    "webhooks events": None,
+    "keys list": None,
+    "compliance templates": None,
+    "compliance reports": "reports",
+    "observability metrics": "metrics",
+}
+
+
+@pytest.mark.parametrize("command", LIST_COMMANDS)
+def test_negctl_a_list_command_reads_empty_only_from_a_list(server, monkeypatch, command):
+    member = LIST_COMMANDS[command]
+    monkeypatch.setattr(cli, "_init_sdk", lambda: None)
+    monkeypatch.setattr(
+        cli, "_session_request", lambda *_: _transport._get("/keys")
+    )
+    # NEGCTL: an object or a scalar in place of the list may not read as empty
+    for body in ({}, {"detail": "x"}, {"reports": None, "metrics": None}, None, "x"):
+        server.answer(body)
+        result = CliRunner().invoke(cli.app, command.split())
+        assert result.exit_code == 1, (body, result.output)
+        assert "response is not a JSON array" in result.output
+    server.answer({member: []} if member else [])
+    assert CliRunner().invoke(cli.app, command.split()).exit_code == 0

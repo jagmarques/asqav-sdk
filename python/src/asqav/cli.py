@@ -911,7 +911,7 @@ def policies_list() -> None:
     except Exception as exc:
         print(f"Error: {exc}")
         raise typer.Exit(code=1) from exc
-    rows = data if isinstance(data, list) else []
+    rows = _rows(data)
     if not rows:
         print("No policies defined.")
         return
@@ -984,7 +984,7 @@ def webhooks_list() -> None:
     except Exception as exc:
         print(f"Error: {exc}")
         raise typer.Exit(code=1) from exc
-    rows = data if isinstance(data, list) else []
+    rows = _rows(data)
     if not rows:
         print("No webhooks configured.")
         return
@@ -1004,7 +1004,7 @@ def webhooks_events() -> None:
     except Exception as exc:
         print(f"Error: {exc}")
         raise typer.Exit(code=1) from exc
-    for e in data if isinstance(data, list) else []:
+    for e in _rows(data):
         print(f"  {e.get('type', '?')}  {e.get('label', '')}")
 
 
@@ -2646,7 +2646,7 @@ def keys_list() -> None:
     Calls GET `/keys`. Admin/owner-scoped via `ASQAV_SESSION_TOKEN`.
     """
     out = _session_request("GET", "/keys")
-    rows = out if isinstance(out, list) else []
+    rows = _rows(out)
     if not rows:
         print("No API keys found.")
         return
@@ -2904,7 +2904,7 @@ def compliance_templates() -> None:
     except Exception as exc:
         print(f"Error listing templates: {exc}")
         raise typer.Exit(code=1) from exc
-    rows = rows if isinstance(rows, list) else []
+    rows = _rows(rows)
     if not rows:
         print("No report templates available.")
         return
@@ -2992,7 +2992,7 @@ def compliance_reports_list(
         print(f"Error listing reports: {exc}")
         raise typer.Exit(code=1) from exc
 
-    rows = out.get("reports", []) if isinstance(out, dict) else []
+    rows = _rows(out.get("reports") if isinstance(out, dict) else None)
     if not rows:
         print("No compliance reports found.")
         return
@@ -3128,7 +3128,7 @@ def observability_metrics(
     if output == "json":
         print(json_mod.dumps(data, indent=2, default=str))
         return
-    rows = data.get("metrics", []) if isinstance(data, dict) else []
+    rows = _rows(data.get("metrics") if isinstance(data, dict) else None)
     if not rows:
         print("No metrics in the window.")
         return

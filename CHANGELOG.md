@@ -92,6 +92,9 @@ Both language halves version together; tags are independent (`py-v*`, `ts-v*`).
   API, still ignore case, and a rule without a `*` matches only the equal action.
 - **Agent listings no longer read an unknown answer as no agents.** In both command lines
   `agents list` and `whoami` print an error and exit 1 for an answer without a list of agents.
+- **The other Python list commands do the same.** `policies list`, `webhooks list`,
+  `webhooks events`, `keys list`, `compliance templates`, `compliance reports` and
+  `observability metrics` print an error and exit 1 for an answer that holds no list.
   A local signing key of an unknown curve gives a plain error in place of a traceback.
 
 ## [0.10.15] - 2026-12-09
