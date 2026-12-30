@@ -20,12 +20,32 @@ from tests import fuzz_targets
 from tests.tsa_testkit import mint_ml_dsa_anchor
 
 SEED = 1224
+GENESIS = "asqav-01-genesis-permit"
 
 
 def test_short_run_has_no_findings():
     result = fuzz_targets.fuzz("server-answers", SEED, runs=4000)
     assert result["runs"] == 4000
     assert list(result["findings"]) == []
+
+
+@pytest.mark.parametrize("lookup", [False, True])
+def test_negctl_pre_request_failure_is_recorded(monkeypatch, lookup):
+    # NEGCTL: the public health check tries DNS before sending its request
+    target = fuzz_targets.ServerAnswers()
+    case = {"call": "health_check", "status": 200, "body": b'{"ok":true}'}
+    monkeypatch.setattr(target, "make", lambda _rng: case)
+    monkeypatch.setitem(fuzz_targets.TARGETS, "server-answers", lambda: target)
+    if lookup:
+        monkeypatch.setattr(
+            fuzz_targets._transport, "_get", lambda _: socket.getaddrinfo("localhost", 80)
+        )
+    result = fuzz_targets.fuzz("server-answers", SEED, runs=1)
+    if lookup:
+        assert [key for key in result["findings"] if key.startswith("AssertionError ")]
+    else:
+        assert result["outcomes"] == {"answered": 1}
+        assert not result["findings"]
 
 
 @pytest.mark.parametrize(
@@ -80,11 +100,31 @@ def _outcome(target, case) -> str:
         return f"{type(found).__name__}: {found}"
 
 
-@pytest.mark.parametrize("changed", [False, True])
-def test_negctl_a_receipt_file_passed_with_exit_zero(monkeypatch, tmp_path, changed):
+@pytest.mark.parametrize("vector", ["asqav-05-hash-mode-prod", GENESIS])
+def test_negctl_signed_json_type_change(monkeypatch, vector):
+    # NEGCTL: preserve everything except one signed JSON value's type
+    target = fuzz_targets.Receipts()
+    source = next(i for n, _f, i in target.rows if n == vector)
+    receipt = dict(source[0])
+    case = {"vector": vector, "slot": 0, "inputs": [receipt, *source[1:]], "engine": "oracle"}
+    monkeypatch.setattr(
+        fuzz_targets.runner, "verify_inputs", lambda *_a: SimpleNamespace(verdict="verified")
+    )
+    assert target.run(case) == "oracle verified"
+    if vector == GENESIS:
+        assert type(receipt["payload"]["v"]) is int and receipt["payload"]["v"] == 1
+        receipt["payload"] = {**receipt["payload"], "v": True}
+    else:
+        assert receipt["metadata"] == {}
+        receipt["metadata"] = None
+    assert _outcome(target, case) == f"Finding: changed receipt answered verified: {vector}"
+
+
+@pytest.mark.parametrize("change", [None, {"changed": 1}, {"v": True}])
+def test_negctl_a_receipt_file_passed_with_exit_zero(monkeypatch, tmp_path, change):
     # NEGCTL: a planted program exits 0 for a changed signed payload
     target = fuzz_targets.ReceiptFiles()
-    vector = "asqav-01-genesis-permit"
+    vector = GENESIS
     inputs = next(data for name, data in target.rows if name == vector)
     receipt = dict(inputs[0])
     verifier = fuzz_targets.verify_receipt
@@ -99,15 +139,15 @@ def test_negctl_a_receipt_file_passed_with_exit_zero(monkeypatch, tmp_path, chan
         sys.argv.extend(["--tsa-key", str(pin)])
         return main()
 
-    if changed:
-        receipt["payload"] = {**receipt["payload"], "changed": 1}
+    if change:
+        receipt["payload"] = {**receipt["payload"], **change}
         monkeypatch.setattr(verifier, "main", lambda: 0)
     else:
         monkeypatch.setattr(verifier, "main", verify_with_pin)
     files = [json.dumps(receipt).encode(), json.dumps(inputs[3]).encode()]
     seen = _outcome(target, {"vector": vector, "slot": 0, "files": files})
     finding = f"Finding: exit code 0 for a changed receipt: {vector}"
-    assert seen == (finding if changed else "exit 0")
+    assert seen == (finding if change else "exit 0")
 
 
 def _verified_after_changing(monkeypatch, member):

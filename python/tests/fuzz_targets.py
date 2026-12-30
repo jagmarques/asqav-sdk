@@ -31,7 +31,7 @@ from asqav import strict_json
 from asqav.client import _transport
 from asqav.verifier import pack_verify, vc_export, verify_receipt
 from asqav.verifier.oracle import runner
-from asqav.verifier.oracle.adapters import aerf, w3c_vc
+from asqav.verifier.oracle.adapters import aerf, asqav_native, w3c_vc
 
 ROOT = Path(__file__).resolve().parents[2]
 VECTORS = ROOT / "verifier" / "conformance-vectors"
@@ -241,7 +241,14 @@ def _vocabulary() -> list[str]:
 
 def _argument(param: inspect.Parameter) -> Any:
     kind = str(param.annotation)
+    if param.name == "peer_receipt":
+        folder = VECTORS / "asqav-31-counterparty-scope-match"
+        ack, _, origin, _ = runner.load_inputs(folder, "asqav-native")
+        return {**origin, "signature_id": ack["payload"]["counterparty_binding"]["receipt_ref"]}
+    if kind == "Span":
+        return asqav.client.Span(span_id="abc123", name="read", start_time=1.0)
     for word, value in (
+        ("list[dict", [{"action_type": "tool:read"}]),
         ("dict", {"a": 1}),
         ("list", ["x"]),
         ("bool", True),
@@ -270,7 +277,6 @@ class ServerAnswers(Target):
         self.calls = self._calls()
         self.corpus: dict[str, list[Any]] = {}
         self.seen: set[tuple[str, str]] = set()
-        self.served = 0
 
     def _calls(self) -> dict[str, Callable]:
         calls = {}
@@ -332,7 +338,7 @@ class ServerAnswers(Target):
             if p.default is p.empty
             and p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY)
         ]
-        first = [_agent()] if args and args[0].name == "self" else []
+        first = [_agent()] if args and args[0].name in ("self", "agent") else []
         kwargs = {p.name: _argument(p) for p in args[len(first) :]}
         with (
             mock.patch.object(_transport, "_client", client),
@@ -341,16 +347,7 @@ class ServerAnswers(Target):
             mock.patch.object(httpx, "get", lambda url, **kw: client.get(url)),
             mock.patch("time.sleep", lambda _s: None),
         ):
-            try:
-                func(*first, **kwargs)
-            except self.refusals:
-                raise
-            except Exception:
-                if not served:
-                    return "no request"
-                self.served += 1
-                raise
-        self.served += bool(served)
+            func(*first, **kwargs)
         return "answered"
 
 
@@ -386,12 +383,12 @@ def _signed_part(fmt: str, doc: Any) -> Any:
         return signed
     if isinstance(doc.get("payload"), dict):
         return doc["payload"]
-    flat = {name: doc.get(name) for name in verify_receipt.flat_signed_names(doc)}
-    return {
-        **flat,
-        "hash_algo": flat.get("hash_algo") or "sha256",
-        "metadata": flat.get("metadata") or {},
-    }
+    return asqav_native._flat_signed_fields(doc)
+
+
+def _signed_json(fmt: str, doc: Any) -> str:
+    # Python equates booleans with integers even inside nested objects
+    return json.dumps(_signed_part(fmt, doc), sort_keys=True)
 
 
 class Receipts(Target):
@@ -423,7 +420,7 @@ class Receipts(Target):
             )["verdict"]
         if case["slot"] == 0 and str(verdict).startswith("verified"):
             fmt, source = next((f, i[0]) for n, f, i in self.rows if n == case["vector"])
-            if _signed_part(fmt, source) != _signed_part(fmt, receipt):
+            if _signed_json(fmt, source) != _signed_json(fmt, receipt):
                 raise Finding(f"changed receipt answered {verdict}: {case['vector']}")
         return f"{case['engine']} {verdict}"
 
@@ -463,7 +460,7 @@ class ReceiptFiles(Target):
                 raise Finding("exit code 0 for a file that is not JSON") from exc
             source = next(i for n, i in self.rows if n == case["vector"])[0]
             fmt = "asqav-native"
-            if _signed_part(fmt, receipt) != _signed_part(fmt, source):
+            if _signed_json(fmt, receipt) != _signed_json(fmt, source):
                 raise Finding(f"exit code 0 for a changed receipt: {case['vector']}")
         return f"exit {code}"
 
