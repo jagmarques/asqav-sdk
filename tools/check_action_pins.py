@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Run check_action_pins.py [--tags] [root]. Use --tags to verify release tags.
-Exit 1 for loose pins, 2 for no files or a Git or input error."""
+Exit 1 for pin or YAML errors, 2 for no files or Git or I/O errors"""
 
 import argparse
 from pathlib import Path
