@@ -50,7 +50,7 @@ Unsure where to begin? You can start by looking through [`good-first-issue`](htt
 ## Development Environment Setup
 
 This repository is a monorepo with two independently-versioned SDKs: `python/`
-(Python 3.10+) and `typescript/` (Node 20+). Pick the track that matches your
+(Python 3.11+) and `typescript/` (Node 20+). Pick the track that matches your
 change; both start the same way.
 
 1. **Fork the repository** on GitHub.

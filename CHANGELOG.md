@@ -15,6 +15,9 @@ Both language halves version together; tags are independent (`py-v*`, `ts-v*`).
 
 ### Changed
 
+- **The Python SDK needs Python 3.11 or newer.** Python ended its own support for 3.10 in October
+  2026, and orjson, pillow, pyarrow and filelock, which some extras bring in, have no version for
+  3.10 without open advisories. On Python 3.10, pip keeps installing 0.10.15.
 - **The digest of a byte result from the TypeScript SDK.** `Agent.sign` and `attachResult` now hash
   the bytes of a `Uint8Array` or `Buffer`, as the Python SDK does. They used to hash a JSON form of
   the array, so an older receipt over bytes does not match the digest of those bytes.

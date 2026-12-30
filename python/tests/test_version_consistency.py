@@ -6,24 +6,12 @@ different from asqav.__version__).
 
 from __future__ import annotations
 
-import sys
+import tomllib
 from pathlib import Path
-
-import pytest
-
-if sys.version_info >= (3, 11):
-    import tomllib
-else:  # pragma: no cover - Python 3.10 fallback
-    try:
-        import tomli as tomllib  # type: ignore[import-not-found, no-redef]
-    except ImportError:  # pragma: no cover
-        tomllib = None  # type: ignore[assignment]
-
 
 PYPROJECT = Path(__file__).resolve().parent.parent / "pyproject.toml"
 
 
-@pytest.mark.skipif(tomllib is None, reason="No TOML parser available (Python 3.10 without tomli)")
 def test_dunder_version_matches_pyproject() -> None:
     from asqav import __version__
 

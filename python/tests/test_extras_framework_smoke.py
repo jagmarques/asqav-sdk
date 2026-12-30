@@ -8,17 +8,13 @@ import importlib.util
 import os
 import re
 import sys
+import tomllib
 from pathlib import Path
 from importlib.machinery import ModuleSpec
 from types import ModuleType
 from unittest.mock import MagicMock, patch
 
 import pytest
-
-if sys.version_info >= (3, 11):
-    import tomllib
-else:
-    import tomli as tomllib
 
 PYPROJECT = Path(__file__).parent.parent / "pyproject.toml"
 
