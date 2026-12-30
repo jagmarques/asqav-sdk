@@ -58,10 +58,17 @@ def _agent() -> Agent:
 
 
 def test_pr_workflow_jobs_never_target_self_hosted_runners() -> None:
-    doc = yaml.safe_load(CI.read_text())
-    for name, job in doc["jobs"].items():
-        runs_on = str(job.get("runs-on"))
-        assert "self-hosted" not in runs_on, f"{name} still uses a persistent runner"
+    for workflow in sorted(WORKFLOWS.glob("*.yml")):
+        doc = yaml.safe_load(workflow.read_text())
+        on = doc.get("on", doc.get(True))
+        triggers = {on} if isinstance(on, str) else set(on or {})
+        if "pull_request" not in triggers:
+            continue
+        for name, job in doc["jobs"].items():
+            runs_on = str(job.get("runs-on"))
+            where = f"{workflow.name}:{name}"
+            assert "self-hosted" not in runs_on, f"{where} still uses a persistent runner"
+            assert "${{" not in runs_on, f"{where} uses a runs-on expression"
 
 
 def test_secure_url_rejects_plaintext_http_and_allows_loopback() -> None:
