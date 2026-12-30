@@ -8,6 +8,21 @@ from __future__ import annotations
 
 import pytest
 
+from asqav import pytest_plugin
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_call(item):
+    # A plugin left on signs this test against the real API after its body
+    before = pytest_plugin._get_state_for_tests().enabled
+    try:
+        return (yield)
+    finally:
+        left_on = pytest_plugin._get_state_for_tests().enabled and not before
+        if left_on:
+            pytest_plugin._reset_state_for_tests()
+        assert not left_on, "the test left the asqav pytest plugin enabled"
+
 
 @pytest.fixture(autouse=True)
 def _isolate_asqav_credentials(tmp_path, monkeypatch):
