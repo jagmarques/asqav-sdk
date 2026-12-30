@@ -89,7 +89,7 @@ Both language halves version together; tags are independent (`py-v*`, `ts-v*`).
   text `"false"`, as agreement between the client digest and the server digest.
 - **`preflight` reads policy rules as whole-text globs.** Both clients compared only the start of a
   rule, so `*` at the start or in the middle, `?` and `[..]` had no effect. They now match like the
-  API, still ignore case, and a rule without a `*` matches only the equal action.
+  API, still ignore case, and a rule without glob metacharacters matches only the equal action.
 - **Agent listings no longer read an unknown answer as no agents.** In both command lines
   `agents list` and `whoami` print an error and exit 1 for an answer without a list of agents.
 - **The other Python list commands do the same.** `policies list`, `webhooks list`,
