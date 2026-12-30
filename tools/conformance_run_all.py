@@ -125,7 +125,7 @@ def mint(receipt_type: str) -> Kind:
         "issuer_id": ISSUER,
         "action_ref": "sha256:" + digest,
         "payload_digest": {"hash": digest, "size": len(receipt_type)},
-        "previousReceiptHash": "0" * 64,
+        "previousReceiptHash": standalone.FIRST_RECEIPT_SEED,
         "decision": "allow" if receipt_type == "protectmcp:decision" else "observation",
         "mode": "payload",
         "action_type": "conformance:run-all",
@@ -169,6 +169,8 @@ def load_kinds(wanted: str) -> list[Kind]:
     unknown = [n for n in chosen if n not in names]
     if unknown:
         raise ValueError(f"unknown kind {unknown[0]!r}; known: {', '.join(names)}")
+    if len(set(chosen)) != len(chosen):
+        raise ValueError("duplicate kind in --kinds")
     return [from_corpus(n) if n in CORPUS_KINDS else mint(n) for n in chosen]
 
 

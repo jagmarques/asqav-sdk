@@ -150,6 +150,16 @@ def test_negctl_a_verifier_that_skips_the_signature_is_caught(monkeypatch, capsy
     assert result["gaps"] == []
 
 
+def test_negctl_mint_reads_the_standalone_genesis_seed(monkeypatch) -> None:
+    tool = _load()
+    payload = tool.mint(RULING).receipt["payload"]
+    assert payload["previousReceiptHash"] == tool.standalone.FIRST_RECEIPT_SEED
+    changed = payload["payload_digest"]["hash"]
+    assert changed != payload["previousReceiptHash"]
+    monkeypatch.setattr(tool.standalone, "FIRST_RECEIPT_SEED", changed)
+    assert tool.mint(RULING).receipt["payload"]["previousReceiptHash"] == changed
+
+
 def test_negctl_minting_leaves_no_bytecode_in_the_corpus_folder(monkeypatch, tmp_path) -> None:
     # NEGCTL: bytecode is on, and a copy stands in for the corpus folder
     tool = _load()
@@ -188,7 +198,23 @@ def test_control_a_crash_on_a_changed_record_is_reported(monkeypatch, capsys) ->
     assert "0 accepted, 0 unchecked, 0 no-key, 5 crashes" in capsys.readouterr().out
 
 
-def test_clean_run_exits_zero_and_records_are_distinct(monkeypatch) -> None:
+def test_negctl_duplicate_kinds_are_refused_before_minting(monkeypatch, capsys) -> None:
+    tool = _load()
+    _only(tool, monkeypatch, standalone=tool.VERIFIERS["python-standalone"])
+    minted = []
+    mint = tool.mint
+
+    def record(name):
+        minted.append(name)
+        return mint(name)
+
+    monkeypatch.setattr(tool, "mint", record)
+    assert tool.main(["--kinds", "protectmcp:decision, protectmcp:decision", "--mutations", "4"]) == 2
+    assert "duplicate kind" in capsys.readouterr().err
+    assert minted == []
+
+
+def test_clean_run_exits_zero_and_records_are_distinct(monkeypatch, capsys) -> None:
     tool = _load()
     texts: list[str] = []
 
@@ -200,6 +226,7 @@ def test_clean_run_exits_zero_and_records_are_distinct(monkeypatch) -> None:
     _only(tool, monkeypatch, exact=exact)
     assert tool.main(["--kinds", "protectmcp:decision", "--mutations", "2500"]) == 0
     assert len(texts) == len(set(texts)) == 2501
+    assert "2500 distinct of 2500 asked" in capsys.readouterr().out
     signatures = [json.loads(t)["signature"] for t in texts]
     assert 0 < sum(s != genuine["signature"] for s in signatures) < 2500
 
