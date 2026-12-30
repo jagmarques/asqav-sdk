@@ -1220,6 +1220,7 @@ for event in ("tool_call", "end", "tool_call"):
         print("refused:", exc)
 """
     run = bench.run(sys.executable, "-c", code, str(bench.out))
+    assert run.returncode == 0, run.stderr
     assert [c["event"] for c in bench.contexts()] == ["tool_call", "end"], run.stderr
     assert run.stdout.startswith("refused: ") and "the run has ended" in run.stdout
 

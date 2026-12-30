@@ -22,9 +22,13 @@ _CORPUS = Path(__file__).resolve().parents[2] / "verifier" / "conformance-vector
 @pytest.mark.parametrize("bound", [2**9, strict_json.MAX_CANONICAL_INTEGER, 2**63])
 def test_integer_literal_limit_tracks_canonical_bound(bound):
     tree = ast.parse(Path(strict_json.__file__).read_text())
-    assignment = next(node for node in tree.body if isinstance(node, ast.Assign)
-                      and any(isinstance(t, ast.Name) and t.id == "_MAX_INTEGER_LITERAL"
-                              for t in node.targets))
+    assignments = [
+        node for node in tree.body if isinstance(node, ast.Assign)
+        and any(isinstance(t, ast.Name) and t.id == "_MAX_INTEGER_LITERAL"
+                for t in node.targets)
+    ]
+    assert len(assignments) == 1
+    assignment = assignments[0]
     namespace = {"MAX_CANONICAL_INTEGER": bound}
     exec(compile(ast.Module(body=[assignment], type_ignores=[]), "<limit>", "exec"), namespace)
     assert namespace["_MAX_INTEGER_LITERAL"] == len(str(-bound))

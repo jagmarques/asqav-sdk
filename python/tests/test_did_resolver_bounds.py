@@ -67,4 +67,10 @@ def test_negctl_fragment_resolves_only_under_assertion_method(purpose: str) -> N
 def test_method_id_that_is_no_text_is_skipped(did_url: str) -> None:
     doc = _jwk_doc(X)
     doc["verificationMethod"].insert(0, {"id": [f"{DID}#k"]})
-    assert resolve_ed25519_key(did_url, {DID: doc})[0] == RAW
+    error = None
+    try:
+        result = resolve_ed25519_key(did_url, {DID: doc})
+    except TypeError as exc:
+        error = exc
+    assert error is None
+    assert result[0] == RAW
