@@ -386,9 +386,21 @@ def _signed_part(fmt: str, doc: Any) -> Any:
     return asqav_native._flat_signed_fields(doc)
 
 
-def _signed_json(fmt: str, doc: Any) -> str:
-    # Python equates booleans with integers even inside nested objects
-    return json.dumps(_signed_part(fmt, doc), sort_keys=True)
+def _signed_bytes(fmt: str, doc: Any) -> bytes | None:
+    """Canonical signing bytes from the format's own adapter."""
+    adapter = next((a for a in runner.ADAPTERS if a.name == fmt), None)
+    if adapter is None or not isinstance(doc, dict):
+        return json.dumps(_signed_part(fmt, doc), sort_keys=True).encode("utf-8")
+    try:
+        return adapter.signing_input(doc)
+    except Exception:
+        return None
+
+
+def _signed_changed(fmt: str, source: Any, receipt: Any) -> bool:
+    before = _signed_bytes(fmt, source)
+    after = _signed_bytes(fmt, receipt)
+    return before is None or after is None or before != after
 
 
 class Receipts(Target):
@@ -420,7 +432,7 @@ class Receipts(Target):
             )["verdict"]
         if case["slot"] == 0 and str(verdict).startswith("verified"):
             fmt, source = next((f, i[0]) for n, f, i in self.rows if n == case["vector"])
-            if _signed_json(fmt, source) != _signed_json(fmt, receipt):
+            if _signed_changed(fmt, source, receipt):
                 raise Finding(f"changed receipt answered {verdict}: {case['vector']}")
         return f"{case['engine']} {verdict}"
 
@@ -460,7 +472,7 @@ class ReceiptFiles(Target):
                 raise Finding("exit code 0 for a file that is not JSON") from exc
             source = next(i for n, i in self.rows if n == case["vector"])[0]
             fmt = "asqav-native"
-            if _signed_json(fmt, receipt) != _signed_json(fmt, source):
+            if _signed_changed(fmt, source, receipt):
                 raise Finding(f"exit code 0 for a changed receipt: {case['vector']}")
         return f"exit {code}"
 

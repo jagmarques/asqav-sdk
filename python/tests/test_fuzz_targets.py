@@ -173,6 +173,19 @@ def test_negctl_a_changed_proof_option_is_signed(monkeypatch):
     assert seen == f"Finding: changed receipt answered verified: {vector}"
 
 
+def test_agentreceipts_canonical_sequence_1_vs_1_0_and_true(monkeypatch):
+    target = fuzz_targets.Receipts()
+    vector = "agentreceipts-01-didkey-genesis"
+    source = next(i for n, _f, i in target.rows if n == vector)
+    sub_float = {**source[0]["credentialSubject"], "chain": {**source[0]["credentialSubject"]["chain"], "sequence": 1.0}}
+    sub_bool = {**source[0]["credentialSubject"], "chain": {**source[0]["credentialSubject"]["chain"], "sequence": True}}
+    case_float = {"vector": vector, "slot": 0, "inputs": [{**source[0], "credentialSubject": sub_float}, *source[1:]], "engine": "oracle"}
+    case_bool = {"vector": vector, "slot": 0, "inputs": [{**source[0], "credentialSubject": sub_bool}, *source[1:]], "engine": "oracle"}
+    monkeypatch.setattr(fuzz_targets.runner, "verify_inputs", lambda *_a: SimpleNamespace(verdict="verified"))
+    assert _outcome(target, case_float) == "oracle verified"
+    assert _outcome(target, case_bool) == f"Finding: changed receipt answered verified: {vector}"
+
+
 def test_negctl_aerf_unsigned_members_are_the_adapters():
     assert fuzz_targets.UNSIGNED["aerf"] is aerf._STRIP
 
