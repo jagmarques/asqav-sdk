@@ -573,9 +573,12 @@ def _read_output(
         if not state.stopped:
             state.fail(exc)
     finally:
-        with state.lock:
-            state.output_source = None
-            source.close()
+        try:
+            with state.lock:
+                state.output_source = None
+                source.close()
+        except BaseException as exc:
+            state.fail(exc)
 
 
 def _queued_chunks(
@@ -664,6 +667,18 @@ def _relay(command: list[str], chain: Chain, session: str) -> int:
     return code if code >= 0 else 128 - code
 
 
+def _close_input(port: _Port, state: _RelayState) -> None:
+    # Shutdown owns the port if it started before stdin reached EOF
+    if not state.begin():
+        return
+    try:
+        port.close()
+    except BaseException as exc:
+        state.fail(exc)
+    finally:
+        state.finish()
+
+
 def _run_pumps(state: _RelayState, chain: Chain, session: str, cleanup: ExitStack) -> None:
     child = state.child
     assert child.stdin is not None and child.stdout is not None
@@ -696,7 +711,7 @@ def _run_pumps(state: _RelayState, chain: Chain, session: str, cleanup: ExitStac
         except BaseException as exc:
             state.fail(exc)
         finally:
-            to_child.close()
+            _close_input(to_child, state)
 
     def outbound() -> None:
         context = {"session": session, "direction": "from_command"}
