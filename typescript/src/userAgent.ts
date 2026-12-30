@@ -4,7 +4,7 @@
  * setting User-Agent on fetch
  */
 
-export const SDK_VERSION = "0.10.15";
+export const SDK_VERSION = "0.10.16";
 
 export const USER_AGENT = `asqav-js/${SDK_VERSION} (+https://www.asqav.com)`;
 
