@@ -54,8 +54,7 @@ def test_stdout_close_after_eof(tmp_path, monkeypatch, fault):
         assert error is None
 
 
-@pytest.mark.parametrize("fault", [False, True], ids=["clean", "NEGCTL"])
-def test_stdin_close_during_shutdown(tmp_path, monkeypatch, fault):
+def _stdin_shutdown(tmp_path, monkeypatch, fault):
     close, stop = wrap._Port.close, wrap._RelayState.stop
     stopping = threading.Event()
     active = []
@@ -77,9 +76,22 @@ def test_stdin_close_during_shutdown(tmp_path, monkeypatch, fault):
     monkeypatch.setattr(wrap._Port, "close", close_port)
     monkeypatch.setattr(wrap._RelayState, "stop", shutdown)
     error, events = _run_eof(tmp_path, monkeypatch)
-    assert events == (["tool_call"] if fault else ["tool_call", "end"])
+    return error, events, active
+
+
+def test_negctl_shutdown_counts_pending_stdin_close(tmp_path, monkeypatch):
+    error, events, active = _stdin_shutdown(tmp_path, monkeypatch, False)
+    assert error is None
+    assert events == ["tool_call", "end"]
     assert active == [1]
+
+
+@pytest.mark.parametrize("fault", [False, True], ids=["clean", "NEGCTL"])
+def test_stdin_close_during_shutdown(tmp_path, monkeypatch, fault):
+    error, events, active = _stdin_shutdown(tmp_path, monkeypatch, fault)
+    assert events == (["tool_call"] if fault else ["tool_call", "end"])
     if fault:
+        assert active == [1]
         assert isinstance(error, wrap.ChainError) and str(error.__cause__) == "stdin close failed"
     else:
         assert error is None
