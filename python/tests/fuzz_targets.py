@@ -490,10 +490,12 @@ def _refuse_network(*args: Any, **_: Any) -> Any:
 
 @contextlib.contextmanager
 def no_network() -> Any:
-    """Refuse every socket connect and every name lookup."""
+    """Refuse connects, addressed sends and socket module lookups."""
     with (
         mock.patch.object(socket.socket, "connect", _refuse_network),
         mock.patch.object(socket.socket, "connect_ex", _refuse_network),
+        mock.patch.object(socket.socket, "sendto", _refuse_network),
+        mock.patch.object(socket.socket, "sendmsg", _refuse_network),
         mock.patch.object(socket, "getaddrinfo", _refuse_network),
         mock.patch.object(socket, "gethostbyname", _refuse_network),
         mock.patch.object(socket, "gethostbyname_ex", _refuse_network),

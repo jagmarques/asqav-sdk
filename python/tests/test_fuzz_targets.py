@@ -284,10 +284,12 @@ def test_negctl_the_tool_exits_one_for_a_slow_input(monkeypatch):
         ("gethostbyname_ex", ("localhost",)),
         ("gethostbyaddr", ("127.0.0.1",)),
         ("getnameinfo", (("127.0.0.1", 80), 0)),
+        ("sendto", (b"x", ("127.0.0.1", 9))),
+        ("sendmsg", ([b"x"], [], 0, ("127.0.0.1", 9))),
     ],
 )
 def test_negctl_a_fuzz_run_reaches_no_network(monkeypatch, lookup, args):
-    # NEGCTL: a planted target looks a name up during the run
+    # NEGCTL: a planted target looks a name up or sends during the run
     class Lookup:
         refusals = ()
 
@@ -295,13 +297,15 @@ def test_negctl_a_fuzz_run_reaches_no_network(monkeypatch, lookup, args):
             return args
 
         def run(self, case):
-            getattr(socket, lookup)(*case)
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+                getattr(udp if hasattr(udp, lookup) else socket, lookup)(*case)
             return "resolved"
 
         def learn(self, _case, _outcome):
             return None
 
-    monkeypatch.setattr(socket, lookup, lambda *_: None)
+    if hasattr(socket, lookup):
+        monkeypatch.setattr(socket, lookup, lambda *_: None)
     monkeypatch.setitem(fuzz_targets.TARGETS, "lookup", Lookup)
     result = fuzz_targets.fuzz("lookup", SEED, runs=1)
     assert [key for key in result["findings"] if key.startswith("AssertionError ")]
