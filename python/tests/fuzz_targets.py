@@ -495,6 +495,10 @@ def no_network() -> Any:
         mock.patch.object(socket.socket, "connect", _refuse_network),
         mock.patch.object(socket.socket, "connect_ex", _refuse_network),
         mock.patch.object(socket, "getaddrinfo", _refuse_network),
+        mock.patch.object(socket, "gethostbyname", _refuse_network),
+        mock.patch.object(socket, "gethostbyname_ex", _refuse_network),
+        mock.patch.object(socket, "gethostbyaddr", _refuse_network),
+        mock.patch.object(socket, "getnameinfo", _refuse_network),
     ):
         yield
 

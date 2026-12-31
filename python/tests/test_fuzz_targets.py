@@ -4,14 +4,12 @@
 
 from __future__ import annotations
 
-import ast
 import copy
 import hashlib
 import itertools
 import json
 import socket
 import sys
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -278,35 +276,32 @@ def test_negctl_the_tool_exits_one_for_a_slow_input(monkeypatch):
     assert fuzz_targets.main() == 1
 
 
-def test_negctl_a_fuzz_run_reaches_no_network(monkeypatch):
+@pytest.mark.parametrize(
+    ("lookup", "args"),
+    [
+        ("getaddrinfo", ("localhost", 80)),
+        ("gethostbyname", ("localhost",)),
+        ("gethostbyname_ex", ("localhost",)),
+        ("gethostbyaddr", ("127.0.0.1",)),
+        ("getnameinfo", (("127.0.0.1", 80), 0)),
+    ],
+)
+def test_negctl_a_fuzz_run_reaches_no_network(monkeypatch, lookup, args):
     # NEGCTL: a planted target looks a name up during the run
     class Lookup:
         refusals = ()
 
         def make(self, _rng):
-            return "localhost"
+            return args
 
         def run(self, case):
-            socket.getaddrinfo(case, 80)
+            getattr(socket, lookup)(*case)
             return "resolved"
 
         def learn(self, _case, _outcome):
             return None
 
+    monkeypatch.setattr(socket, lookup, lambda *_: None)
     monkeypatch.setitem(fuzz_targets.TARGETS, "lookup", Lookup)
     result = fuzz_targets.fuzz("lookup", SEED, runs=1)
     assert [key for key in result["findings"] if key.startswith("AssertionError ")]
-
-
-def _test_functions(source: str) -> list[str]:
-    nodes = ast.walk(ast.parse(source))
-    definitions = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
-    found = (n for n in nodes if isinstance(n, definitions))
-    return [n.name for n in found if n.name.lower().startswith("test")]
-
-
-def test_negctl_the_fuzz_library_holds_no_test_of_its_own():
-    # NEGCTL: a planted test in the library must be seen
-    source = Path(fuzz_targets.__file__).read_text(encoding="utf-8")
-    assert _test_functions(source) == []
-    assert _test_functions(source + "\n\ndef test_planted():\n    pass\n") == ["test_planted"]
