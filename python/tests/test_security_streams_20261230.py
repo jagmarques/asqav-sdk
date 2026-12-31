@@ -354,9 +354,11 @@ def test_private_file_write_removes_partial_file_on_failure(monkeypatch, tmp_pat
 
 def test_private_file_write_on_windows_without_fchmod(monkeypatch, tmp_path: Path) -> None:
     target = tmp_path / "win.pem"
-    monkeypatch.setattr(os, "name", "nt")
-    monkeypatch.delattr(os, "fchmod", raising=False)
-    write_private_file(target, b"secret")
+    # Restore os.name before the call report renders its path, or pytest crashes
+    with monkeypatch.context() as m:
+        m.setattr(os, "name", "nt")
+        m.delattr(os, "fchmod", raising=False)
+        write_private_file(target, b"secret")
     assert target.read_bytes() == b"secret"
 
 
