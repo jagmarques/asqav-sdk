@@ -268,7 +268,8 @@ describe("credentials layer + onboarding CLI (TypeScript)", () => {
   });
 
   it("login --force overwrites", async () => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ agents: [] }));
+    // Each request needs its own response, a body is read once
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => jsonResponse({ agents: [] }));
     await runCli(["login", "--api-key", "sk_one"]);
     await runCli(["login", "--api-key", "sk_two", "--force"]);
     const saved = JSON.parse(fs.readFileSync(process.env.ASQAV_CREDENTIALS_PATH!, "utf-8"));

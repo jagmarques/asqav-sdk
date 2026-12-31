@@ -15,7 +15,7 @@ from .._detectors import DetectorBlockedError
 from . import _transport
 from ._agent import Agent
 from ._common import F, _parse_timestamp, logger
-from ._errors import ResultNotSignedError
+from ._errors import ResultNotSignedError, _wrong_shape, require_field, require_list, require_object
 
 
 def emergency_halt(org_id: str, reason: str = "emergency") -> dict:
@@ -95,6 +95,13 @@ def get_agent() -> Agent:
     return _global_agent
 
 
+def _listed_agent_text(row: Any, field: str) -> str:
+    value = require_field(row, field)
+    if not isinstance(value, str):
+        raise _wrong_shape(f"agent field '{field}' must be text")
+    return value
+
+
 def list_agents() -> list[Agent]:
     """Return every agent visible to the current API key.
 
@@ -103,13 +110,13 @@ def list_agents() -> list[Agent]:
     ``asqav.client._get('/agents')``.
     """
     data = _transport._get("/agents")
-    raw = data if isinstance(data, list) else data.get("agents", [])
+    raw = require_list(data if isinstance(data, list) else require_object(data).get("agents", []))
     out: list[Agent] = []
     for a in raw:
         out.append(
             Agent(
-                agent_id=a["agent_id"],
-                name=a["name"],
+                agent_id=_listed_agent_text(a, "agent_id"),
+                name=_listed_agent_text(a, "name"),
                 public_key=a.get("public_key", ""),
                 key_id=a.get("key_id", ""),
                 algorithm=a.get("algorithm", ""),

@@ -75,13 +75,27 @@ def _load_ed25519_pem(key_path: Path, serialization: Any, key_cls: Any) -> Any:
         raise
     with os.fdopen(fd, "rb") as fh:
         raw = fh.read()
-    loaded = serialization.load_pem_private_key(raw, password=None)
+    from cryptography.exceptions import UnsupportedAlgorithm
+
+    try:
+        loaded = serialization.load_pem_private_key(raw, password=None)
+    except UnsupportedAlgorithm as exc:
+        raise ValueError(f"local key at {key_path} is not Ed25519: {exc}") from exc
     if not isinstance(loaded, key_cls):
         raise ValueError(f"local key at {key_path} is not Ed25519")
     return loaded
 
 
-def _load_or_create_local_ed25519(queue_dir: Path, use_default_key: bool) -> Any:
+def _local_key_path(use_default_key: bool) -> Path | None:
+    override = os.environ.get("ASQAV_LOCAL_KEY_PATH")
+    if override:
+        return _validated_queue_dir(override)
+    return _validated_queue_dir(_DEFAULT_KEY_PATH) if use_default_key else None
+
+
+def _load_or_create_local_ed25519(
+    queue_dir: Path, use_default_key: bool, *, create: bool = True
+) -> Any:
     """Return an Ed25519PrivateKey, or None if cryptography is missing."""
     try:
         from cryptography.hazmat.primitives import serialization
@@ -89,12 +103,14 @@ def _load_or_create_local_ed25519(queue_dir: Path, use_default_key: bool) -> Any
     except ImportError:
         return None
 
-    env_key = os.environ.get("ASQAV_LOCAL_KEY_PATH")
-    key_path: Path | None = None
-    if env_key:
-        key_path = _validated_queue_dir(env_key)
-    elif use_default_key:
-        key_path = _validated_queue_dir(_DEFAULT_KEY_PATH)
+    key_path = _local_key_path(use_default_key)
+    if not create:
+        if key_path is None:
+            return None
+        try:
+            return _load_ed25519_pem(key_path, serialization, Ed25519PrivateKey)
+        except FileNotFoundError:
+            return None
 
     if key_path is None:
         key = _EPHEMERAL_KEYS.get(queue_dir)
@@ -135,6 +151,22 @@ def _load_or_create_local_ed25519(queue_dir: Path, use_default_key: bool) -> Any
     return key
 
 
+def _payload_hash(payload: dict[str, Any]) -> str:
+    from .verifier.oracle.canonical import asqav_jcs
+
+    return hashlib.sha256(asqav_jcs(payload)).hexdigest()
+
+
+def _public_key_material(priv: Any) -> tuple[bytes, str]:
+    from cryptography.hazmat.primitives import serialization
+
+    raw_pub = priv.public_key().public_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PublicFormat.Raw,
+    )
+    return raw_pub, base64.b64encode(raw_pub).decode("ascii")
+
+
 def _sign_local_receipt(
     agent_id: str,
     action_type: str,
@@ -144,15 +176,9 @@ def _sign_local_receipt(
     priv: Any,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Build an Ed25519 self-signed asqav-native receipt and matching JWKS."""
-    from cryptography.hazmat.primitives import serialization
-
     from .verifier.oracle.canonical import asqav_jcs
 
-    raw_pub = priv.public_key().public_bytes(
-        encoding=serialization.Encoding.Raw,
-        format=serialization.PublicFormat.Raw,
-    )
-    pub_b64 = base64.b64encode(raw_pub).decode("ascii")
+    raw_pub, pub_b64 = _public_key_material(priv)
     kid = f"local-ed25519-{hashlib.sha256(raw_pub).hexdigest()[:16]}"
 
     ctx_bytes = asqav_jcs(context)
@@ -223,14 +249,12 @@ class LocalQueue:
         os.chmod(self.queue_dir, 0o700)
 
     def _latest_receipt_hash(self, agent_id: str) -> str:
-        from .verifier.oracle.canonical import asqav_jcs
-
         for item in reversed(self.list_pending()):
             if item.get("agent_id") != agent_id:
                 continue
             rcpt = item.get("receipt")
             if isinstance(rcpt, dict) and isinstance(rcpt.get("payload"), dict):
-                return hashlib.sha256(asqav_jcs(rcpt["payload"])).hexdigest()
+                return _payload_hash(rcpt["payload"])
         return _FIRST_RECEIPT_SEED
 
         # Queue an action for later sync and self-sign offline when possible.

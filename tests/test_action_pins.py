@@ -1,20 +1,19 @@
 """Action pins: outside actions run by full commit hash, and CI checks that."""
 
 import contextlib
-from functools import cache
 import importlib.util
 import io
 import json
-from pathlib import Path
 import re
 import subprocess
 import tempfile
-from textwrap import indent
 import unittest
+from functools import cache
+from pathlib import Path
+from textwrap import indent
 from unittest import mock
 
 import yaml
-
 from test_codemap import _repo
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -227,6 +226,37 @@ jobs:
             f"- {{uses: a/b@{HASH}, uses: a/b@v4}} # v1.2.3",
         ):
             self.assertTrue(problems(workflow(text)), text)
+
+    def test_negctl_the_composite_word_is_read_in_any_case(self):
+        # NEGCTL: a loose action under another spelling of composite
+        for word in ("Composite", "COMPOSITE"):
+            text = composite("{uses: a/b@v4}").replace("composite", word)
+            self.assertEqual(len(problems(text)), 1, word)
+
+    def test_negctl_merged_job_named_uses_is_not_an_action(self):
+        jobs = "jobs:\n  <<:\n    uses:\n      runs-on: ubuntu-latest\n      steps:\n"
+        pinned = jobs + indent(GOOD, "  ")
+        self.assertEqual(problems(pinned), [])
+        loose = pinned.replace(HASH, "v4")
+        self.assertEqual(problems(loose), ["is not pinned to a full commit hash"])
+
+    def test_negctl_a_merge_key_does_not_hide_an_action(self):
+        step = f"- uses: 'a/b/c/d.yml@{HASH}' # v1.2.3"
+        self.assertEqual(
+            checker().scan(workflow(step)),
+            [(4, f"a/b/c/d.yml@{HASH}", None, ("a/b", HASH, "v1.2.3"))],
+        )
+
+        merged = workflow(f"- <<: {{uses: 'a/b/c/d.yml@{HASH}'}} # v1.2.3")
+        self.assertEqual(
+            checker().scan(merged),
+            [(4, f"a/b/c/d.yml@{HASH}", None, ("a/b", HASH, "v1.2.3"))],
+        )
+        # NEGCTL: a loose action brought in by a merge key
+        anchors = "x: &s {uses: a/b@v4}\ny: &l [*s]\n"
+        for steps in ("- <<: *s", "- <<: [*s]", "- {name: n, <<: *s}"):
+            text = anchors + workflow(steps)
+            self.assertEqual(len(problems(text)), 1, steps)
 
 
 class CommandTests(unittest.TestCase):

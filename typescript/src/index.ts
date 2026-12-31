@@ -24,6 +24,7 @@ import {
   validateContextSchema,
 } from "./schema.js";
 import { runDetectors } from "./detectors.js";
+import { globMatches } from "./ruleMatch.js";
 import { userAgentHeaders } from "./userAgent.js";
 import { deriveChainHash } from "./replay.js";
 import { resolveApiBase, resolveApiKey } from "./credentials.js";
@@ -422,6 +423,16 @@ function causeText(cause: unknown): string {
   return oneLine(typeof text === "string" ? text : String(cause));
 }
 
+/** Text of an error body member; an object may carry its own toString. */
+function memberText(value: unknown): string {
+  return value !== null && typeof value === "object" ? Object.prototype.toString.call(value) : String(value);
+}
+
+/** Field name of a validation entry; "?" when the location names none. */
+function locationName(loc: unknown): string {
+  return Array.isArray(loc) && loc.length > 0 ? memberText(loc[loc.length - 1]) : "?";
+}
+
 /** Server reason from a JSON error body: detail plus code. */
 function reasonFromBody(body: unknown): string {
   if (body === null || typeof body !== "object" || Array.isArray(body)) return "";
@@ -436,11 +447,12 @@ function reasonFromBody(body: unknown): string {
   if (Array.isArray(detail)) {
     detail = detail
       .filter((e): e is Record<string, unknown> => e !== null && typeof e === "object")
-      .map((e) => `${Array.isArray(e.loc) ? e.loc[e.loc.length - 1] : "?"}: ${e.msg ?? ""}`)
+      .map((e) => `${locationName(e.loc)}: ${memberText(e.msg ?? "")}`)
       .join("; ");
   }
-  let text = detail ? oneLine(String(detail)) : "";
-  if (code && !text.includes(String(code))) text = text ? `${text} (${code})` : String(code);
+  let text = detail ? oneLine(memberText(detail)) : "";
+  const codeText = code ? memberText(code) : "";
+  if (codeText && !text.includes(codeText)) text = text ? `${text} (${codeText})` : codeText;
   return text;
 }
 
@@ -474,20 +486,80 @@ export class AsqavResponseError extends AsqavError {
 /** Docs page anchoring missing-required-field response errors (rule 3.9). */
 export const RESPONSE_ERROR_DOCS_URL = SDK_CONSTANTS.RESPONSE_ERROR_DOCS_URL;
 
+function wrongShape(message: string): AsqavResponseError {
+  return new AsqavResponseError(message, RESPONSE_ERROR_DOCS_URL);
+}
+
+/** Return `value` if it is a JSON object, else throw a typed error. */
+function requireObject<T extends object>(value: T): T {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw wrongShape("response is not a JSON object");
+  }
+  return value;
+}
+
+/** Return `value` if it is a JSON array, else throw a typed error. */
+function requireList<T>(value: T[]): T[] {
+  if (!Array.isArray(value)) throw wrongShape("response is not a JSON array");
+  return value;
+}
+
+/** Return the boolean `obj[key]`, never read from truthiness. */
+function requireBoolean(obj: object, key: string): boolean {
+  const value = requireField(obj, key);
+  if (typeof value !== "boolean") throw wrongShape(`response field '${key}' is not a boolean`);
+  return value;
+}
+
+/** Return the boolean `obj[key]`, or undefined if it is absent or null. */
+function optionalBoolean(obj: object, key: string): boolean | undefined {
+  const value = (requireObject(obj) as Record<string, unknown>)[key];
+  return value === undefined || value === null ? undefined : requireBoolean(obj, key);
+}
+
+/** Parsed body of a success answer; throws a typed error if not JSON. */
+async function responseJson<T>(response: Response): Promise<T> {
+  try {
+    return (await response.json()) as T;
+  } catch {
+    throw wrongShape("response is not valid JSON");
+  }
+}
+
 /**
  * Return `obj[key]` or throw `AsqavResponseError` if the field is absent, so a
  * missing response field throws one typed error instead of reading `undefined`
  * at runtime
  */
 function requireField<T = unknown>(obj: object, key: string): T {
-  const rec = obj as Record<string, unknown>;
+  const rec = requireObject(obj) as Record<string, unknown>;
   if (!(key in rec) || rec[key] === undefined) {
-    throw new AsqavResponseError(
-      `response missing required field '${key}'`,
-      RESPONSE_ERROR_DOCS_URL,
-    );
+    throw wrongShape(`response missing required field '${key}'`);
   }
   return rec[key] as T;
+}
+
+function sessionString(data: object, key: string): string {
+  const value = requireField(data, key);
+  if (typeof value !== "string") throw wrongShape(`response field '${key}' is not a string`);
+  return value;
+}
+
+function sessionResponse(data: object, fallbackId?: string): SessionResponse {
+  const row = requireObject(data) as Record<string, unknown>;
+  const endedAt = row.ended_at;
+  if (endedAt !== undefined && endedAt !== null && typeof endedAt !== "string") {
+    throw wrongShape("response field 'ended_at' is not a string or null");
+  }
+  const sessionId = row.session_id === undefined && fallbackId !== undefined
+    ? fallbackId : sessionString(row, "session_id");
+  return {
+    sessionId: fallbackId ?? sessionId,
+    agentId: sessionString(row, "agent_id"),
+    status: sessionString(row, "status"),
+    startedAt: sessionString(row, "started_at"),
+    endedAt,
+  };
 }
 
 // === Public types ===
@@ -942,7 +1014,7 @@ export interface SessionResponse {
   agentId: string;
   status: string;
   startedAt: string;
-  endedAt?: string;
+  endedAt?: string | null;
 }
 
 /** Detailed sub-checks beside `verified`; `validationLabel` is the main
@@ -1247,6 +1319,7 @@ async function requestWithConnection<T>(
   method: string,
   path: string,
   body?: unknown,
+  emptyResponse?: T,
 ): Promise<T> {
   ensureInitialized(connection);
   if (!isAllowedServiceUrl(connection.baseUrl)) {
@@ -1308,14 +1381,10 @@ async function requestWithConnection<T>(
     }
 
     if (response.status === 204) {
-      return undefined as T;
+      return emptyResponse as T;
     }
 
-    try {
-      return (await response.json()) as T;
-    } catch {
-      return undefined as T;
-    }
+    return responseJson<T>(response);
   }
 
   throw new APIError(`Request failed after ${MAX_ATTEMPTS} attempts`, 0);
@@ -2083,6 +2152,15 @@ interface SignWireResponse {
   anchors?: AnchorEntry[];
 }
 
+function mapCoSignatures(entries: SignWireResponse["co_signatures"]): SignatureResponse["coSignatures"] {
+  if (entries === undefined || entries === null) return undefined;
+  return requireList(entries).map((s) => ({
+    agentId: requireField<string>(s, "agent_id"),
+    signature: requireField<string>(s, "signature"),
+    signedAt: requireField<string>(s, "signed_at"),
+  }));
+}
+
 /**
  * Shape the snake_case wire response into the camelCase
  * `SignatureResponse`. Prefers cloud-supplied `decision`, mapping from
@@ -2091,7 +2169,7 @@ interface SignWireResponse {
 function mapSignWireToResponse(data: SignWireResponse): SignatureResponse {
   // Some clouds nest these under `payload` instead of top level.
   // Read top level first, then fall back to the payload copy.
-  const payload = data.payload ?? {};
+  const payload = requireObject(data).payload ?? {};
   const fromPayload = (key: string): string | undefined => {
     const v = payload[key];
     return typeof v === "string" ? v : undefined;
@@ -2105,14 +2183,10 @@ function mapSignWireToResponse(data: SignWireResponse): SignatureResponse {
     algorithm: data.algorithm,
     chainHash: data.chain_hash ?? data.record_hash,
     requiredCoSigners: data.required_co_signers,
-    coSignatures: data.co_signatures?.map((s) => ({
-      agentId: s.agent_id,
-      signature: s.signature,
-      signedAt: s.signed_at,
-    })),
+    coSignatures: mapCoSignatures(data.co_signatures),
     countersignUrl: data.countersign_url,
-    userIntentVerified: data.user_intent_verified,
-    complianceMode: data.compliance_mode,
+    userIntentVerified: optionalBoolean(data, "user_intent_verified"),
+    complianceMode: optionalBoolean(data, "compliance_mode"),
     previousReceiptHash:
       data.previousReceiptHash ??
       data.previous_receipt_hash ??
@@ -2206,29 +2280,41 @@ const _DELETE_SQL_PREFIX = "data:delete:sql:";
 // side)
 const _DESTRUCTIVE_VERB_RE = /(?<![A-Za-z])(DELETE|DROP|TRUNCATE|ALTER|GRANT|REVOKE|REPLACE|COPY|UPSERT)(?![A-Za-z])/i;
 
-/**
- * Return match candidates for an action type, normalised (trim + lowercase) so
- * case variants cannot dodge the prefix check. A destructive SQL write also
- * yields a `data:delete:sql:` candidate
- */
+/** The action type, plus a `data:delete:sql:` form if destructive */
 function _actionCandidates(actionType: string): string[] {
-  const normalized = actionType.trim().toLowerCase();
-  if (!normalized.startsWith(_WRITE_SQL_PREFIX)) return [normalized];
-  const suffix = normalized.slice(_WRITE_SQL_PREFIX.length);
+  if (!actionType.startsWith(_WRITE_SQL_PREFIX)) return [actionType];
+  const suffix = actionType.slice(_WRITE_SQL_PREFIX.length);
   if (_DESTRUCTIVE_VERB_RE.test(suffix)) {
-    return [normalized, _DELETE_SQL_PREFIX + suffix];
+    return [actionType, _DELETE_SQL_PREFIX + suffix];
   }
-  return [normalized];
+  return [actionType];
 }
 
-// Case-insensitive end to end: pattern and candidates are both lowercased.
+// Compared as given, like the API, and again trimmed and lowercased
 function _matchesPattern(pattern: string, actionType: string): boolean {
-  const normPattern = pattern.trim().toLowerCase();
-  const prefix = normPattern.replace(/\*+$/, "");
-  for (const candidate of _actionCandidates(actionType)) {
-    if (normPattern === "*" || candidate.startsWith(prefix)) return true;
+  const folded = pattern.trim().toLowerCase();
+  return (
+    _actionCandidates(actionType).some((c) => globMatches(pattern, c)) ||
+    _actionCandidates(actionType.trim().toLowerCase()).some((c) => globMatches(folded, c))
+  );
+}
+
+/** Names of active policies that block; a malformed row throws. */
+function blockingPolicies(policies: object[], actionType: string): unknown[] {
+  const names: unknown[] = [];
+  for (const row of policies) {
+    const active = requireBoolean(row, "is_active");
+    const pattern = requireField(row, "action_pattern");
+    const action = requireField(row, "action");
+    if (typeof pattern !== "string" || !pattern.trim()
+      || typeof action !== "string" || !SDK_CONSTANTS.POLICY_ACTIONS.includes(action)) {
+      throw wrongShape("policy without a usable action_pattern or action");
+    }
+    if (active && SDK_CONSTANTS.BLOCK_POLICY_ACTIONS.includes(action) && _matchesPattern(pattern, actionType)) {
+      names.push((row as { name?: unknown }).name ?? "unknown");
+    }
   }
-  return false;
+  return names;
 }
 
 // === Agent ===
@@ -2488,30 +2574,19 @@ export class Agent {
       algorithm: data.algorithm,
       chainHash: data.chain_hash ?? data.record_hash,
       requiredCoSigners: data.required_co_signers,
-      coSignatures: data.co_signatures?.map((s) => ({
-        agentId: s.agent_id,
-        signature: s.signature,
-        signedAt: s.signed_at,
-      })),
+      coSignatures: mapCoSignatures(data.co_signatures),
       countersignUrl: data.countersign_url,
-      userIntentVerified: data.user_intent_verified,
+      userIntentVerified: optionalBoolean(data, "user_intent_verified"),
     };
   }
 
   async startSession(): Promise<SessionResponse> {
-    const data = await requestWithConnection<{
-      session_id: string;
-      agent_id: string;
-      status: string;
-      started_at: string;
-    }>(this.#connection, "POST", "/sessions/", { agent_id: this.agentId });
-    this.sessionId = data.session_id;
-    return {
-      sessionId: data.session_id,
-      agentId: data.agent_id,
-      status: data.status,
-      startedAt: data.started_at,
-    };
+    const data = await requestWithConnection<object>(
+      this.#connection, "POST", "/sessions/", { agent_id: this.agentId },
+    );
+    const session = sessionResponse(data);
+    this.sessionId = session.sessionId;
+    return session;
   }
 
   async endSession(options: { status?: string } = {}): Promise<SessionResponse> {
@@ -2519,22 +2594,13 @@ export class Agent {
       throw new AsqavError("No active session");
     }
     const sessionId = this.sessionId;
-    const data = await requestWithConnection<{
-      agent_id: string;
-      status: string;
-      started_at: string;
-      ended_at?: string;
-    }>(this.#connection, "PATCH", `/sessions/${pathSegment(sessionId)}`, {
+    const data = await requestWithConnection<object>(
+      this.#connection, "PATCH", `/sessions/${pathSegment(sessionId)}`, {
       status: options.status ?? "completed",
     });
+    const session = sessionResponse(data, sessionId);
     this.sessionId = null;
-    return {
-      sessionId,
-      agentId: data.agent_id,
-      status: data.status,
-      startedAt: data.started_at,
-      endedAt: data.ended_at,
-    };
+    return session;
   }
 
   async revoke(options: { reason?: string } = {}): Promise<void> {
@@ -2566,14 +2632,18 @@ export class Agent {
         checksComplete = false;
         reasons.push("status check failed (unexpected response) - could not verify");
       } else {
-        if (status.revoked) {
+        if (status.revoked === true) {
           agentActive = false;
           reasons.push("agent is revoked");
         }
-        if (status.suspended) {
+        if (status.suspended === true) {
           agentActive = false;
           const suffix = status.suspended_reason ? ` (${status.suspended_reason})` : "";
           reasons.push(`agent is suspended${suffix}`);
+        }
+        if (typeof status.revoked !== "boolean" || typeof status.suspended !== "boolean") {
+          checksComplete = false;
+          reasons.push("status check failed (revoked or suspended is not a boolean) - could not verify");
         }
       }
     } catch (err) {
@@ -2583,26 +2653,16 @@ export class Agent {
     }
 
     try {
-      const policies = await requestWithConnection<Array<{
-        is_active?: boolean;
-        action_pattern?: string;
-        action?: string;
-        name?: string;
-      }>>(this.#connection, "GET", "/policies");
+      const policies = await requestWithConnection<object[]>(this.#connection, "GET", "/policies");
       if (!Array.isArray(policies)) {
         // A non-list response is anomalous, so fail closed instead of
         // silently clearing on an empty iteration.
         checksComplete = false;
         reasons.push("policy check failed (unexpected response) - could not verify");
       } else {
-        for (const p of policies) {
-          if (!p.is_active) continue;
-          const pattern = p.action_pattern ?? "";
-          const matches = _matchesPattern(pattern, actionType);
-          if (matches && (p.action === "block" || p.action === "block_and_alert")) {
-            policyAllowed = false;
-            reasons.push(`blocked by policy: ${p.name ?? "unknown"}`);
-          }
+        for (const name of blockingPolicies(policies, actionType)) {
+          policyAllowed = false;
+          reasons.push(`blocked by policy: ${name}`);
         }
       }
     } catch (err) {
@@ -2658,8 +2718,8 @@ const PASS_LABELS = new Set(["valid_commitment_not_rederivable"]);
 export function _signatureValid(r: { verified: boolean; verificationDetail?: AnchorFields }): boolean {
   if (r.verified === true) return true;
   const d = r.verificationDetail;
-  if (PASS_LABELS.has(d?.validationLabel ?? "")) return true;
-  return Boolean(d?.signatureValid) && ANCHOR_WAIT_LABELS.has(d?.validationLabel ?? "");
+  const label = d?.validationLabel ?? "";
+  return d?.signatureValid === true && (PASS_LABELS.has(label) || ANCHOR_WAIT_LABELS.has(label));
 }
 
 /** @internal - anchor state: confirmed, invalid, pending, none, unknown. */
@@ -2668,7 +2728,8 @@ export function _anchorState(d?: AnchorFields): string {
   const statuses: unknown[] = [d.anchorStatusOts, d.anchorStatusRfc3161];
   if (statuses.includes("invalid") || d.validationLabel === "anchor_invalid") return "invalid";
   if (d.anchorValidOts === true || d.anchorValidRfc3161 === true) return "confirmed";
-  if (statuses.some(Boolean) || (d.validationLabel ?? "").startsWith("anchor_pending")) return "pending";
+  const label: unknown = d.validationLabel;
+  if (statuses.some(Boolean) || (typeof label === "string" && label.startsWith("anchor_pending"))) return "pending";
   return "none";
 }
 
@@ -2735,34 +2796,34 @@ export async function verifySignature(signatureId: string): Promise<Verification
     signature: data.signature,
     algorithm: requireField<string>(data, "algorithm"),
     signedAt: requireField<string>(data, "signed_at"),
-    verified: requireField<boolean>(data, "verified"),
+    verified: requireBoolean(data, "verified"),
     verificationUrl: data.verification_url,
     verificationDetail: data.verification_detail
       ? {
-          signerKeyMatch: data.verification_detail.signer_key_match,
-          signatureValid: data.verification_detail.signature_valid,
-          algorithmMatch: data.verification_detail.algorithm_match,
-          agentActive: data.verification_detail.agent_active,
+          signerKeyMatch: requireBoolean(data.verification_detail, "signer_key_match"),
+          signatureValid: requireBoolean(data.verification_detail, "signature_valid"),
+          algorithmMatch: requireBoolean(data.verification_detail, "algorithm_match"),
+          agentActive: requireBoolean(data.verification_detail, "agent_active"),
           validationLabel: data.verification_detail.validation_label,
           signedAtSkewSeconds: data.verification_detail.signed_at_skew_seconds,
-          chainValid: data.verification_detail.chain_valid,
-          anchorValidOts: data.verification_detail.anchor_valid_ots,
-          anchorValidRfc3161: data.verification_detail.anchor_valid_rfc3161,
+          chainValid: optionalBoolean(data.verification_detail, "chain_valid"),
+          anchorValidOts: optionalBoolean(data.verification_detail, "anchor_valid_ots"),
+          anchorValidRfc3161: optionalBoolean(data.verification_detail, "anchor_valid_rfc3161"),
           anchorStatusOts: data.verification_detail.anchor_status_ots,
           anchorStatusRfc3161: data.verification_detail.anchor_status_rfc3161,
           missingFields: data.verification_detail.missing_fields,
-          policyDigestResolved: data.verification_detail.policy_digest_resolved,
-          duplicateEmissionCandidate: data.verification_detail.duplicate_emission_candidate,
+          policyDigestResolved: optionalBoolean(data.verification_detail, "policy_digest_resolved"),
+          duplicateEmissionCandidate: optionalBoolean(data.verification_detail, "duplicate_emission_candidate"),
           regimesSatisfied: data.verification_detail.regimes_satisfied,
         }
       : undefined,
     executionEvidence: data.execution_evidence
       ? {
-          present: data.execution_evidence.present,
+          present: requireBoolean(data.execution_evidence, "present"),
           label: data.execution_evidence.label,
           resultDigest: data.execution_evidence.result_digest,
-          resultBound: data.execution_evidence.result_bound,
-          noneByDesign: data.execution_evidence.none_by_design,
+          resultBound: optionalBoolean(data.execution_evidence, "result_bound"),
+          noneByDesign: optionalBoolean(data.execution_evidence, "none_by_design"),
         }
       : undefined,
     type: data.type,
@@ -2819,9 +2880,10 @@ export async function verify(signatureId: string): Promise<{
   }
   if (response.status === 404) throw new APIError("Signature not found", 404);
   if (response.status >= 400) {
-    throw new APIError(_errorMessage(response.status, await response.text()), response.status);
+    const text = await response.text().catch((err: unknown) => "error body could not be read: " + String(err));
+    throw new APIError(_errorMessage(response.status, text), response.status);
   }
-  const data = (await response.json()) as {
+  const data = await responseJson<{
     signature_id: string;
     agent_id: string;
     agent_name?: string;
@@ -2837,14 +2899,14 @@ export async function verify(signatureId: string): Promise<{
       anchor_status_ots?: "valid" | "pending" | "invalid";
       anchor_status_rfc3161?: "valid" | "pending" | "invalid";
     };
-  };
-  const vd = data.verification_detail;
+  }>(response);
+  const vd = requireObject(data).verification_detail;
   const detail = vd
     ? {
-        signatureValid: vd.signature_valid,
+        signatureValid: optionalBoolean(vd, "signature_valid"),
         validationLabel: vd.validation_label,
-        anchorValidOts: vd.anchor_valid_ots,
-        anchorValidRfc3161: vd.anchor_valid_rfc3161,
+        anchorValidOts: optionalBoolean(vd, "anchor_valid_ots"),
+        anchorValidRfc3161: optionalBoolean(vd, "anchor_valid_rfc3161"),
         anchorStatusOts: vd.anchor_status_ots,
         anchorStatusRfc3161: vd.anchor_status_rfc3161,
       }
@@ -2854,7 +2916,7 @@ export async function verify(signatureId: string): Promise<{
     payload !== null && typeof payload === "object" && !Array.isArray(payload)
       ? deriveChainHash(payload as Record<string, unknown>)
       : null;
-  const verified = requireField<boolean>(data, "verified");
+  const verified = requireBoolean(data, "verified");
   return {
     verified,
     signatureValid: _signatureValid({ verified, verificationDetail: detail }),
@@ -2951,11 +3013,11 @@ export async function listRejectedAttempts(
   }>("GET", path);
 
   return {
-    total: data.total,
-    limit: data.limit,
-    offset: data.offset,
-    items: data.items.map((r) => ({
-      id: r.id,
+    total: requireField<number>(data, "total"),
+    limit: requireField<number>(data, "limit"),
+    offset: requireField<number>(data, "offset"),
+    items: requireList(requireField<typeof data.items>(data, "items")).map((r) => ({
+      id: requireField<number>(r, "id"),
       createdAt: r.created_at,
       organizationId: r.organization_id,
       agentId: r.agent_id,
@@ -2983,23 +3045,8 @@ export async function listSessions(
 
   const query = params.toString();
   const path = query ? `/sessions/?${query}` : "/sessions/";
-  const data = await request<
-    Array<{
-      session_id: string;
-      agent_id: string;
-      status: string;
-      started_at: string;
-      ended_at?: string;
-    }>
-  >("GET", path);
-
-  return (data ?? []).map((s) => ({
-    sessionId: s.session_id,
-    agentId: s.agent_id,
-    status: s.status,
-    startedAt: s.started_at,
-    endedAt: s.ended_at,
-  }));
+  const data = await requestWithConnection<object[]>(config, "GET", path, undefined, []);
+  return requireList(data).map((row) => sessionResponse(row));
 }
 
 export async function exportAuditJson(
@@ -3038,7 +3085,7 @@ export async function fetchJwks(url: string = DEFAULT_JWKS_URL): Promise<Record<
     throw new AsqavError(`fetchJwks: refusing redirect from ${url} (HTTP ${res.status})`);
   }
   if (!res.ok) throw new Error(`fetchJwks: HTTP ${res.status} from ${url}`);
-  return res.json() as Promise<Record<string, unknown>>;
+  return requireObject(await responseJson<Record<string, unknown>>(res));
 }
 
 import { ADAPTERS as _ADAPTERS, verify as _oracleVerify } from "./verifier/index.js";

@@ -233,7 +233,7 @@ def _did_doc_with(*methods: dict, assertion_refs: list | None = None) -> dict:
     return {
         "id": "did:web:example.com",
         "verificationMethod": list(methods),
-        "assertionMethod": assertion_refs or [],
+        "assertionMethod": assertion_refs or [vm["id"] for vm in methods],
     }
 
 

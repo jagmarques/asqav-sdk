@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import constants from "../../python/src/asqav/sdk_constants.json";
 import { Agent, _resetForTests, init } from "../src/index.js";
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -34,7 +35,7 @@ describe("Agent.preflight", () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(jsonResponse({ revoked: false, suspended: false }))
       .mockResolvedValueOnce(jsonResponse([
-        { is_active: true, action_pattern: "data:*", action: "log", name: "audit" },
+        { is_active: true, action_pattern: "data:*", action: "alert", name: "audit" },
       ]));
 
     const r = await makeAgent().preflight("data:read");
@@ -44,6 +45,56 @@ describe("Agent.preflight", () => {
     expect(r.policyAllowed).toBe(true);
     expect(r.explanation).toMatch(/Allowed/);
     expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+
+  async function checkPolicy(action: unknown, active: unknown = true, pattern = "*") {
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse({ revoked: false, suspended: false }))
+      .mockResolvedValueOnce(jsonResponse([
+        { is_active: active, action_pattern: pattern, action, name: "test" },
+      ]));
+    return makeAgent().preflight("data:read");
+  }
+
+  it("uses the shared policy lists for validation and blocking", async () => {
+    constants.POLICY_ACTIONS.push("synthetic_action");
+    constants.BLOCK_POLICY_ACTIONS.push("synthetic_action");
+    try {
+      const result = await checkPolicy("synthetic_action");
+      expect(result.checksComplete).toBe(true);
+      expect(result.policyAllowed).toBe(false);
+    } finally {
+      constants.POLICY_ACTIONS.pop();
+      constants.BLOCK_POLICY_ACTIONS.pop();
+    }
+  });
+
+  it("applies every declared policy action", async () => {
+    expect(constants.POLICY_ACTIONS.length).toBeGreaterThan(0);
+    for (const action of constants.POLICY_ACTIONS) {
+      const result = await checkPolicy(action);
+      expect(result.checksComplete).toBe(true);
+      expect(result.policyAllowed).toBe(!constants.BLOCK_POLICY_ACTIONS.includes(action));
+      expect(result.cleared).toBe(result.policyAllowed);
+    }
+  });
+
+  it("NEGCTL rejects unknown actions even on inactive policies", async () => {
+    for (const active of [true, false]) {
+      const result = await checkPolicy("unknown", active);
+      expect(result.checksComplete).toBe(false);
+      expect(result.cleared).toBe(false);
+      expect(result.explanation).toContain("policy check failed");
+    }
+  });
+
+  it("NEGCTL rejects malformed policy fields", async () => {
+    for (const [action, active, pattern] of [["alert", 1, "*"], ["alert", true, " "], [[], true, "*"]] as const) {
+      const result = await checkPolicy(action, active, pattern);
+      expect(result.checksComplete).toBe(false);
+      expect(result.cleared).toBe(false);
+      expect(result.explanation).toContain("policy check failed");
+    }
   });
 
   it("blocks when agent is revoked", async () => {

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Check tracked action pins and optionally verify their release tags."""
+"""Run check_action_pins.py [--tags] [root]. Use --tags to verify release tags.
+Exit 1 for pin or YAML errors, 2 for no files or Git or I/O errors"""
 
 import argparse
 from pathlib import Path
@@ -51,6 +52,12 @@ def uses_entries(document):
             return
         seen.add(marker)
         for key, value in node.value:
+            # A merge key can bring in a step or its uses
+            if key.tag == "tag:yaml.org,2002:merge":
+                many = isinstance(value, SequenceNode)
+                for merged in value.value if many else [value]:
+                    yield from entries(merged, name)
+                continue
             if name is None or isinstance(key, ScalarNode) and key.value == name:
                 yield key, value
 
@@ -65,7 +72,8 @@ def uses_entries(document):
             yield from entries(job, "uses")
             yield from steps(job)
     for _, runs in entries(document, "runs"):
-        if any(isinstance(v, ScalarNode) and v.value == "composite"
+        # The runner reads this word in any letter case
+        if any(isinstance(v, ScalarNode) and v.value.lower() == "composite"
                for _, v in entries(runs, "using")):
             yield from steps(runs)
 
