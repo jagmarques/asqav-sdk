@@ -30,6 +30,7 @@ jobs:
               - 'README.md'
               - 'conformance/**'
               - 'contracts/**'
+              - 'verifier/artifact_probe/**'
               # The shared case tables gate both verifiers, so editing one must run
               # the jobs that consume it or the gate could be weakened unseen.
               - 'verifier/cross-language-cases.json'
@@ -85,6 +86,7 @@ jobs:
               - 'verifier/regen_fingerprint_vectors.py'
               - 'verifier/regen_conformance_vectors.py'
               - 'conformance/**'
+              - 'contracts/**'
               - 'verifier/docs/**'
               - '.github/workflows/ci.yml'
             actions:
@@ -121,6 +123,7 @@ jobs:
       - run: pip install -e "./python[all,dev]" pytest ruff
       - run: ruff check python/src
       - run: pytest python/tests -v --tb=short --continue-on-collection-errors
+      - run: pytest tests/test_ci_filter_covers_contracts.py -v --tb=short
 
   python-framework-extras:
     needs: changes
