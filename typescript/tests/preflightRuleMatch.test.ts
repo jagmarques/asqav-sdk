@@ -38,7 +38,7 @@ async function preflight(rule: string, action: string) {
 describe("preflight policy rule match", () => {
   beforeEach(() => {
     _resetForTests();
-    init({ apiKey: "sk_test", baseUrl: "http://stub.invalid/api/v1" });
+    init({ apiKey: "sk_test", baseUrl: "https://stub.invalid/api/v1" });
   });
 
   afterEach(() => {

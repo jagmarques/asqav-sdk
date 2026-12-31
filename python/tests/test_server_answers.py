@@ -40,7 +40,7 @@ VERIFIED = {
     "algorithm": "ml-dsa-65",
     "signed_at": 1.0,
     "verified": True,
-    "verification_url": "http://stub.invalid/verify/sig_1",
+    "verification_url": "https://stub.invalid/verify/sig_1",
     "verification_detail": DETAIL,
     "execution_evidence": {"present": False, "label": "none"},
 }
@@ -68,10 +68,10 @@ class Server:
 def server(monkeypatch: pytest.MonkeyPatch) -> Server:
     server = Server()
     transport = httpx.MockTransport(server)
-    client = httpx.Client(transport=transport, base_url="http://stub.invalid")
+    client = httpx.Client(transport=transport, base_url="https://stub.invalid")
     real_async = httpx.AsyncClient
     monkeypatch.setattr(_transport, "_api_key", "stub")
-    monkeypatch.setattr(_transport, "_api_base", "http://stub.invalid")
+    monkeypatch.setattr(_transport, "_api_base", "https://stub.invalid")
     monkeypatch.setattr(_transport, "_client", client)
     monkeypatch.setattr(httpx, "get", lambda url, **_: client.get(url))
     monkeypatch.setattr(
@@ -307,7 +307,7 @@ SIGNED = {
     "signature_id": "sig_1",
     "action_id": "act_1",
     "timestamp": 1.0,
-    "verification_url": "http://stub.invalid/verify/sig_1",
+    "verification_url": "https://stub.invalid/verify/sig_1",
 }
 YES_NO_CALLS: dict[str, tuple[Callable[[], Any], Any, Callable[[Any], Any]]] = {
     "approval": (CALLS["approve_action"], APPROVAL, lambda b: b),

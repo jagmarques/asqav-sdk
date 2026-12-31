@@ -3100,7 +3100,7 @@
       }
     },
     {
-      "name": "profiled binding with negative-zero terms fails",
+      "name": "profiled binding with a non-string profile version skips",
       "payload": {
         "issuer_id": "issuer",
         "counterparty_binding": {
@@ -3108,11 +3108,7 @@
           "scope": "envelope_minus_anchors",
           "expect_ack_from": "ack-key",
           "envelope_hash": "yPbSdOVGwzzsNGZmIArWY/PviQOyWU/BDxSra4TvK94=",
-          "profile_version": "0.1",
-          "terms": {
-            "rate": -0.0
-          },
-          "terms_digest": "wFTYqz30+QyyD/F1J+/wA3KTCWb8uK2kdilms/D3EZA="
+          "profile_version": 7
         }
       },
       "originating_envelope": {
@@ -3139,10 +3135,10 @@
       },
       "acknowledging_kid": "ack-key",
       "expect": {
-        "result": "FAIL",
-        "note_contains": "terms are not canonically encodable",
-        "valid": false,
-        "failure_class": "invalid"
+        "result": "SKIPPED",
+        "note_contains": "profile_unsupported: the signed profile version is unsupported",
+        "valid": null,
+        "failure_class": "unverifiable"
       }
     }
   ],
