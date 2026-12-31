@@ -12,6 +12,10 @@ Both language halves version together; tags are independent (`py-v*`, `ts-v*`).
   also a `ValueError`.
 - **`strict=True` for `sign`, `secure` and `secure_async` (Python).** When the function has run but
   its result cannot be signed, the caller gets a `ResultNotSignedError` that holds the result.
+- **`asqav wrap --local --out FILE.json -- COMMAND` (Python).** Signs the tool calls of a
+  newline-delimited stdio MCP server into a local hash chain before they are passed on.
+  `asqav verify FILE.json --strict` checks the chain offline. The limits are in the Python
+  README and in `--help`.
 
 ### Changed
 
@@ -77,6 +81,24 @@ Both language halves version together; tags are independent (`py-v*`, `ts-v*`).
   signature, issuer and key status checks must pass and the key binding check must not fail. An
   altered receipt, or one signed with another issuer's key or a revoked key, could make the genuine
   receipt look like a replay. The note says when a nonce is not recorded.
+
+- **Malformed API answers raise the SDK's own errors.** The Python and TypeScript clients refuse an
+  answer that is not the documented JSON shape with a typed error, where they used to fail with
+  a language error or hand back unusable values.
+- **Only an exact boolean counts as yes or no.** Both clients refuse a verdict, approval, active or
+  revoked field that is text, a number or missing. `preflight` no longer clears an action when a
+  policy row is cut or names an unknown action; it reports `checks_complete` false.
+- **`digest_match` is true only for an exact `true`.** Both clients took other values, such as the
+  text `"false"`, as agreement between the client digest and the server digest.
+- **`preflight` reads policy rules as whole-text globs.** Both clients compared only the start of a
+  rule, so `*` at the start or in the middle, `?` and `[..]` had no effect. They now match like the
+  API, still ignore case, and a rule without glob metacharacters matches only the equal action.
+- **Agent listings no longer read an unknown answer as no agents.** In both command lines
+  `agents list` and `whoami` print an error and exit 1 for an answer without a list of agents.
+- **The other Python list commands do the same.** `policies list`, `webhooks list`,
+  `webhooks events`, `keys list`, `compliance templates`, `compliance reports` and
+  `observability metrics` print an error and exit 1 for an answer that holds no list.
+  A local signing key of an unknown curve gives a plain error in place of a traceback.
 
 ## [0.10.15] - 2026-12-09
 

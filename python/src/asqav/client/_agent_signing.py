@@ -9,6 +9,7 @@ from ..phases import sign_with_phases as _sign_with_phases
 from . import _transport
 from ._agent_sign import _signature_response
 from ._common import _hash_value
+from ._errors import require_list, require_object
 from ._models import SignatureResponse
 from ._sign_body import _build_sign_body
 
@@ -84,7 +85,7 @@ class _AgentSigning:
         )
 
         results: list[SignatureResponse | None] = []
-        for sig in data.get("signatures", []):
+        for sig in require_list(require_object(data).get("signatures", [])):
             if sig is None:
                 results.append(None)
             else:

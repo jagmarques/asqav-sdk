@@ -3,13 +3,20 @@
 from __future__ import annotations
 
 import hashlib
-import json as _json
 from typing import Any
 
 from .._useragent import USER_AGENT
 from . import _transport
 from ._common import _parse_timestamp
-from ._errors import APIError, _connection_error, _error_message, require_field
+from ._errors import (
+    APIError,
+    _connection_error,
+    _error_message,
+    optional_bool,
+    require_bool,
+    require_field,
+    require_object,
+)
 from ._models import (
     BitcoinAnchorStatus,
     ExecutionEvidence,
@@ -34,8 +41,6 @@ def _fetch_verification(url: str) -> dict[str, Any]:
     import urllib.error
     import urllib.request
 
-    from .. import strict_json
-
     try:
         req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
         with urllib.request.urlopen(req, timeout=30) as response:
@@ -46,11 +51,7 @@ def _fetch_verification(url: str) -> dict[str, Any]:
         raise APIError(_error_message(e.code, _transport._http_error_text(e)), e.code) from e
     except (urllib.error.URLError, OSError) as e:
         raise _connection_error(url, e) from e
-    try:
-        result: dict[str, Any] = strict_json.loads(raw.decode("utf-8"))
-    except (_json.JSONDecodeError, UnicodeDecodeError) as exc:
-        raise _transport._non_json_error(exc) from exc
-    return result
+    return _transport._strict_json_text(raw)
 
 
 def verify_signature(signature_id: str) -> VerificationResponse:
@@ -72,26 +73,26 @@ def verify_signature(signature_id: str) -> VerificationResponse:
     """
     url = _transport._join_url(_transport._api_base, f"/verify/{signature_id}")
 
-    data = _fetch_verification(url)
+    data = require_object(_fetch_verification(url))
 
     detail_raw = data.get("verification_detail")
     detail = (
         VerificationDetail(
-            signer_key_match=detail_raw["signer_key_match"],
-            signature_valid=detail_raw["signature_valid"],
-            algorithm_match=detail_raw["algorithm_match"],
-            agent_active=detail_raw["agent_active"],
-            validation_label=detail_raw["validation_label"],
+            signer_key_match=require_bool(detail_raw, "signer_key_match"),
+            signature_valid=require_bool(detail_raw, "signature_valid"),
+            algorithm_match=require_bool(detail_raw, "algorithm_match"),
+            agent_active=require_bool(detail_raw, "agent_active"),
+            validation_label=require_field(detail_raw, "validation_label"),
             signed_at_skew_seconds=detail_raw.get("signed_at_skew_seconds"),
-            chain_valid=detail_raw.get("chain_valid"),
-            anchor_valid_ots=detail_raw.get("anchor_valid_ots"),
-            anchor_valid_rfc3161=detail_raw.get("anchor_valid_rfc3161"),
+            chain_valid=optional_bool(detail_raw, "chain_valid"),
+            anchor_valid_ots=optional_bool(detail_raw, "anchor_valid_ots"),
+            anchor_valid_rfc3161=optional_bool(detail_raw, "anchor_valid_rfc3161"),
             anchor_status_ots=detail_raw.get("anchor_status_ots"),
             anchor_status_rfc3161=detail_raw.get("anchor_status_rfc3161"),
             anchor_independent_rfc3161=detail_raw.get("anchor_independent_rfc3161"),
             missing_fields=detail_raw.get("missing_fields"),
-            policy_digest_resolved=detail_raw.get("policy_digest_resolved"),
-            duplicate_emission_candidate=detail_raw.get("duplicate_emission_candidate"),
+            policy_digest_resolved=optional_bool(detail_raw, "policy_digest_resolved"),
+            duplicate_emission_candidate=optional_bool(detail_raw, "duplicate_emission_candidate"),
             regimes_satisfied=list(detail_raw.get("regimes_satisfied") or []),
         )
         if isinstance(detail_raw, dict)
@@ -100,11 +101,11 @@ def verify_signature(signature_id: str) -> VerificationResponse:
     evidence_raw = data.get("execution_evidence")
     execution_evidence = (
         ExecutionEvidence(
-            present=evidence_raw["present"],
-            label=evidence_raw["label"],
+            present=require_bool(evidence_raw, "present"),
+            label=require_field(evidence_raw, "label"),
             result_digest=evidence_raw.get("result_digest"),
-            result_bound=evidence_raw.get("result_bound", False),
-            none_by_design=evidence_raw.get("none_by_design", False),
+            result_bound=optional_bool(evidence_raw, "result_bound") is True,
+            none_by_design=optional_bool(evidence_raw, "none_by_design") is True,
         )
         if isinstance(evidence_raw, dict)
         else None
@@ -129,7 +130,7 @@ def verify_signature(signature_id: str) -> VerificationResponse:
         signature=require_field(data, "signature"),
         algorithm=require_field(data, "algorithm"),
         signed_at=_parse_timestamp(require_field(data, "signed_at")),
-        verified=require_field(data, "verified"),
+        verified=require_bool(data, "verified"),
         verification_url=require_field(data, "verification_url"),
         verification_detail=detail,
         execution_evidence=execution_evidence,
@@ -158,9 +159,9 @@ def _signature_valid(resp: Any) -> bool:
     detail = getattr(resp, "verification_detail", None)
     if not isinstance(detail, VerificationDetail):
         return False
-    if detail.validation_label in _PASS_LABELS:
-        return True
-    return bool(detail.signature_valid) and detail.validation_label in _ANCHOR_WAIT_LABELS
+    return detail.signature_valid is True and (
+        detail.validation_label in _PASS_LABELS or detail.validation_label in _ANCHOR_WAIT_LABELS
+    )
 
 
 #: Anchor status strings that mean an external timestamp proof confirmed.

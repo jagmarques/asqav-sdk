@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
+from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
@@ -26,6 +27,42 @@ assert CapturedOutcome  # imported for the public surface
 @pytest.fixture(autouse=True)
 def _reset() -> None:
     _reset_state_for_tests()
+
+
+@contextmanager
+def _restored_state():
+    # The installed plugin reads this state right after the test body
+    try:
+        yield _get_state_for_tests()
+    finally:
+        _reset_state_for_tests()
+
+
+@pytest.mark.parametrize(("leak", "restore"), [(False, False), (True, False), (True, True)])
+def test_NEGCTL_plugin_state_guard(leak: bool, restore: bool) -> None:
+    from . import conftest
+
+    @_restored_state()
+    def enable() -> None:
+        _get_state_for_tests().enabled = True
+
+    with _restored_state() as state:
+        assert not state.enabled
+        assert hasattr(conftest, "pytest_runtest_call")
+        guard = conftest.pytest_runtest_call(None)
+        next(guard)
+        if restore:
+            enable()
+            assert not _get_state_for_tests().enabled
+        else:
+            state.enabled = leak
+        if leak and not restore:
+            with pytest.raises(AssertionError, match="left the asqav pytest plugin enabled"):
+                next(guard)
+        else:
+            with pytest.raises(StopIteration):
+                next(guard)
+        assert not _get_state_for_tests().enabled
 
 
 def _config(**opts) -> MagicMock:  # type: ignore[no-untyped-def]
@@ -53,6 +90,7 @@ def test_disabled_by_default() -> None:
     # --asqav with an API key initializes the agent and enables the plugin.
 @patch("asqav.Agent.create")
 @patch("asqav.init")
+@_restored_state()
 def test_configure_enables_plugin(mock_init: MagicMock, mock_create: MagicMock) -> None:
     mock_create.return_value = MagicMock(agent_id="agt_test")
     with patch.dict(os.environ, {"ASQAV_API_KEY": "sk_test"}, clear=False):
@@ -82,6 +120,7 @@ def test_configure_without_api_key_raises() -> None:
 
 
     # Only the 'call' phase produces a TestResult; setup/teardown are ignored.
+@_restored_state()
 def test_makereport_captures_call_phase() -> None:
     state = _get_state_for_tests()
     state.enabled = True
@@ -106,6 +145,7 @@ def test_makereport_captures_call_phase() -> None:
     assert len(state.signatures) == 1
 
 
+@_restored_state()
 def test_makereport_binds_outcome_digest() -> None:
     """test:result sign mints a wire result_digest over the outcome (787)."""
     from asqav.client import Agent
@@ -152,6 +192,7 @@ def test_makereport_binds_outcome_digest() -> None:
 
 
     # Setup and teardown phases are ignored.
+@_restored_state()
 def test_makereport_skips_non_call_phases() -> None:
     state = _get_state_for_tests()
     state.enabled = True
@@ -191,6 +232,7 @@ def test_makereport_disabled_does_nothing() -> None:
 
 
     # If sign() raises, report.sections records the error and nothing bubbles.
+@_restored_state()
 def test_sign_failure_does_not_mask_test() -> None:
     state = _get_state_for_tests()
     state.enabled = True
@@ -218,6 +260,7 @@ def test_sign_failure_does_not_mask_test() -> None:
 
     # At end of run, a ComplianceBundle is exported to the configured path.
 @patch("asqav.compliance.export_bundle")
+@_restored_state()
 def test_sessionfinish_writes_bundle(mock_export: MagicMock, tmp_path) -> None:
     mock_bundle = MagicMock(receipt_count=2, merkle_root="root123")
     mock_export.return_value = mock_bundle
@@ -235,6 +278,7 @@ def test_sessionfinish_writes_bundle(mock_export: MagicMock, tmp_path) -> None:
 
 
     # Empty signature list is a no-op so the runner does not write garbage.
+@_restored_state()
 def test_sessionfinish_noop_when_no_signatures() -> None:
     state = _get_state_for_tests()
     state.enabled = True

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from . import _transport
+from ._errors import require_bool, require_field, require_list
 from ._models import (
     GroupKeypairResponse,
     GroupSignResponse,
@@ -86,12 +87,12 @@ def update_signing_group(
     # Parse API response into a SigningGroupResponse.
 def _parse_signing_group(data: dict[str, Any]) -> SigningGroupResponse:
     return SigningGroupResponse(
-        id=data["id"],
-        agent_id=data["agent_id"],
-        min_approvals=data["min_approvals"],
-        total_shares=data["total_shares"],
-        is_active=data["is_active"],
-        created_at=data["created_at"],
+        id=require_field(data, "id"),
+        agent_id=require_field(data, "agent_id"),
+        min_approvals=require_field(data, "min_approvals"),
+        total_shares=require_field(data, "total_shares"),
+        is_active=require_bool(data, "is_active"),
+        created_at=require_field(data, "created_at"),
         updated_at=data.get("updated_at"),
     )
 
@@ -128,12 +129,12 @@ def add_entity(
         },
     )
     return SigningEntityResponse(
-        id=data["id"],
-        config_id=data["config_id"],
-        entity_class=data["entity_class"],
-        label=data["label"],
-        is_active=data["is_active"],
-        created_at=data["created_at"],
+        id=require_field(data, "id"),
+        config_id=require_field(data, "config_id"),
+        entity_class=require_field(data, "entity_class"),
+        label=require_field(data, "label"),
+        is_active=require_bool(data, "is_active"),
+        created_at=require_field(data, "created_at"),
     )
 
 
@@ -149,14 +150,14 @@ def list_entities(config_id: str) -> list[SigningEntityResponse]:
     data = _transport._get(f"/signing-groups/configs/{config_id}/entities")
     return [
         SigningEntityResponse(
-            id=e["id"],
-            config_id=e["config_id"],
-            entity_class=e["entity_class"],
-            label=e["label"],
-            is_active=e["is_active"],
-            created_at=e["created_at"],
+            id=require_field(e, "id"),
+            config_id=require_field(e, "config_id"),
+            entity_class=require_field(e, "entity_class"),
+            label=require_field(e, "label"),
+            is_active=require_bool(e, "is_active"),
+            created_at=require_field(e, "created_at"),
         )
-        for e in data
+        for e in require_list(data)
     ]
 
 
@@ -235,10 +236,10 @@ def group_sign(
         },
     )
     return GroupSignResponse(
-        signature_hex=data["signature_hex"],
-        message_hex=data["message_hex"],
-        keypair_id=data["keypair_id"],
-        verified=data["verified"],
+        signature_hex=require_field(data, "signature_hex"),
+        message_hex=require_field(data, "message_hex"),
+        keypair_id=require_field(data, "keypair_id"),
+        verified=require_bool(data, "verified"),
         audit_record_id=data.get("audit_record_id"),
     )
 
@@ -257,9 +258,9 @@ def refresh_keypair(keypair_id: str) -> KeyRefreshResponse:
     """
     data = _transport._post(f"/signing-groups/keypairs/{keypair_id}/refresh", {})
     return KeyRefreshResponse(
-        keypair_id=data["keypair_id"],
-        refreshed_at=data["refreshed_at"],
-        delegations_invalidated=data["delegations_invalidated"],
+        keypair_id=require_field(data, "keypair_id"),
+        refreshed_at=require_field(data, "refreshed_at"),
+        delegations_invalidated=require_field(data, "delegations_invalidated"),
     )
 
 
@@ -288,20 +289,20 @@ def recover_share(
         },
     )
     return ShareRecoveryResponse(
-        keypair_id=data["keypair_id"],
-        recovered_entity_id=data["recovered_entity_id"],
-        recovered_at=data["recovered_at"],
+        keypair_id=require_field(data, "keypair_id"),
+        recovered_entity_id=require_field(data, "recovered_entity_id"),
+        recovered_at=require_field(data, "recovered_at"),
     )
 
 
     # Parse API response into a GroupKeypairResponse.
 def _parse_group_keypair(data: dict[str, Any]) -> GroupKeypairResponse:
     return GroupKeypairResponse(
-        id=data["id"],
-        config_id=data["config_id"],
-        public_key_hex=data["public_key_hex"],
-        min_approvals=data["min_approvals"],
-        total_shares=data["total_shares"],
-        created_at=data["created_at"],
+        id=require_field(data, "id"),
+        config_id=require_field(data, "config_id"),
+        public_key_hex=require_field(data, "public_key_hex"),
+        min_approvals=require_field(data, "min_approvals"),
+        total_shares=require_field(data, "total_shares"),
+        created_at=require_field(data, "created_at"),
         status=data.get("status", "active"),
     )

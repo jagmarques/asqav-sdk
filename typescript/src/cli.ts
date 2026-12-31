@@ -175,16 +175,25 @@ function printVerifyText(r: Awaited<ReturnType<typeof verifySignature>>): void {
   for (const line of NOT_PROVEN) process.stdout.write(`  ${line}\n`);
 }
 
+type AgentRow = { name?: string; agent_id?: string; algorithm?: string };
+
+/** Rows of an agents answer; any other shape is an error, not no agents. */
+function agentRows(data: unknown): AgentRow[] {
+  const rows = Array.isArray(data) ? data : (data as { agents?: unknown } | null | undefined)?.agents;
+  if (!Array.isArray(rows)) die("Error: response holds no list of agents");
+  return rows;
+}
+
 async function cmdAgentsList(): Promise<void> {
   ensureApiKey();
   try {
     const data = await request<unknown>("GET", "/agents");
-    const list = Array.isArray(data) ? data : (data as { agents?: unknown[] })?.agents ?? [];
-    if (!Array.isArray(list) || list.length === 0) {
+    const list = agentRows(data);
+    if (list.length === 0) {
       process.stdout.write("No agents found.\n");
       return;
     }
-    for (const a of list as Array<{ name?: string; agent_id?: string; algorithm?: string }>) {
+    for (const a of list) {
       process.stdout.write(`  ${a.name ?? "unknown"} (${a.agent_id ?? "unknown"}) [${a.algorithm ?? "unknown"}]\n`);
     }
   } catch (err) {
@@ -720,7 +729,7 @@ async function cmdAuditPackVerify(args: string[]): Promise<void> {
       regimes_summary?: Record<string, number>;
       per_receipt?: Array<{ record_id?: string; signature_valid?: boolean }>;
     }>("POST", "/audit-pack/verify", { bundle });
-    const sigValid = Boolean(report.bundle_signature_valid);
+    const sigValid = report.bundle_signature_valid === true;
     if (output === "json") {
       process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
     } else {
@@ -735,7 +744,7 @@ async function cmdAuditPackVerify(args: string[]): Promise<void> {
           `regimes:        ${regimeKeys.map((k) => `${k}=${regimes[k]}`).join(", ")}\n`,
         );
       }
-      const bad = (report.per_receipt ?? []).filter((r) => r.signature_valid === false);
+      const bad = (report.per_receipt ?? []).filter((r) => r.signature_valid !== true);
       if (bad.length > 0) {
         process.stdout.write(`failed receipts: ${bad.length}\n`);
         for (const r of bad.slice(0, 10)) {
@@ -1213,7 +1222,7 @@ async function whoamiImpl(explicitKey?: string): Promise<void> {
     die(`Key rejected by API: ${(err as Error).message}`);
   }
 
-  const list = Array.isArray(data) ? data : ((data as { agents?: unknown[] })?.agents ?? []);
+  const list = agentRows(data);
   process.stdout.write(`Key valid. ${list.length} agent(s) accessible.\n`);
 }
 

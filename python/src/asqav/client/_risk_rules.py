@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from . import _transport
+from ._errors import require_field, require_list
 from ._models import RiskRuleResponse
 
 # --- Risk Rules ---
@@ -67,7 +68,7 @@ def list_risk_rules() -> list[RiskRuleResponse]:
         List of RiskRuleResponse.
     """
     data = _transport._get("/risk-rules")
-    return [_parse_risk_rule(r) for r in data]
+    return [_parse_risk_rule(r) for r in require_list(data)]
 
 
 def get_risk_rule(rule_id: str) -> RiskRuleResponse:
@@ -116,12 +117,12 @@ def delete_risk_rule(rule_id: str) -> dict[str, Any]:
     # Parse API response into RiskRuleResponse.
 def _parse_risk_rule(data: dict[str, Any]) -> RiskRuleResponse:
     return RiskRuleResponse(
-        id=data["id"],
-        name=data["name"],
-        action_pattern=data["action_pattern"],
-        risk_level=data["risk_level"],
+        id=require_field(data, "id"),
+        name=require_field(data, "name"),
+        action_pattern=require_field(data, "action_pattern"),
+        risk_level=require_field(data, "risk_level"),
         approval_override=data.get("approval_override"),
-        priority=data["priority"],
+        priority=require_field(data, "priority"),
         entity_weights=data.get("entity_weights"),
         time_schedule=data.get("time_schedule"),
         created_at=data.get("created_at", ""),

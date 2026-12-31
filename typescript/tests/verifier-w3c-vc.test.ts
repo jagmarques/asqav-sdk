@@ -123,7 +123,7 @@ describe("offline DID-document resolution (the did:web path)", () => {
   const keyB = new Uint8Array(32).fill(2);
 
   function docWith(...methods: Array<Record<string, unknown>>): Record<string, unknown> {
-    return { id: DID, verificationMethod: methods, assertionMethod: [] };
+    return { id: DID, verificationMethod: methods, assertionMethod: methods.map((vm) => vm.id) };
   }
 
   it("resolves a fragment-matched publicKeyMultibase Multikey", () => {

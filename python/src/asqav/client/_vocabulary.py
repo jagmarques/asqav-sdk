@@ -136,13 +136,15 @@ DECISION_MAP: dict[str, str] = {
 }
 
 
-def _map_policy_decision_to_decision(policy_decision: str | None) -> str:
+def _map_policy_decision_to_decision(policy_decision: Any) -> str:
     """Translate internal `policy_decision` to spec-shape `decision`.
 
     Used when emitting compliance receipts. Falls back to "deny" so a
     misconfigured caller never publishes an out-of-vocabulary token.
     """
-    return DECISION_MAP.get((policy_decision or "").lower(), "deny")
+    if not isinstance(policy_decision, str):
+        return "deny"
+    return DECISION_MAP.get(policy_decision.lower(), "deny")
 
     # Read a string ``key`` from the sign response ``payload``, else None.
 

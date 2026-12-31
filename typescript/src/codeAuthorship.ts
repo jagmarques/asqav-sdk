@@ -115,7 +115,7 @@ export function parseCodeAuthorshipResponse(
     kid: asString(data.kid),
     jwksUrl: asString(data.jwks_url),
     serverDigest: asString(data.server_digest),
-    digestMatch: Boolean(data.digest_match),
+    digestMatch: data.digest_match === true,
     subjectDigest,
     captureLayer: asString(predicate.capture_layer),
     assetClass: asString(predicate.asset_class),
