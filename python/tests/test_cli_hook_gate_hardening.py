@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import json
 import time
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -360,9 +361,9 @@ def test_the_jwks_fetch_stops_at_the_page_cap(monkeypatch) -> None:
         offset = int(request.full_url.split("offset=")[-1]) if "offset=" in request.full_url else 0
         return _Resp(offset)
 
-    import urllib.request
-
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(
+        "asqav._http._NO_REDIRECT_OPENER", SimpleNamespace(open=fake_urlopen)
+    )
     cli_hook._fetch_jwks(30.0)
     assert len(pages) == cli_hook._JWKS_PAGE_CAP, f"issued {len(pages)} requests"
 
@@ -385,9 +386,9 @@ def test_the_jwks_fetch_gives_up_when_its_total_budget_is_spent(monkeypatch) -> 
         time.sleep(0.15)
         return _Resp()
 
-    import urllib.request
-
-    monkeypatch.setattr(urllib.request, "urlopen", slow_urlopen)
+    monkeypatch.setattr(
+        "asqav._http._NO_REDIRECT_OPENER", SimpleNamespace(open=slow_urlopen)
+    )
     started = time.monotonic()
     with pytest.raises(cli_hook.HookDeadlineExceeded):
         cli_hook._fetch_jwks(0.3)

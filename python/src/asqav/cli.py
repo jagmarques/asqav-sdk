@@ -3,9 +3,9 @@ Every command wraps a public Python API; run ``asqav --help`` for the list."""
 
 from __future__ import annotations
 
+import re
 import sys
 from typing import Any
-from urllib.parse import quote as _url_quote
 
 try:
     import typer
@@ -62,7 +62,23 @@ app.add_typer(hook_app, name="hook")
 
 
 def _seg(value: object) -> str:
-    return _url_quote(str(value), safe="")
+    from asqav.client._transport import _segment
+
+    try:
+        return _segment(value)
+    except ValueError as exc:
+        print(f"Error: {exc}")
+        raise typer.Exit(code=1) from exc
+
+
+def _local_queue() -> Any:
+    from asqav.local import LocalQueue
+
+    try:
+        return LocalQueue()
+    except PermissionError as exc:
+        print(f"Error: {exc}")
+        raise typer.Exit(code=1) from exc
 
 
 def _require_secure(url: str) -> None:
@@ -776,14 +792,7 @@ def _rows(data: Any) -> list[Any]:
 @agents_app.command("list")
 def agents_list() -> None:
     # List all agents for your organization.
-    api_key = resolve_api_key()
-    if not api_key:
-        print("Error: API key required. Run `asqav login` or set ASQAV_API_KEY.")
-        raise typer.Exit(code=1)
-
-    import asqav
-
-    asqav.init(api_key=api_key)
+    _init_sdk()
 
     from asqav.client._transport import _get
 
@@ -808,14 +817,9 @@ def agents_list() -> None:
 @agents_app.command("create")
 def agents_create(name: str = typer.Argument(help="Name for the new agent.")) -> None:
     # Create a new agent.
-    api_key = resolve_api_key()
-    if not api_key:
-        print("Error: API key required. Run `asqav login` or set ASQAV_API_KEY.")
-        raise typer.Exit(code=1)
+    _init_sdk()
 
     import asqav
-
-    asqav.init(api_key=api_key)
 
     try:
         agent = asqav.Agent.create(name)
@@ -1070,7 +1074,11 @@ def _init_sdk() -> None:
     if not api_key:
         print("Error: API key required. Run `asqav login` or set ASQAV_API_KEY.")
         raise typer.Exit(code=1)
-    asqav.init(api_key=api_key)
+    try:
+        asqav.init(api_key=api_key)
+    except ValueError as exc:
+        print(f"Error: {exc}")
+        raise typer.Exit(code=1) from exc
 
 
 @app.command()
@@ -1078,9 +1086,7 @@ def sync() -> None:
     # Sync local queue to the Asqav API.
     _init_sdk()
 
-    from asqav.local import LocalQueue
-
-    queue = LocalQueue()
+    queue = _local_queue()
     pending = queue.count()
 
     if pending == 0:
@@ -1113,9 +1119,7 @@ def sync() -> None:
 @queue_app.command("list")
 def queue_list() -> None:
     # List pending items in the local queue.
-    from asqav.local import LocalQueue
-
-    queue = LocalQueue()
+    queue = _local_queue()
     items = queue.list_pending()
 
     if not items:
@@ -1133,9 +1137,7 @@ def queue_list() -> None:
 @queue_app.command("count")
 def queue_count() -> None:
     # Show number of pending items in the local queue.
-    from asqav.local import LocalQueue
-
-    queue = LocalQueue()
+    queue = _local_queue()
     n = queue.count()
     print(f"{n} pending items.")
 
@@ -1584,8 +1586,8 @@ def doctor() -> None:
     if api_key:
         import asqav
 
-        asqav.init(api_key=api_key)
         try:
+            asqav.init(api_key=api_key)
             from asqav.client import health_check
 
             health_check()
@@ -1650,18 +1652,24 @@ def doctor() -> None:
     from asqav import client as _client_mod
 
     edge_url = _client_mod._transport._join_url(_client_mod._transport._api_base, "/health")
-    _require_secure(edge_url)
-    edge_req = urllib.request.Request(
-        edge_url, headers={"User-Agent": USER_AGENT}, method="GET"
-    )
     try:
-        from asqav._http import open_no_redirect
+        from asqav._http import open_no_redirect, require_secure_url
 
+        require_secure_url(edge_url)
+        edge_req = urllib.request.Request(
+            edge_url, headers={"User-Agent": USER_AGENT}, method="GET"
+        )
         open_no_redirect(edge_req, timeout=10)
         typer.echo(
             typer.style("PASS", fg=typer.colors.GREEN, bold=True)
             + "  API edge accepts this client (sign path reachable)"
         )
+    except ValueError as exc:
+        typer.echo(
+            typer.style("FAIL", fg=typer.colors.RED, bold=True)
+            + f"  API edge probe refused: {exc}"
+        )
+        all_ok = False
     except urllib.error.HTTPError as exc:
         if exc.code == 403:
             typer.echo(
@@ -1707,9 +1715,7 @@ def queue_clear(
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation."),
 ) -> None:
     # Clear all pending items from the local queue.
-    from asqav.local import LocalQueue
-
-    queue = LocalQueue()
+    queue = _local_queue()
     n = queue.count()
 
     if n == 0:
@@ -2155,13 +2161,12 @@ def audit_pack_policy(
     from asqav.client._transport import _get
 
     if not digest.startswith("sha256:"):
-        if len(digest) == 64 and all(c in "0123456789abcdefABCDEF" for c in digest):
-            digest = "sha256:" + digest.lower()
-        else:
-            print(
-                "Error: digest must be `sha256:<64-hex>` or a bare 64-hex string."
-            )
-            raise typer.Exit(code=1)
+        digest = "sha256:" + digest.lower()
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+        print(
+            "Error: digest must be `sha256:<64-hex>` or a bare 64-hex string."
+        )
+        raise typer.Exit(code=1)
 
     try:
         data = _get(f"/audit-pack/policy/{digest}")
@@ -2814,18 +2819,17 @@ def migrate_run(
 
     # `_post` cannot inject headers, so use urllib with X-Maintenance-Key.
     from asqav import init as _init
+    from asqav.client._transport import _join_url
 
     api_key = resolve_api_key()
     if not api_key:
         print("Error: API key required. Run `asqav login` or set ASQAV_API_KEY.")
         raise typer.Exit(code=1)
-    _init(api_key=api_key)
-
-    from asqav.client._transport import _join_url
 
     base = resolve_api_base()
     url = _join_url(base, f"/maintenance/run-migration-{migration}")
     _require_secure(url)
+    _init(api_key=api_key)
 
     import urllib.error
     import urllib.request

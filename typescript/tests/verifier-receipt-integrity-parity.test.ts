@@ -8,7 +8,9 @@ import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import {
   checkCounterpartyBinding,
   checkPayloadDigest,
+  counterpartyEnvelopeHash,
 } from "../src/verifier/vrShim.js";
+import { BINDING_SCOPE, PROFILE_VERSION } from "../src/counterparty.js";
 import { asqavJcs } from "../src/verifier/canonical.js";
 import { verify } from "../src/verifier/core.js";
 import { ADAPTERS } from "../src/verifier/index.js";
@@ -130,7 +132,7 @@ describe("receipt-internal integrity parity", () => {
   });
 
   it("never lets a fabricated counterparty binding read as corroborated", () => {
-    const forged = { scope: "envelope_minus_anchors", receipt_ref: "sig_NEVER_EXISTED", envelope_hash: Buffer.alloc(32).toString("base64") };
+    const forged = { scope: BINDING_SCOPE, receipt_ref: "sig_NEVER_EXISTED", envelope_hash: Buffer.alloc(32).toString("base64") };
     const axis = verify(receipt({ counterparty_binding: forged }), ADAPTERS, jwks()).axes.find(
       (a) => a.axis === "counterparty",
     )!;
@@ -210,19 +212,13 @@ describe("receipt-internal integrity parity", () => {
     expect(axis.result, axis.note).toBe("PASS");
   });
 
-  function counterpartyOriginatorHash(originator: Record<string, unknown>): string {
-    return createHash("sha256")
-      .update(Buffer.from(asqavJcs({ payload: originator.payload, signature: originator.signature })))
-      .digest("base64");
-  }
-
   it("rejects a genuinely signed receipt with tampered counterparty terms", () => {
     const originator = receipt();
     const binding = {
-      scope: "envelope_minus_anchors",
+      scope: BINDING_SCOPE,
       receipt_ref: "sig_origin",
-      envelope_hash: counterpartyOriginatorHash(originator),
-      profile_version: "0.1",
+      envelope_hash: counterpartyEnvelopeHash(originator),
+      profile_version: PROFILE_VERSION,
       terms: { fee: "0.50" },
       terms_digest: Buffer.alloc(32).toString("base64"),
     };
@@ -242,9 +238,9 @@ describe("receipt-internal integrity parity", () => {
   it("does not verify a genuinely signed receipt with an unsupported profile version", () => {
     const originator = receipt();
     const binding = {
-      scope: "envelope_minus_anchors",
+      scope: BINDING_SCOPE,
       receipt_ref: "sig_origin",
-      envelope_hash: counterpartyOriginatorHash(originator),
+      envelope_hash: counterpartyEnvelopeHash(originator),
       profile_version: "9.9",
     };
     const { doc, provider } = genuinelySigned(

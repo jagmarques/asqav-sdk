@@ -13,6 +13,7 @@ import os
 import re
 import sys
 import urllib.request
+from types import SimpleNamespace
 from unittest.mock import patch
 
 # Ensure src is importable
@@ -50,7 +51,7 @@ def test_urllib_request_sends_user_agent() -> None:
     with (
         patch.object(client._transport, "_api_key", "sk_test"),
         patch.object(client._transport, "_api_base", "https://api.example.test/api/v1/"),
-        patch.object(urllib.request, "urlopen", fake_urlopen),
+        patch("asqav._http._NO_REDIRECT_OPENER", SimpleNamespace(open=fake_urlopen)),
     ):
         client._transport._urllib_request("GET", "health")
 

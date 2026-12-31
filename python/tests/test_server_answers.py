@@ -225,15 +225,18 @@ def test_urllib_route_maps_malformed_answers(
     monkeypatch: pytest.MonkeyPatch, server: Server
 ) -> None:
     import io
-    import urllib.request
 
     monkeypatch.setattr(_transport, "_HTTPX_AVAILABLE", False)
     for body in (b"\xff", b"<html>", DEEP.encode()):
-        monkeypatch.setattr(urllib.request, "urlopen", lambda *_, **__: io.BytesIO(body))
+        monkeypatch.setattr(
+            "asqav._http._NO_REDIRECT_OPENER",
+            SimpleNamespace(open=lambda *_, **__: io.BytesIO(body)),
+        )
         assert isinstance(outcome(CALLS["verify_signature"]), asqav.AsqavResponseError)
         assert isinstance(outcome(CALLS["get_agent"]), asqav.AsqavResponseError)
     monkeypatch.setattr(
-        urllib.request, "urlopen", lambda *_, **__: io.BytesIO(json.dumps(VERIFIED).encode())
+        "asqav._http._NO_REDIRECT_OPENER",
+        SimpleNamespace(open=lambda *_, **__: io.BytesIO(json.dumps(VERIFIED).encode())),
     )
     assert _verify.verify("sig_1")["verified"] is True
 

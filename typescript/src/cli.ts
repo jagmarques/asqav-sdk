@@ -35,7 +35,7 @@ import {
   saveCredentials,
 } from "./credentials.js";
 import { SDK_VERSION, userAgentHeaders } from "./userAgent.js";
-import { isAllowedServiceUrl, isSameOrigin, pathSegment } from "./httpSafety.js";
+import { pathSegment, RedirectRefusedError, safeFetch, UnsafeUrlError } from "./httpSafety.js";
 import { SELF_CONSISTENT_LABEL, verifyAuditPackOffline, type PackReport } from "./auditPackOffline.js";
 import { parseJsonStrict } from "./verifier/canonical.js";
 
@@ -767,11 +767,10 @@ async function cmdAuditPackPolicy(args: string[]): Promise<void> {
   let [digest] = positional(args);
   if (!digest) die("Usage: asqav audit-pack policy <sha256:hex>");
   if (!digest.startsWith("sha256:")) {
-    if (/^[0-9a-fA-F]{64}$/.test(digest)) {
-      digest = `sha256:${digest.toLowerCase()}`;
-    } else {
-      die("Error: digest must be sha256:<64-hex> or a bare 64-hex string.");
-    }
+    digest = `sha256:${digest.toLowerCase()}`;
+  }
+  if (!/^sha256:[0-9a-f]{64}$/.test(digest)) {
+    die("Error: digest must be sha256:<64-hex> or a bare 64-hex string.");
   }
   const output = parseFlag(args, "output") ?? "json";
   ensureApiKey();
@@ -860,13 +859,10 @@ async function sessionRequest(
     );
   }
   const baseUrl = resolveApiBase();
-  if (!isAllowedServiceUrl(baseUrl)) {
-    die(`Error: API base URL must use https (http allowed only for loopback): ${baseUrl}`);
-  }
   const url = `${baseUrl.replace(/\/+$/, "")}${path}`;
   let response: Response;
   try {
-    response = await fetch(url, {
+    response = await safeFetch(url, {
       method,
       headers: {
         Authorization: `Bearer ${token}`,
@@ -874,16 +870,12 @@ async function sessionRequest(
         ...userAgentHeaders(),
       },
       body: JSON.stringify(body),
-      redirect: "error",
     });
   } catch (err) {
+    if (err instanceof UnsafeUrlError || err instanceof RedirectRefusedError) {
+      die(`Error: ${err.message}`);
+    }
     die(`Network error: ${(err as Error).message}`);
-  }
-  if (!isSameOrigin(url, response.url)) {
-    die(`Error: refusing response redirected away from ${url}`);
-  }
-  if (response.status >= 300 && response.status < 400) {
-    die(`Error: refusing redirect from ${url} (HTTP ${response.status})`);
   }
   const text = await response.text();
   if (response.status >= 400) {
@@ -954,15 +946,21 @@ async function cmdKeysGenerate(args: string[]): Promise<void> {
       // Write the PKCS#8 DER bytes (base64-decoded) so the file is the
       // raw key material the cloud signing path expects.
       const handle = await fs.open(out, "wx", 0o600);
+      let wrote = false;
       try {
         await handle.chmod(0o600);
-        const mode = (await handle.stat()).mode & 0o777;
-        if (mode !== 0o600) {
-          throw new Error(`refusing ${out}: file mode is not 0600`);
+        // Windows stat never reports 0600; the exclusive open still holds
+        if (process.platform !== "win32") {
+          const mode = (await handle.stat()).mode & 0o777;
+          if (mode !== 0o600) {
+            throw new Error(`refusing ${out}: file mode is not 0600`);
+          }
         }
         await handle.writeFile(Buffer.from(kp.privateKeyPkcs8B64, "base64"));
+        wrote = true;
       } finally {
         await handle.close();
+        if (!wrote) await fs.unlink(out);
       }
       process.stdout.write(`Private key (PKCS#8 DER) written to ${out} (mode 0600).\n`);
     }
@@ -1052,12 +1050,9 @@ async function cmdMigrateRun(args: string[]): Promise<void> {
     die("Error: API key required. Run `asqav login` or set ASQAV_API_KEY.");
   }
   const baseUrl = resolveApiBase();
-  if (!isAllowedServiceUrl(baseUrl)) {
-    die(`Error: API base URL must use https (http allowed only for loopback): ${baseUrl}`);
-  }
   const url = `${baseUrl.replace(/\/+$/, "")}/maintenance/run-migration-${migration}`;
   try {
-    const response = await fetch(url, {
+    const response = await safeFetch(url, {
       method: "POST",
       headers: {
         "X-API-Key": apiKey,
@@ -1066,14 +1061,7 @@ async function cmdMigrateRun(args: string[]): Promise<void> {
         ...userAgentHeaders(),
       },
       body: "{}",
-      redirect: "error",
     });
-    if (!isSameOrigin(url, response.url)) {
-      die(`Error: refusing response redirected away from ${url}`);
-    }
-    if (response.status >= 300 && response.status < 400) {
-      die(`Error: refusing redirect from ${url} (HTTP ${response.status})`);
-    }
     const text = await response.text();
     if (response.status >= 400) {
       die(`HTTP ${response.status} from /maintenance/run-migration-${migration}: ${text}`);
@@ -1085,6 +1073,9 @@ async function cmdMigrateRun(args: string[]): Promise<void> {
       process.stdout.write(`${text}\n`);
     }
   } catch (err) {
+    if (err instanceof UnsafeUrlError || err instanceof RedirectRefusedError) {
+      die(`Error: ${err.message}`);
+    }
     die(`Network error: ${(err as Error).message}`);
   }
 }

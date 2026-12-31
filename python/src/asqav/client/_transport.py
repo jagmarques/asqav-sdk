@@ -13,7 +13,6 @@ from typing import Any
 from urllib.parse import quote as _quote
 
 from .._http import (
-    ensure_no_redirect_opener,
     open_no_redirect,
     require_secure_url,
 )
@@ -107,10 +106,11 @@ def _join_url(base: str, path: str) -> str:
 
 def _segment(value: object) -> str:
     """Percent-encode one path identifier so a slash cannot add a route."""
-    return _quote(str(value), safe="")
-
-
-ensure_no_redirect_opener()
+    text = str(value)
+    # Dot segments survive quote() and urllib collapses them into other routes
+    if text in {"", ".", ".."}:
+        raise ValueError(f"refusing path identifier {text!r}: not a valid id")
+    return _quote(text, safe="")
 
 
 _client: Any = None

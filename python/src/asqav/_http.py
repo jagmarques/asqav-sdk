@@ -16,12 +16,12 @@ def is_loopback_host(hostname: str | None) -> bool:
     return hostname.strip("[]").lower() in _LOOPBACK_HOSTS
 
 
-def require_secure_url(url: str, *, allow_loopback: bool = True) -> None:
+def require_secure_url(url: str) -> None:
     """Refuse plaintext HTTP unless the host is loopback."""
     parts = urlsplit(url)
     if parts.scheme == "https":
         return
-    if allow_loopback and parts.scheme == "http" and is_loopback_host(parts.hostname):
+    if parts.scheme == "http" and is_loopback_host(parts.hostname):
         return
     raise ValueError(
         f"refusing insecure URL {url!r}: https is required"
@@ -53,25 +53,17 @@ class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
         raise RedirectRefused(f"{req.full_url}: refusing redirect to {newurl}")
 
 
-_opener_installed = False
-
-
-def ensure_no_redirect_opener() -> None:
-    """Install a urllib opener that raises instead of following redirects."""
-    global _opener_installed
-    if not _opener_installed:
-        opener = urllib.request.build_opener(NoRedirectHandler)
-        urllib.request.install_opener(opener)
-        _opener_installed = True
+# Private opener: never installed process-wide, so host urlopen stays untouched
+# and a later install_opener cannot make SDK calls follow redirects
+_NO_REDIRECT_OPENER = urllib.request.build_opener(NoRedirectHandler)
 
 
 def open_no_redirect(
     request: urllib.request.Request, *, timeout: float | None = None
 ) -> bytes:
     """Read one response, refusing redirects and any cross-origin final URL."""
-    ensure_no_redirect_opener()
     url = request.full_url
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    with _NO_REDIRECT_OPENER.open(request, timeout=timeout) as response:
         status = getattr(response, "status", None)
         if isinstance(status, int) and 300 <= status < 400:
             raise RedirectRefused(f"{url}: refusing redirect response ({status})")

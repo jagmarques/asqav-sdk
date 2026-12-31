@@ -28,7 +28,7 @@ import { globMatches } from "./ruleMatch.js";
 import { userAgentHeaders } from "./userAgent.js";
 import { deriveChainHash } from "./replay.js";
 import { resolveApiBase, resolveApiKey } from "./credentials.js";
-import { isAllowedServiceUrl, isSameOrigin, pathSegment } from "./httpSafety.js";
+import { isAllowedServiceUrl, pathSegment, RedirectRefusedError, safeFetch, UnsafeUrlError } from "./httpSafety.js";
 
 export { SDK_VERSION, USER_AGENT, userAgentHeaders } from "./userAgent.js";
 
@@ -1340,25 +1340,22 @@ async function requestWithConnection<T>(
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     let response: Response;
     try {
-      response = await fetch(url, {
+      response = await safeFetch(url, {
         method,
         headers,
         body: body !== undefined ? JSON.stringify(body) : undefined,
-        redirect: "error",
       });
     } catch (err) {
+      if (err instanceof UnsafeUrlError) {
+        throw new AsqavError(`API base URL must use https:// (http:// is allowed only for loopback hosts): ${connection.baseUrl}`);
+      }
+      if (err instanceof RedirectRefusedError) throw new AsqavError(err.message);
       lastError = err instanceof Error ? err : new Error(String(err));
       if (attempt < MAX_ATTEMPTS) {
         await sleep(2 ** (attempt - 1) * 250);
         continue;
       }
       throw new AsqavConnectionError(url, lastError);
-    }
-    if (!isSameOrigin(url, response.url)) {
-      throw new AsqavError(`Refusing response redirected away from ${url}`);
-    }
-    if (response.status >= 300 && response.status < 400) {
-      throw new AsqavError(`Refusing redirect from ${url} (HTTP ${response.status})`);
     }
 
     if (response.status === 401) {
@@ -2865,18 +2862,14 @@ export async function verify(signatureId: string): Promise<{
   const url = `${config.baseUrl.replace(/\/+$/, "")}/verify/${pathSegment(signatureId)}`;
   let response: Response;
   try {
-    response = await fetch(url, {
+    response = await safeFetch(url, {
       headers: { Accept: "application/json", ...userAgentHeaders() },
-      redirect: "error",
     });
   } catch (err) {
+    if (err instanceof UnsafeUrlError || err instanceof RedirectRefusedError) {
+      throw new AsqavError(err.message);
+    }
     throw new AsqavConnectionError(url, err);
-  }
-  if (!isSameOrigin(url, response.url)) {
-    throw new AsqavError(`Refusing response redirected away from ${url}`);
-  }
-  if (response.status >= 300 && response.status < 400) {
-    throw new AsqavError(`Refusing redirect from ${url} (HTTP ${response.status})`);
   }
   if (response.status === 404) throw new APIError("Signature not found", 404);
   if (response.status >= 400) {
@@ -3071,18 +3064,15 @@ const DEFAULT_JWKS_URL = "https://api.asqav.com/.well-known/jwks.json";
  * public api.asqav.com URL
  */
 export async function fetchJwks(url: string = DEFAULT_JWKS_URL): Promise<Record<string, unknown>> {
-  if (!isAllowedServiceUrl(url, { allowLoopback: false })) {
-    throw new AsqavError(`fetchJwks requires an https URL (got ${url})`);
-  }
-  const res = await fetch(url, {
-    headers: { Accept: "application/json" },
-    redirect: "error",
-  });
-  if (!isSameOrigin(url, res.url)) {
-    throw new AsqavError(`fetchJwks: refusing response redirected away from ${url}`);
-  }
-  if (res.status >= 300 && res.status < 400) {
-    throw new AsqavError(`fetchJwks: refusing redirect from ${url} (HTTP ${res.status})`);
+  let res: Response;
+  try {
+    res = await safeFetch(url, { headers: { Accept: "application/json" } }, { allowLoopback: false });
+  } catch (err) {
+    if (err instanceof UnsafeUrlError) {
+      throw new AsqavError(`fetchJwks requires an https URL (got ${url})`);
+    }
+    if (err instanceof RedirectRefusedError) throw new AsqavError(`fetchJwks: ${err.message}`);
+    throw err;
   }
   if (!res.ok) throw new Error(`fetchJwks: HTTP ${res.status} from ${url}`);
   return requireObject(await responseJson<Record<string, unknown>>(res));

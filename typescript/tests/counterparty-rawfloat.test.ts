@@ -3,7 +3,11 @@
 
 import { describe, expect, it } from "vitest";
 
-import { computeEnvelopeHash, verifyCounterpartyBinding } from "../src/counterparty.js";
+import {
+  computeEnvelopeHash,
+  termsDigestOf,
+  verifyCounterpartyBinding,
+} from "../src/counterparty.js";
 import { canonicalJson } from "../src/jcs.js";
 import { parseJsonPreservingFloats, RawFloat } from "../src/verifier/index.js";
 import {
@@ -84,6 +88,16 @@ describe("verifyCounterpartyBinding on float-preserving input", () => {
     const r = verifyCounterpartyBinding(acknowledgment(base.envelope_hash as string), originator(other));
     expect(r.label).toBe("mismatch");
     expect(r.valid).toBe(false);
+  });
+});
+
+describe("termsDigestOf on raw negative zero", () => {
+  it("hashes a raw integer -0 term as Python does, refuses the float", () => {
+    const terms = parseJsonPreservingFloats('{"amount": -0}');
+    expect(termsDigestOf(terms)).toBe("5qMSsdRSqnBeEdBF8Zup9wl/u8On75Vlc8mObYEgO2o=");
+    expect(() =>
+      termsDigestOf(parseJsonPreservingFloats('{"amount": -0.0}')),
+    ).toThrow(/negative zero/);
   });
 });
 

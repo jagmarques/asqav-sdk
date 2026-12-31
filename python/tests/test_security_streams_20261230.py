@@ -6,8 +6,13 @@ import json
 import os
 import re
 import stat
+import sys
 import urllib.request
+from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -15,60 +20,97 @@ import yaml
 
 from asqav import _http, cli_hook
 from asqav._private_fs import write_private_file
-from asqav.client import Agent, AsqavConnectionError
-from asqav.client import _transport
+from asqav.client import (
+    Agent,
+    AsqavConnectionError,
+    delete_risk_rule,
+    emergency_halt,
+    group_sign,
+    remove_entity,
+    revoke_delegation,
+    verify_signature,
+)
+from asqav.client import _transport, _verify
 from asqav.local import LocalQueue
 from asqav.verifier.verify_receipt import (
     VerifierInputError,
     _SameHostRedirectHandler,
 )
+from tests._security_helpers import _Resp, make_agent
+from tests.test_publish_runner_isolation import _strings, _triggers, _workflow_files
 
 CI = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ci.yml"
 WORKFLOWS = CI.parent
+_BAD_ID = "../x?y=1"
+_ENCODED_ID = "..%2Fx%3Fy%3D1"
 
 
-class _Resp:
-    def __init__(self, body: bytes = b"{}", final_url: str | None = None) -> None:
-        self._body = body
-        self._final_url = final_url
-
-    def __enter__(self) -> "_Resp":
-        return self
-
-    def __exit__(self, *_args: object) -> bool:
-        return False
-
-    def read(self) -> bytes:
-        return self._body
-
-    def geturl(self) -> str:
-        return self._final_url or ""
+def _patch_opener(monkeypatch, fake_open) -> None:
+    monkeypatch.setattr(_http, "_NO_REDIRECT_OPENER", SimpleNamespace(open=fake_open))
 
 
-def _agent() -> Agent:
-    return Agent(
-        agent_id="agt_123",
-        name="n",
-        public_key="pk",
-        key_id="kid",
-        algorithm="ML-DSA-65",
-        capabilities=[],
-        created_at=1700000000.0,
-    )
+def _start_server(handler: type[BaseHTTPRequestHandler]) -> ThreadingHTTPServer:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    Thread(target=server.serve_forever, daemon=True).start()
+    return server
 
 
-def test_pr_workflow_jobs_never_target_self_hosted_runners() -> None:
-    for workflow in sorted(WORKFLOWS.glob("*.yml")):
-        doc = yaml.safe_load(workflow.read_text())
-        on = doc.get("on", doc.get(True))
-        triggers = {on} if isinstance(on, str) else set(on or {})
-        if "pull_request" not in triggers:
-            continue
-        for name, job in doc["jobs"].items():
-            runs_on = str(job.get("runs-on"))
-            where = f"{workflow.name}:{name}"
-            assert "self-hosted" not in runs_on, f"{where} still uses a persistent runner"
-            assert "${{" not in runs_on, f"{where} uses a runs-on expression"
+_ALLOWED_RUNNER_LABELS = frozenset({"ubuntu-latest"})
+
+
+def _runner_problems(name: str, text: str) -> list[str]:
+    doc = yaml.safe_load(text) or {}
+    triggers = _triggers(doc)
+    if "pull_request" not in triggers and "pull_request_target" not in triggers:
+        return []
+    out: list[str] = []
+    for job_name, job in (doc.get("jobs") or {}).items():
+        labels = _strings(job.get("runs-on"))
+        if not labels or any(label not in _ALLOWED_RUNNER_LABELS for label in labels):
+            out.append(f"{name}:{job_name} runs on {labels!r}")
+    return out
+
+
+def test_pull_request_workflows_run_only_on_github_hosted_runners() -> None:
+    problems = {
+        f.name: _runner_problems(f.name, f.read_text())
+        for f in _workflow_files(WORKFLOWS)
+    }
+    assert not any(problems.values()), problems
+
+
+@pytest.mark.parametrize(
+    "planted",
+    [
+        "on: pull_request\njobs:\n  a:\n    runs-on: hz-ci-light\n",
+        "on: pull_request\njobs:\n  a:\n    runs-on: [self-hosted, hz-ci-light]\n",
+        "on: pull_request\njobs:\n  a:\n    runs-on: ${{ matrix.os }}\n",
+        "on: pull_request_target\njobs:\n  a:\n    runs-on: [self-hosted, hz-ci-light]\n",
+    ],
+    ids=["persistent-label", "self-hosted", "expression", "pr-target"],
+)
+def test_runner_gate_refuses_each_bypass(planted: str) -> None:
+    assert _runner_problems("planted.yml", planted)
+
+
+@pytest.mark.parametrize(
+    "allowed",
+    [
+        "on: pull_request\njobs:\n  a:\n    runs-on: ubuntu-latest\n",
+        "on: pull_request_target\njobs:\n  a:\n    runs-on: ubuntu-latest\n",
+        "on: push\njobs:\n  a:\n    runs-on: [self-hosted, hz-ci-light]\n",
+    ],
+    ids=["pr", "pr-target", "non-pr"],
+)
+def test_runner_gate_accepts_hosted_labels_and_non_pr_workflows(allowed: str) -> None:
+    assert _runner_problems("ok.yml", allowed) == []
+
+
+def test_runner_gate_scans_yaml_suffix(tmp_path: Path) -> None:
+    path = tmp_path / "extra.yaml"
+    path.write_text("on: pull_request\njobs:\n  a:\n    runs-on: hz-ci-light\n")
+    found = {f.name: _runner_problems(f.name, f.read_text()) for f in _workflow_files(tmp_path)}
+    assert found["extra.yaml"]
 
 
 def test_secure_url_rejects_plaintext_http_and_allows_loopback() -> None:
@@ -81,11 +123,11 @@ def test_secure_url_rejects_plaintext_http_and_allows_loopback() -> None:
 def test_transport_refuses_http_base_before_sending_key(monkeypatch) -> None:
     calls: list[str] = []
 
-    def fake_urlopen(request: urllib.request.Request, timeout: float = 0) -> _Resp:
+    def fake_open(request: urllib.request.Request, timeout: float | None = None) -> _Resp:
         calls.append(request.full_url)
         return _Resp()
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    _patch_opener(monkeypatch, fake_open)
     monkeypatch.setattr(_transport, "_api_key", "sk_test")
     monkeypatch.setattr(_transport, "_api_base", "http://api.example.test/api/v1")
     with pytest.raises(ValueError, match="https"):
@@ -94,10 +136,10 @@ def test_transport_refuses_http_base_before_sending_key(monkeypatch) -> None:
 
 
 def test_transport_refuses_cross_origin_final_url(monkeypatch) -> None:
-    def fake_urlopen(request: urllib.request.Request, timeout: float = 0) -> _Resp:
+    def fake_open(request: urllib.request.Request, timeout: float | None = None) -> _Resp:
         return _Resp(b"{}", final_url="https://other.example/api/v1/agents")
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    _patch_opener(monkeypatch, fake_open)
     monkeypatch.setattr(_transport, "_api_key", "sk_test")
     monkeypatch.setattr(_transport, "_api_base", "https://api.example.test/api/v1")
     with pytest.raises(AsqavConnectionError, match="refusing redirect"):
@@ -105,37 +147,107 @@ def test_transport_refuses_cross_origin_final_url(monkeypatch) -> None:
 
 
 def test_transport_allows_same_origin_https_response(monkeypatch) -> None:
-    def fake_urlopen(request: urllib.request.Request, timeout: float = 0) -> _Resp:
+    def fake_open(request: urllib.request.Request, timeout: float | None = None) -> _Resp:
         return _Resp(b'{"ok": true}', final_url="https://api.example.test/api/v1/agents")
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    _patch_opener(monkeypatch, fake_open)
     monkeypatch.setattr(_transport, "_api_key", "sk_test")
     monkeypatch.setattr(_transport, "_api_base", "https://api.example.test/api/v1")
     assert _transport._urllib_request("GET", "/agents") == {"ok": True}
 
 
-def test_countersign_encodes_signature_id_path_segment(monkeypatch) -> None:
+def test_open_no_redirect_refuses_loopback_302_without_second_request() -> None:
+    hits: list[str] = []
+
+    class Target(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            hits.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *_args: object) -> None:
+            pass
+
+    target = _start_server(Target)
+    target_url = f"http://127.0.0.1:{target.server_address[1]}/steal"
+
+    class Source(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(302)
+            self.send_header("Location", target_url)
+            self.end_headers()
+
+        def log_message(self, *_args: object) -> None:
+            pass
+
+    source = _start_server(Source)
+    try:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{source.server_address[1]}/agent",
+            headers={"X-API-Key": "sk_test"},
+        )
+        with pytest.raises(_http.RedirectRefused):
+            _http.open_no_redirect(request, timeout=5)
+        assert hits == []
+    finally:
+        source.shutdown()
+        source.server_close()
+        target.shutdown()
+        target.server_close()
+
+
+@pytest.mark.parametrize(
+    ("name", "verb", "invoke"),
+    [
+        ("countersign", "_post", lambda a: a.countersign(_BAD_ID)),
+        ("revoke", "_post", lambda a: replace(a, agent_id=_BAD_ID).revoke()),
+        ("delete_risk_rule", "_delete", lambda a: delete_risk_rule(_BAD_ID)),
+        ("revoke_delegation", "_delete", lambda a: revoke_delegation(_BAD_ID)),
+        ("remove_entity", "_delete", lambda a: remove_entity(_BAD_ID)),
+        ("group_sign", "_post", lambda a: group_sign(_BAD_ID, "deadbeef")),
+        ("emergency_halt", "_post", lambda a: emergency_halt(_BAD_ID)),
+    ],
+    ids=lambda value: value if isinstance(value, str) else "",
+)
+def test_client_path_identifiers_are_percent_encoded(monkeypatch, name, verb, invoke) -> None:
     captured: list[str] = []
 
-    def fake_post(path: str, data: dict[str, Any]) -> dict[str, Any]:
+    def fake(path: str, *args: Any, **kwargs: Any) -> dict[str, Any]:
         captured.append(path)
         raise RuntimeError("stop")
 
-    monkeypatch.setattr(_transport, "_post", fake_post)
+    monkeypatch.setattr(_transport, verb, fake)
     with pytest.raises(RuntimeError):
-        _agent().countersign("../suspend")
-    assert captured == ["/agents/agt_123/countersign/..%2Fsuspend"]
+        invoke(make_agent())
+    assert len(captured) == 1, name
+    assert _ENCODED_ID in captured[0]
+    assert "../" not in captured[0]
+
+
+def test_verify_signature_encodes_path_identifier(monkeypatch) -> None:
+    urls: list[str] = []
+
+    def fake_fetch(url: str) -> dict[str, Any]:
+        urls.append(url)
+        raise RuntimeError("stop")
+
+    monkeypatch.setattr(_transport, "_api_base", "https://api.example.test/api/v1")
+    monkeypatch.setattr(_verify, "_fetch_verification", fake_fetch)
+    with pytest.raises(RuntimeError):
+        verify_signature(_BAD_ID)
+    assert urls == [f"https://api.example.test/api/v1/verify/{_ENCODED_ID}"]
 
 
 def test_jwks_fetch_rejects_http_base(monkeypatch) -> None:
     monkeypatch.setattr(_transport, "_api_base", "http://api.example.test/api/v1")
     called: list[str] = []
 
-    def fake_urlopen(request: urllib.request.Request, timeout: float = 0) -> _Resp:
+    def fake_open(request: urllib.request.Request, timeout: float | None = None) -> _Resp:
         called.append(request.full_url)
         return _Resp()
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    _patch_opener(monkeypatch, fake_open)
     with pytest.raises(ValueError, match="https"):
         cli_hook._fetch_jwks(1.0)
     assert called == []
@@ -144,10 +256,10 @@ def test_jwks_fetch_rejects_http_base(monkeypatch) -> None:
 def test_jwks_fetch_refuses_redirect_final_url(monkeypatch) -> None:
     monkeypatch.setattr(_transport, "_api_base", "https://api.example.test/api/v1")
 
-    def fake_urlopen(request: urllib.request.Request, timeout: float = 0) -> _Resp:
+    def fake_open(request: urllib.request.Request, timeout: float | None = None) -> _Resp:
         return _Resp(final_url="http://api.example.test/.well-known/jwks.json")
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    _patch_opener(monkeypatch, fake_open)
     with pytest.raises(_http.RedirectRefused):
         cli_hook._fetch_jwks(1.0)
 
@@ -155,10 +267,10 @@ def test_jwks_fetch_refuses_redirect_final_url(monkeypatch) -> None:
 def test_jwks_fetch_rejects_non_object_keys(monkeypatch) -> None:
     monkeypatch.setattr(_transport, "_api_base", "https://api.example.test/api/v1")
 
-    def fake_urlopen(request: urllib.request.Request, timeout: float = 0) -> _Resp:
+    def fake_open(request: urllib.request.Request, timeout: float | None = None) -> _Resp:
         return _Resp(json.dumps({"keys": "not-a-list"}).encode(), request.full_url)
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    _patch_opener(monkeypatch, fake_open)
     with pytest.raises(ValueError, match="keys"):
         cli_hook._fetch_jwks(1.0)
 
@@ -188,28 +300,31 @@ def test_verifier_redirect_refuses_downgrade_port_or_host(newurl: str) -> None:
         handler.redirect_request(req, None, 302, "Found", {}, newurl)
 
 
-_USES_RE = re.compile(r"\buses:\s*([^\s#]+)")
-_PINNED_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}$")
+_NPM_GLOBAL_INSTALL = re.compile(r"\bnpm\s+install\s+-g\s+(\S+)")
+_NPM_EXACT_VERSION = re.compile(r"npm@\d+\.\d+\.\d+")
 
 
-def _mutable_uses(text: str) -> list[str]:
-    return [u for u in _USES_RE.findall(text) if not _PINNED_RE.match(u)]
+def _npm_specs(text: str) -> list[str]:
+    return _NPM_GLOBAL_INSTALL.findall(text)
 
 
-def test_every_workflow_action_ref_is_pinned_to_a_commit_sha() -> None:
-    for workflow in sorted(WORKFLOWS.glob("*.yml")):
-        assert _mutable_uses(workflow.read_text()) == [], workflow.name
-
-
-def test_mutable_action_refs_are_refused() -> None:
-    planted = "uses: actions/checkout@v4\nuses: pypa/gh-action-pypi-publish@release/v1\n"
-    assert len(_mutable_uses(planted)) == 2
+def _is_exact_npm_version(spec: str) -> bool:
+    return bool(_NPM_EXACT_VERSION.fullmatch(spec))
 
 
 def test_publish_npm_install_is_exact_version() -> None:
-    text = (WORKFLOWS / "publish.yml").read_text()
-    assert "npm install -g npm@11.5.1" in text
-    assert "npm install -g npm@^" not in text
+    specs = _npm_specs((WORKFLOWS / "publish.yml").read_text())
+    assert specs, "publish.yml installs no npm version"
+    assert all(_is_exact_npm_version(spec) for spec in specs), specs
+
+
+@pytest.mark.parametrize("planted", ["npm@latest", "npm@^11.5.1", "npm@~11.2", "npm"])
+def test_npm_spec_check_refuses_loose_specs(planted: str) -> None:
+    assert not _is_exact_npm_version(planted)
+
+
+def test_npm_spec_check_accepts_exact_version() -> None:
+    assert _is_exact_npm_version("npm@11.5.1")
 
 
 def test_private_file_creation_is_exclusive_0600(tmp_path: Path) -> None:
@@ -222,10 +337,57 @@ def test_private_file_creation_is_exclusive_0600(tmp_path: Path) -> None:
     assert target.read_bytes() == b"secret"
 
 
-def test_queue_item_files_and_dir_are_private(tmp_path: Path) -> None:
-    queue_dir = tmp_path / "queue"
-    queue = LocalQueue(queue_dir=str(queue_dir))
-    item_id = queue.enqueue("agent_abc", "api:call", {"private": "context"})
-    item = queue_dir / f"{item_id}.json"
+def test_private_file_write_removes_partial_file_on_failure(monkeypatch, tmp_path: Path) -> None:
+    target = tmp_path / "key.pem"
+
+    def fail_fchmod(fd: int, mode: int) -> None:
+        raise OSError("operation not permitted")
+
+    with monkeypatch.context() as m:
+        m.setattr(os, "fchmod", fail_fchmod)
+        with pytest.raises(OSError):
+            write_private_file(target, b"secret")
+    assert not target.exists()
+    write_private_file(target, b"secret")
+    assert target.read_bytes() == b"secret"
+
+
+def test_private_file_write_on_windows_without_fchmod(monkeypatch, tmp_path: Path) -> None:
+    target = tmp_path / "win.pem"
+    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.delattr(os, "fchmod", raising=False)
+    write_private_file(target, b"secret")
+    assert target.read_bytes() == b"secret"
+
+
+def test_enqueue_under_permissive_umask_still_creates_0600_item(tmp_path: Path) -> None:
+    if sys.platform == "win32":
+        pytest.skip("POSIX modes")
+    old = os.umask(0o777)
+    try:
+        queue = LocalQueue(queue_dir=str(tmp_path / "q"))
+        item_id = queue.enqueue("agent_abc", "api:call", {"private": "context"})
+    finally:
+        os.umask(old)
+    item = tmp_path / "q" / f"{item_id}.json"
     assert stat.S_IMODE(os.stat(item).st_mode) == 0o600
-    assert stat.S_IMODE(os.stat(queue_dir).st_mode) == 0o700
+
+
+def test_queue_dir_chmod_failure_refused_only_when_mode_not_0700(monkeypatch, tmp_path: Path) -> None:
+    def fail_chmod(path: Any, mode: int, *args: Any, **kwargs: Any) -> None:
+        raise PermissionError("operation not permitted")
+
+    bad = tmp_path / "loose"
+    bad.mkdir()
+    os.chmod(bad, 0o755)
+    with monkeypatch.context() as m:
+        m.setattr(os, "chmod", fail_chmod)
+        with pytest.raises(PermissionError, match="ASQAV_QUEUE_DIR"):
+            LocalQueue(queue_dir=str(bad))
+    good = tmp_path / "strict"
+    good.mkdir()
+    os.chmod(good, 0o700)
+    with monkeypatch.context() as m:
+        m.setattr(os, "chmod", fail_chmod)
+        queue = LocalQueue(queue_dir=str(good))
+    assert queue.queue_dir == good

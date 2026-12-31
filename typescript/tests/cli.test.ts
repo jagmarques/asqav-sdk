@@ -1,8 +1,29 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import type { FileHandle } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NOT_PROVEN, runCli } from "../src/cli.js";
 import { _resetForTests } from "../src/index.js";
+
+const fsPromisesHook = vi.hoisted(() => ({ failWriteFile: false }));
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  const open = async (...args: Parameters<typeof actual.open>): Promise<FileHandle> => {
+    const handle = await actual.open(...args);
+    if (!fsPromisesHook.failWriteFile) return handle;
+    return {
+      chmod: (mode: number) => handle.chmod(mode),
+      stat: () => handle.stat(),
+      writeFile: async () => {
+        throw new Error("simulated disk full");
+      },
+      close: () => handle.close(),
+    } as unknown as FileHandle;
+  };
+  return { ...actual, open };
+});
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -541,5 +562,132 @@ describe("asqav CLI (TypeScript)", () => {
     }
     expect(output()).toContain("strict mode FAILED");
     expect(exitSpy).toHaveBeenCalledWith(1);
+  });
+});
+
+describe("CLI transport and key-file guards", () => {
+  let exitSpy: ReturnType<typeof vi.spyOn>;
+  let stdoutSpy: ReturnType<typeof vi.spyOn>;
+  let stderrSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    _resetForTests();
+    process.env.ASQAV_API_KEY = "sk_test";
+    exitSpy = vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
+      throw new Error(`__EXIT__${code ?? 0}`);
+    }) as never);
+    stdoutSpy = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+  });
+
+  afterEach(() => {
+    delete process.env.ASQAV_API_KEY;
+    delete process.env.ASQAV_API_URL;
+    delete process.env.ASQAV_SESSION_TOKEN;
+    delete process.env.ASQAV_MAINTENANCE_KEY;
+    fsPromisesHook.failWriteFile = false;
+    vi.restoreAllMocks();
+  });
+
+  function output(): string {
+    const out = stdoutSpy.mock.calls.map((c: unknown[]) => String(c[0])).join("");
+    const err = stderrSpy.mock.calls.map((c: unknown[]) => String(c[0])).join("");
+    return out + err;
+  }
+
+  async function expectExit(argv: string[]): Promise<void> {
+    try {
+      await runCli(argv);
+    } catch {
+      // process.exit mocked via throw
+    }
+  }
+
+  it.each(["sha256:x/../../agents", "sha256:a?b"])(
+    "audit-pack policy refuses the digest %s without fetching",
+    async (digest) => {
+      const fetchSpy = vi.spyOn(globalThis, "fetch");
+      await expectExit(["audit-pack", "policy", digest]);
+      expect(output()).toContain("digest must be");
+      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    },
+  );
+
+  it("org halt refuses an insecure http API base without fetching", async () => {
+    process.env.ASQAV_API_URL = "http://api.example.test";
+    process.env.ASQAV_SESSION_TOKEN = "jwt_admin";
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    await expectExit(["org", "halt", "org_1", "--yes"]);
+    expect(output()).toMatch(/https/i);
+    expect(exitSpy).toHaveBeenCalledWith(1);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("org halt refuses a redirect response", async () => {
+    process.env.ASQAV_API_URL = "https://api.example.test";
+    process.env.ASQAV_SESSION_TOKEN = "jwt_admin";
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response("{}", { status: 302, headers: { Location: "/evil" } }),
+    );
+    await expectExit(["org", "halt", "org_1", "--yes"]);
+    expect(output()).toMatch(/redirect/i);
+    expect(exitSpy).toHaveBeenCalledWith(1);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("migrate run refuses an insecure http API base without fetching", async () => {
+    process.env.ASQAV_API_URL = "http://api.example.test";
+    process.env.ASQAV_MAINTENANCE_KEY = "mk_test";
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    await expectExit(["migrate", "run", "v3-22"]);
+    expect(output()).toMatch(/https/i);
+    expect(exitSpy).toHaveBeenCalledWith(1);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("migrate run refuses a redirect response", async () => {
+    process.env.ASQAV_API_URL = "https://api.example.test";
+    process.env.ASQAV_MAINTENANCE_KEY = "mk_test";
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response("{}", { status: 302, headers: { Location: "/evil" } }),
+    );
+    await expectExit(["migrate", "run", "v3-22"]);
+    expect(output()).toMatch(/redirect/i);
+    expect(exitSpy).toHaveBeenCalledWith(1);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("keys generate --out writes a 0600 private key and refuses overwrite", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "asqav-key-"));
+    try {
+      const out = join(dir, "priv.der");
+      await runCli(["keys", "generate", "--algorithm", "ed25519", "--out", out]);
+      const first = readFileSync(out);
+      expect(first.length).toBeGreaterThan(0);
+      if (process.platform !== "win32") {
+        expect(statSync(out).mode & 0o777).toBe(0o600);
+      }
+      expect(output()).toContain("mode 0600");
+      await expectExit(["keys", "generate", "--algorithm", "ed25519", "--out", out]);
+      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(readFileSync(out).equals(first)).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("keys generate --out unlinks the file when the write fails", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "asqav-key-"));
+    const out = join(dir, "priv.der");
+    fsPromisesHook.failWriteFile = true;
+    try {
+      await expectExit(["keys", "generate", "--algorithm", "ed25519", "--out", out]);
+      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(output()).toContain("simulated disk full");
+      expect(existsSync(out)).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

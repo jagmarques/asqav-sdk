@@ -1,6 +1,6 @@
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
 
-export function isLoopbackHost(hostname: string): boolean {
+function isLoopbackHost(hostname: string): boolean {
   return LOOPBACK_HOSTS.has(hostname.replace(/^\[|\]$/g, "").toLowerCase());
 }
 
@@ -22,6 +22,10 @@ export function isAllowedServiceUrl(
 
 /** Percent-encode one path identifier so a slash cannot add a route segment. */
 export function pathSegment(value: string): string {
+  // %2E%2E decodes back to .., so refuse dot segments outright
+  if (value === "" || value === "." || value === "..") {
+    throw new Error(`refusing path identifier ${JSON.stringify(value)}: not a valid id`);
+  }
   return encodeURIComponent(value);
 }
 
@@ -35,4 +39,35 @@ export function isSameOrigin(requested: string, actual: string | null | undefine
   } catch {
     return false;
   }
+}
+
+export class UnsafeUrlError extends Error {
+  constructor(url: string) {
+    super(`API base URL must use https (http allowed only for loopback hosts): ${url}`);
+    this.name = "UnsafeUrlError";
+  }
+}
+
+export class RedirectRefusedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "RedirectRefusedError";
+  }
+}
+
+/** Fetch a service URL with https, same-origin and 3xx redirect guards. */
+export async function safeFetch(
+  url: string,
+  init: RequestInit = {},
+  options: { allowLoopback?: boolean } = {},
+): Promise<Response> {
+  if (!isAllowedServiceUrl(url, options)) throw new UnsafeUrlError(url);
+  const response = await fetch(url, { ...init, redirect: "manual" });
+  if (!isSameOrigin(url, response.url)) {
+    throw new RedirectRefusedError(`refusing response redirected away from ${url}`);
+  }
+  if (response.status >= 300 && response.status < 400) {
+    throw new RedirectRefusedError(`refusing redirect from ${url} (HTTP ${response.status})`);
+  }
+  return response;
 }

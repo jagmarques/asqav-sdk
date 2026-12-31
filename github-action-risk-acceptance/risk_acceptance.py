@@ -182,7 +182,7 @@ def mint(
     """
     import asqav
 
-    asqav.init(api_key=api_key)
+    asqav.init(api_key=api_key, mode="full-payload")
     agent = asqav.Agent.get(agent_id)
 
     response = agent.sign(
@@ -268,8 +268,8 @@ def _fetch_receipt(signature_id: str) -> dict[str, Any] | None:
 
 def evaluate_audit(
     receipts: dict[str, dict[str, Any] | None]
-) -> tuple[list[str], list[str]]:
-    """Return (failures, warnings) for the fetched manifest receipts.
+) -> list[str]:
+    """Return failures for the fetched manifest receipts.
 
     A manifest id fails when the receipt is missing, fails verification, is
     expired (the server-evaluated validation_label), carries a payload with a
@@ -280,7 +280,6 @@ def evaluate_audit(
     return none) fails the audit instead of passing on warnings alone.
     """
     failures: list[str] = []
-    warnings: list[str] = []
     superseded_by: dict[str, str] = {}
     for sig_id, rec in receipts.items():
         if rec is None or not isinstance(rec.get("payload"), dict):
@@ -311,11 +310,11 @@ def evaluate_audit(
                 )
         if sig_id in superseded_by:
             failures.append(f"{sig_id}: superseded by {superseded_by[sig_id]}.")
-    return failures, warnings
+    return failures
 
 
-def audit(*, api_key: str, manifest_path: str) -> tuple[list[str], list[str]]:
-    """Fetch every manifest receipt, evaluate, return (failures, warnings)."""
+def audit(*, api_key: str, manifest_path: str) -> list[str]:
+    """Fetch every manifest receipt, evaluate, return failures."""
     import asqav
 
     asqav.init(api_key=api_key)
@@ -383,20 +382,16 @@ def _main_audit() -> int:
         )
         return 2
     try:
-        failures, warnings = audit(api_key=api_key, manifest_path=manifest_path)
+        failures = audit(api_key=api_key, manifest_path=manifest_path)
     except Exception as exc:  # noqa: BLE001 - surface any failure to the runner
         print(f"ERROR auditing suppression manifest: {exc}", file=sys.stderr)
         return 1
-    for line in warnings:
-        print(f"::warning::{line}")
-        print(f"WARNING {line}", file=sys.stderr)
-    if failures or warnings:
+    if failures:
         for line in failures:
             print(f"FAIL {line}", file=sys.stderr)
-        for line in warnings:
-            print(f"FAIL {line}", file=sys.stderr)
+        failed_ids = {line.split(":", 1)[0] for line in failures}
         print(
-            f"{len(failures) + len(warnings)} suppression(s) rest on an expired, "
+            f"{len(failed_ids)} suppression(s) rest on an expired, "
             "superseded, invalid, or unprovable risk-acceptance receipt. "
             "Remove the suppression or mint a new acceptance.",
             file=sys.stderr,

@@ -8,6 +8,7 @@ import errno
 import hashlib
 import json
 import os
+import stat
 import time
 from collections import OrderedDict
 from datetime import datetime, timezone
@@ -15,6 +16,7 @@ from pathlib import Path
 from typing import Any, Callable
 from uuid import uuid4
 
+from ._private_fs import write_private_file
 from .client._errors import refuse_lone_surrogate
 
 __all__ = ["LocalQueue", "local_sign"]
@@ -138,10 +140,8 @@ def _load_or_create_local_ed25519(
         encryption_algorithm=serialization.NoEncryption(),
     )
     tmp = key_path.parent / f".{key_path.name}.{uuid4().hex[:8]}.tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(pem)
+        write_private_file(tmp, pem)
         os.link(tmp, key_path)
     except FileExistsError:
         return _load_ed25519_pem(key_path, serialization, Ed25519PrivateKey)
@@ -246,7 +246,14 @@ class LocalQueue:
         )
         self.queue_dir = _validated_queue_dir(resolved)
         self.queue_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        os.chmod(self.queue_dir, 0o700)
+        with contextlib.suppress(OSError):
+            os.chmod(self.queue_dir, 0o700)
+        mode = stat.S_IMODE(os.stat(self.queue_dir).st_mode)
+        if mode != 0o700:
+            raise PermissionError(
+                f"refusing queue dir {self.queue_dir}: mode is {mode:04o}, not 0700; "
+                "point ASQAV_QUEUE_DIR at a directory this user owns"
+            )
 
     def _latest_receipt_hash(self, agent_id: str) -> str:
         for item in reversed(self.list_pending()):
@@ -299,8 +306,6 @@ class LocalQueue:
             payload["note"] = _UNSIGNED_NOTE
 
         # Write-then-rename: a crash never leaves a truncated .json behind.
-        from ._private_fs import write_private_file
-
         filepath = self.queue_dir / f"{item_id}.json"
         tmp_path = self.queue_dir / f"{item_id}.json.tmp"
         write_private_file(tmp_path, json.dumps(payload, indent=2).encode("utf-8"))

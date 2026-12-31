@@ -19,7 +19,7 @@ from .client import (
     VerificationResponse,
 )
 from .client._agent_session import _blocking_policies
-from .client._common import _parse_timestamp
+from .client._common import _parse_timestamp, logger
 from .client._errors import (
     _connection_error,
     _error_message,
@@ -261,7 +261,7 @@ class AsyncAgent:
             body["compliance_mode"] = compliance_mode
         data = await _async_post(f"/agents/{_segment(self.agent_id)}/sign", body)
 
-        return SignatureResponse(
+        response = SignatureResponse(
             signature=require_field(data, "signature"),
             signature_id=require_field(data, "signature_id"),
             action_id=require_field(data, "action_id"),
@@ -283,6 +283,13 @@ class AsyncAgent:
             action_ref=_resolve_action_ref(data),
             previous_receipt_hash=_resolve_previous_receipt_hash(data),
         )
+        try:
+            from . import hooks as _hooks_mod
+
+            _hooks_mod._dispatch_after(action_type, response)
+        except Exception:
+            logger.warning("asqav after-hook dispatch failed (fail-open)", exc_info=True)
+        return response
 
     async def attach_result(
         self,
@@ -440,7 +447,7 @@ class AsyncAgent:
     async def verify(self, signature_id: str) -> VerificationResponse:
         _ensure_httpx()
         api_base, _ = _get_config()
-        url = f"{api_base}/verify/{signature_id}"
+        url = _join_url(api_base, f"/verify/{_segment(signature_id)}")
 
         async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=30.0) as client:
             response = await _send(client, "get", api_base, url)

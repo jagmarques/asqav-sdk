@@ -8,6 +8,7 @@ tests pin _join_url and that urllib requests the URL httpx would.
 import urllib.request
 from unittest.mock import MagicMock
 
+from types import SimpleNamespace
 import pytest
 
 from asqav import client as client_mod
@@ -90,7 +91,9 @@ def test_urllib_fallback_requests_same_url_as_httpx(
 
     monkeypatch.setattr(client_mod._transport, "_api_key", "sk_test")
     monkeypatch.setattr(client_mod._transport, "_api_base", base)
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(
+        "asqav._http._NO_REDIRECT_OPENER", SimpleNamespace(open=fake_urlopen)
+    )
 
     client_mod._transport._urllib_request("POST", "/agents/create", {"name": "qa"})
 
@@ -111,7 +114,9 @@ def test_urllib_fallback_never_strips_api_prefix(
 
     monkeypatch.setattr(client_mod._transport, "_api_key", "sk_test")
     monkeypatch.setattr(client_mod._transport, "_api_base", BASE_WITH_PATH)
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(
+        "asqav._http._NO_REDIRECT_OPENER", SimpleNamespace(open=fake_urlopen)
+    )
 
     client_mod._transport._urllib_request("POST", "/agents/create", {"name": "qa"})
 

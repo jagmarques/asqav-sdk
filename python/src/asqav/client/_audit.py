@@ -13,6 +13,7 @@ from ._agent import Agent
 from ._agent_session import get_session_signatures
 from ._errors import APIError, AsqavError, AuthenticationError, RateLimitError, require_list
 from ._models import SigningSessionResponse
+from ._sign_body import _digest_result_value
 from ._verify import verify_signature
 
 _ATTESTATION_ACTION_TYPE = "attestation:generate"
@@ -198,13 +199,12 @@ def generate_attestation(
     }
 
     # Hash the document content for tamper detection
-    content_bytes = json.dumps(doc_content, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    attestation_hash = hashlib.sha256(content_bytes).hexdigest()
+    attestation_hash = _attestation_hash_of(doc_content)
     doc_content["attestation_hash"] = attestation_hash
 
     # Sign the attestation itself using the agent
     sig_result = agent.sign(
-        "attestation:generate",
+        _ATTESTATION_ACTION_TYPE,
         {
             "attestation_hash": attestation_hash,
             "agent_id": agent_id,
@@ -319,14 +319,39 @@ def _attestation_payload_matches(
     if not isinstance(payload, dict):
         return False
     context = payload.get("context")
-    if isinstance(payload.get("attestation_hash"), str):
-        source = payload
-    elif isinstance(context, dict) and isinstance(context.get("attestation_hash"), str):
-        source = context
-    else:
-        return False
+    for holder in (payload, context):
+        if not isinstance(holder, dict):
+            continue
+        if isinstance(holder.get("attestation_hash"), str):
+            return _hash_binding_matches(holder, attestation, stored_hash)
+        if isinstance(holder.get("result_digest"), str):
+            return _digest_binding_matches(holder, attestation, stored_hash)
+    return False
+
+
+def _hash_binding_matches(
+    source: dict[str, Any], attestation: dict[str, Any], stored_hash: str
+) -> bool:
     if source.get("attestation_hash") != stored_hash:
         return False
+    return _binding_identity_matches(source, attestation)
+
+
+def _digest_binding_matches(
+    source: dict[str, Any], attestation: dict[str, Any], stored_hash: str
+) -> bool:
+    # Hash-only mode signs the result digest instead of embedding the context
+    expected = _digest_result_value(
+        {**_attestation_content(attestation), "attestation_hash": stored_hash}
+    )
+    if source.get("result_digest") != expected:
+        return False
+    return _binding_identity_matches(source, attestation)
+
+
+def _binding_identity_matches(
+    source: dict[str, Any], attestation: dict[str, Any]
+) -> bool:
     for key in ("agent_id", "session_id"):
         if key in source and source[key] != attestation.get(key):
             return False

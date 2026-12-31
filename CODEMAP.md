@@ -25,7 +25,7 @@ names | tests: test files named after the module.
 
 - `__init__.py` - asqav - AI agent governance: audit trails, policy enforcement, compliance | symbols: verify_receipt_offline
 - `_detectors.py` - Pluggable detector framework, run in Agent.sign() before the HTTP call | symbols: DetectorResult DetectorPlugin DetectorBlockedError register_detector clear_detectors run_detectors
-- `_http.py` - URL and redirect safety guards shared by the SDK HTTP transports | symbols: is_loopback_host require_secure_url same_origin RedirectRefused NoRedirectHandler ensure_no_redirect_opener open_no_redirect
+- `_http.py` - URL and redirect safety guards shared by the SDK HTTP transports | symbols: is_loopback_host require_secure_url same_origin RedirectRefused NoRedirectHandler open_no_redirect
 - `_jcs.py` - JCS canonicalization for the IETF Compliance Receipts profile | symbols: UnsafeIntegerError canonical_json | tests: python/tests/test_jcs.py typescript/tests/jcs.test.ts
 - `_mode.py` - Mode resolver for hash-only vs full-payload signing | tests: python/tests/test_mode_resolver.py typescript/tests/mode.test.ts
 - `_private_fs.py` - Private file creation for key material and queued contexts | symbols: write_private_file
@@ -169,7 +169,7 @@ names | tests: test files named after the module.
 - `detectors.ts` - Pluggable detector framework: detectors run inside Agent.sign() after | symbols: DetectorBlockedError registerDetector hasDetectors clearDetectors runDetectors
 - `doors.ts` - Standards-interop doors: one Asqav receipt, N native envelopes, inner receipt | symbols: canonicalReceiptBytes receiptDigest toW3cVc toCloudEvent toOtelGenaiAttributes toC2paAssertion toErc8004ValidationRequest wrapAll receiptFromVc receiptFromCloudEvent receiptFromOtelGenaiAttributes receiptFromC2paAssertion receiptFromErc8004ValidationRequest extractReceipt | tests: python/tests/test_doors.py typescript/tests/doors.test.ts
 - `hooks.ts` - Hooks / middleware system mirroring the Python sibling: registerBefore, | symbols: registerBefore registerAfter clearHooks | tests: python/tests/test_hooks.py typescript/tests/hooks.test.ts
-- `httpSafety.ts` | symbols: isLoopbackHost isAllowedServiceUrl pathSegment isSameOrigin
+- `httpSafety.ts` | symbols: isAllowedServiceUrl pathSegment isSameOrigin UnsafeUrlError RedirectRefusedError safeFetch
 - `ietfProjection.ts` - Compliance Receipts wire-shape projection helpers: pure offline extraction of | symbols: signatureEnvelopeFromResponse anchorsFromResponse encodeAnchorValue
 - `index.ts` - asqav - AI agent governance. Thin TypeScript SDK for asqav.com; all ML-DSA | symbols: mapPolicyDecisionToDecision signatureEnvelope receiptOf anchors AsqavError AuthenticationError RateLimitError APIError AsqavConnectionError UnsignableTextError AsqavResponseError init govern request computeToolFingerprint (+14 more)
 - `jcs.ts` - JCS bytes the cloud signs and the chain hashes over; canonicalize.ts | symbols: canonicalJson safeString toJsonSafeResult safeStringify | tests: python/tests/test_jcs.py typescript/tests/jcs.test.ts

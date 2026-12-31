@@ -8,7 +8,7 @@ tests cover the load-bearing pieces of the action:
 3. approver and initiator extraction from the event payload.
 4. the mint sign call invariants (receipt type, compliance mode, field map).
 5. manifest parsing and the client-side audit filter (expired, superseded,
-   missing, wrong type, and the NOT EVALUABLE warning for hash-mode
+   missing, wrong type, and the NOT EVALUABLE failure for hash-mode
    receipts that return payload=None).
 """
 
@@ -123,6 +123,7 @@ def _install_fake_asqav(monkeypatch, captured):
 
     def fake_init(api_key=None, **kwargs):
         captured["api_key"] = api_key
+        captured["init_kwargs"] = kwargs
 
     class FakeAgent:
         def __init__(self, agent_id):
@@ -173,6 +174,7 @@ def test_mint_passes_risk_acceptance_fields(monkeypatch):
     )
 
     kwargs = captured["sign_kwargs"]
+    assert captured["init_kwargs"].get("mode") == "full-payload"
     assert kwargs["receipt_type"] == mod.RECEIPT_TYPE
     assert kwargs["compliance_mode"] is True
     assert kwargs["policy_decision"] == "none"
@@ -235,17 +237,16 @@ def _hash_mode_receipt(sig_id, verified=True, validation_label="fully_verified")
 
 def test_audit_passes_valid_receipts():
     receipts = {"sig_a": _ok_receipt("sig_a"), "sig_b": _ok_receipt("sig_b")}
-    assert mod.evaluate_audit(receipts) == ([], [])
+    assert mod.evaluate_audit(receipts) == []
 
 
 def test_audit_fails_expired_receipt():
     rec = _ok_receipt("sig_a")
     rec["validation_label"] = mod.EXPIRED_LABEL
     rec["verified"] = False
-    failures, warnings = mod.evaluate_audit({"sig_a": rec})
+    failures = mod.evaluate_audit({"sig_a": rec})
     assert len(failures) == 1
     assert "expired" in failures[0]
-    assert warnings == []
 
 
 def test_audit_fails_superseded_receipt():
@@ -253,54 +254,48 @@ def test_audit_fails_superseded_receipt():
         "sig_old": _ok_receipt("sig_old"),
         "sig_new": _ok_receipt("sig_new", supersedes="sig_old"),
     }
-    failures, warnings = mod.evaluate_audit(receipts)
+    failures = mod.evaluate_audit(receipts)
     assert failures == ["sig_old: superseded by sig_new."]
-    assert warnings == []
 
 
 def test_audit_fails_missing_receipt():
-    failures, warnings = mod.evaluate_audit({"sig_gone": None})
+    failures = mod.evaluate_audit({"sig_gone": None})
     assert failures == ["sig_gone: receipt not found."]
-    assert warnings == []
 
 
 def test_audit_fails_wrong_receipt_type():
     rec = _ok_receipt("sig_a")
     rec["payload"]["receipt_type"] = "protectmcp:lifecycle:code_authorship"
-    failures, warnings = mod.evaluate_audit({"sig_a": rec})
+    failures = mod.evaluate_audit({"sig_a": rec})
     assert len(failures) == 1
     assert "receipt_type" in failures[0]
-    assert warnings == []
 
 
 def test_audit_unverified_receipt_fails():
     rec = _ok_receipt("sig_a")
     rec["verified"] = False
     rec["validation_label"] = "signature_invalid"
-    failures, warnings = mod.evaluate_audit({"sig_a": rec})
+    failures = mod.evaluate_audit({"sig_a": rec})
     assert len(failures) == 1
     assert "failed verification" in failures[0]
-    assert warnings == []
 
 
 def test_audit_hash_mode_payload_none_fails_closed():
-    failures, warnings = mod.evaluate_audit({"sig_a": _hash_mode_receipt("sig_a")})
+    failures = mod.evaluate_audit({"sig_a": _hash_mode_receipt("sig_a")})
     assert len(failures) == 1
     assert failures[0].startswith("sig_a: ")
     assert "NOT EVALUABLE" in failures[0]
     assert "hash-mode" in failures[0]
-    assert warnings == []
 
 
 def test_audit_hash_mode_failure_does_not_mask_expiry():
     rec = _hash_mode_receipt(
         "sig_a", verified=False, validation_label=mod.EXPIRED_LABEL
     )
-    failures, warnings = mod.evaluate_audit({"sig_a": rec})
+    failures = mod.evaluate_audit({"sig_a": rec})
     assert len(failures) == 2
     assert any("expired" in line for line in failures)
     assert any("NOT EVALUABLE" in line for line in failures)
-    assert warnings == []
 
 
 def test_main_audit_fails_on_unprovable_receipt_and_exits_nonzero(
@@ -311,13 +306,19 @@ def test_main_audit_fails_on_unprovable_receipt_and_exits_nonzero(
     monkeypatch.setenv("ASQAV_MODE", "audit")
     monkeypatch.setenv("ASQAV_API_KEY", "sk_test")
     monkeypatch.setenv("ASQAV_SUPPRESSION_MANIFEST", str(manifest))
+    _install_fake_asqav(monkeypatch, {})
     monkeypatch.setattr(
-        mod, "audit", lambda **kw: ([f"sig_a: {mod.NOT_EVALUABLE_MSG}"], [])
+        mod,
+        "_fetch_receipt",
+        lambda sig_id: _hash_mode_receipt(
+            sig_id, verified=False, validation_label=mod.EXPIRED_LABEL
+        ),
     )
 
     rc = mod.main()
 
     captured = capsys.readouterr()
     assert rc == 1
-    assert "FAIL sig_a:" in captured.err
+    assert "1 suppression(s)" in captured.err
+    assert "FAIL sig_a: expired" in captured.err
     assert "NOT EVALUABLE" in captured.err

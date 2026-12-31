@@ -1,8 +1,8 @@
 """Offline receipt verification helpers: fetch_jwks + verify_receipt_offline.
 
-All tests in this file must pass with NO network access. urllib.request.urlopen
-is monkeypatched at the module level to hard-fail so any accidental HTTP call
-turns into an immediate test failure.
+All tests in this file must pass with NO network access. urlopen and the
+OpenerDirector.open behind the SDK opener are monkeypatched to hard-fail so any
+accidental HTTP call turns into an immediate test failure.
 """
 
 from __future__ import annotations
@@ -38,6 +38,7 @@ def _forbid_network(monkeypatch):
         raise RuntimeError(f"Network access forbidden in offline tests: args={args!r}")
 
     monkeypatch.setattr(urllib.request, "urlopen", _no_network)
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", _no_network)
     yield
 
 

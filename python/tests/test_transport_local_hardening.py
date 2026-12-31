@@ -10,6 +10,7 @@ import time
 import urllib.request
 from pathlib import Path
 from typing import Any
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -81,7 +82,9 @@ def test_urllib_post_sends_idempotency_key(monkeypatch: pytest.MonkeyPatch) -> N
         resp.__enter__.return_value = resp
         return resp
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(
+        "asqav._http._NO_REDIRECT_OPENER", SimpleNamespace(open=fake_urlopen)
+    )
     _transport._post("/agents/create", {"name": "qa"})
     assert seen and seen[0].get_header("Idempotency-key")
 

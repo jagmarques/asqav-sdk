@@ -552,8 +552,8 @@ def test_quickstart_without_api_key() -> None:
 
 
     # doctor reports failure when API key is missing.
-@patch("urllib.request.urlopen")
-def test_doctor_no_api_key(mock_urlopen: MagicMock) -> None:
+@patch("asqav._http._NO_REDIRECT_OPENER")
+def test_doctor_no_api_key(mock_opener: MagicMock) -> None:
     result = runner.invoke(app, ["doctor"], env={"ASQAV_API_KEY": ""})
     assert result.exit_code == 1
     assert "FAIL" in result.output
@@ -563,13 +563,13 @@ def test_doctor_no_api_key(mock_urlopen: MagicMock) -> None:
 
     # doctor passes all checks when API key is set and API is reachable.
 @patch("asqav.client._transport._urllib_request")
-@patch("urllib.request.urlopen")
+@patch("asqav._http._NO_REDIRECT_OPENER")
 @patch("asqav.client.health_check")
 @patch("asqav.init")
 def test_doctor_all_pass(
     mock_init: MagicMock,
     mock_health: MagicMock,
-    mock_urlopen: MagicMock,
+    mock_opener: MagicMock,
     mock_urllib_req: MagicMock,
 ) -> None:
     mock_health.return_value = {"status": "ok"}
@@ -586,13 +586,13 @@ def test_doctor_all_pass(
 
 
 @patch("asqav.client._transport._urllib_request")
-@patch("urllib.request.urlopen")
+@patch("asqav._http._NO_REDIRECT_OPENER")
 @patch("asqav.client.health_check")
 @patch("asqav.init")
 def test_doctor_url_join_broken_fails(
     mock_init: MagicMock,
     mock_health: MagicMock,
-    mock_urlopen: MagicMock,
+    mock_opener: MagicMock,
     mock_urllib_req: MagicMock,
 ) -> None:
     """doctor FAILS when the stdlib fallback join 404s a real endpoint.
@@ -612,13 +612,13 @@ def test_doctor_url_join_broken_fails(
 
     # doctor reports failure when API is unreachable.
 @patch("asqav.client._transport._urllib_request", return_value=[])
-@patch("urllib.request.urlopen")
+@patch("asqav._http._NO_REDIRECT_OPENER")
 @patch("asqav.client.health_check")
 @patch("asqav.init")
 def test_doctor_api_unreachable(
     mock_init: MagicMock,
     mock_health: MagicMock,
-    mock_urlopen: MagicMock,
+    mock_opener: MagicMock,
     mock_urllib_req: MagicMock,
 ) -> None:
     mock_health.side_effect = Exception("Connection refused")
@@ -629,13 +629,13 @@ def test_doctor_api_unreachable(
 
 
 @patch("asqav.client._transport._urllib_request", return_value=[])
-@patch("urllib.request.urlopen")
+@patch("asqav._http._NO_REDIRECT_OPENER")
 @patch("asqav.client.health_check")
 @patch("asqav.init")
 def test_doctor_edge_blocked_403(
     mock_init: MagicMock,
     mock_health: MagicMock,
-    mock_urlopen: MagicMock,
+    mock_opener: MagicMock,
     mock_urllib_req: MagicMock,
 ) -> None:
     """doctor FAILS loudly when the API edge 403-blocks this client.
@@ -647,7 +647,7 @@ def test_doctor_edge_blocked_403(
     import urllib.error
 
     mock_health.return_value = {"status": "ok"}
-    mock_urlopen.side_effect = urllib.error.HTTPError(
+    mock_opener.open.side_effect = urllib.error.HTTPError(
         "https://api.asqav.com/api/v1/health", 403, "Forbidden", None, None
     )
     result = runner.invoke(app, ["doctor"], env={"ASQAV_API_KEY": "sk_test"})
@@ -659,19 +659,19 @@ def test_doctor_edge_blocked_403(
 
     # doctor reports a clear failure when the edge probe cannot connect.
 @patch("asqav.client._transport._urllib_request", return_value=[])
-@patch("urllib.request.urlopen")
+@patch("asqav._http._NO_REDIRECT_OPENER")
 @patch("asqav.client.health_check")
 @patch("asqav.init")
 def test_doctor_edge_unreachable(
     mock_init: MagicMock,
     mock_health: MagicMock,
-    mock_urlopen: MagicMock,
+    mock_opener: MagicMock,
     mock_urllib_req: MagicMock,
 ) -> None:
     import urllib.error
 
     mock_health.return_value = {"status": "ok"}
-    mock_urlopen.side_effect = urllib.error.URLError("no route to host")
+    mock_opener.open.side_effect = urllib.error.URLError("no route to host")
     result = runner.invoke(app, ["doctor"], env={"ASQAV_API_KEY": "sk_test"})
     assert result.exit_code == 1
     assert "API edge unreachable" in result.output
@@ -679,13 +679,13 @@ def test_doctor_edge_unreachable(
 
 
     # The edge probe identifies itself with the SDK User-Agent.
-@patch("urllib.request.urlopen")
-def test_doctor_edge_probe_sends_user_agent(mock_urlopen: MagicMock) -> None:
+@patch("asqav._http._NO_REDIRECT_OPENER")
+def test_doctor_edge_probe_sends_user_agent(mock_opener: MagicMock) -> None:
     from asqav._useragent import USER_AGENT
 
     runner.invoke(app, ["doctor"], env={"ASQAV_API_KEY": ""})
-    assert mock_urlopen.called
-    req = mock_urlopen.call_args[0][0]
+    assert mock_opener.open.called
+    req = mock_opener.open.call_args[0][0]
     assert req.get_header("User-agent") == USER_AGENT
 
 
@@ -1675,16 +1675,16 @@ def test_migrate_run_rejects_unknown(monkeypatch) -> None:
 
 
     # migrate run v3-22 POSTs to the correct path with X-Maintenance-Key.
-@patch("urllib.request.urlopen")
+@patch("asqav._http._NO_REDIRECT_OPENER")
 @patch("asqav.init")
 def test_migrate_run_v3_22_calls_endpoint(
-    mock_init: MagicMock, mock_urlopen: MagicMock, monkeypatch
+    mock_init: MagicMock, mock_opener: MagicMock, monkeypatch
 ) -> None:
     response = MagicMock()
     response.read.return_value = b'{"status": "ok", "applied": 1, "migration": "v3-22"}'
     response.__enter__ = lambda self: response
     response.__exit__ = lambda *a: None
-    mock_urlopen.return_value = response
+    mock_opener.open.return_value = response
 
     result = runner.invoke(
         app,
@@ -1692,7 +1692,7 @@ def test_migrate_run_v3_22_calls_endpoint(
         env={"ASQAV_API_KEY": "sk_test", "ASQAV_MAINTENANCE_KEY": "mk_test"},
     )
     assert result.exit_code == 0, result.output
-    req = mock_urlopen.call_args.args[0]
+    req = mock_opener.open.call_args.args[0]
     assert "/maintenance/run-migration-v3-22" in req.full_url
     assert req.headers.get("X-maintenance-key") == "mk_test"
     assert "v3-22" in result.output

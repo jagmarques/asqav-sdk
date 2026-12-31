@@ -8,10 +8,24 @@ from typing import Any
 from ..phases import sign_with_phases as _sign_with_phases
 from . import _transport
 from ._agent_sign import _signature_response
-from ._common import _hash_value
+from ._common import _hash_value, logger
 from ._errors import require_list, require_object
 from ._models import SignatureResponse
 from ._sign_body import _build_sign_body, _prepare_sign_context
+
+
+def _dispatch_after_each(
+    action_types: list[str], results: list[SignatureResponse | None]
+) -> None:
+    from .. import hooks as _hooks_mod
+
+    for action_type, response in zip(action_types, results):
+        if response is None:
+            continue
+        try:
+            _hooks_mod._dispatch_after(action_type, response)
+        except Exception:
+            logger.warning("asqav after-hook dispatch failed (fail-open)", exc_info=True)
 
 
 class _AgentSigning:
@@ -51,7 +65,8 @@ class _AgentSigning:
         Each item in ``actions`` is a dict with ``action_type`` (required) and
         optional ``context``. Each action runs the same sign-body pipeline as
         sign(): before-hooks, schema validation, detectors and normalization.
-        One bad action does not abort the batch.
+        A detector block or schema failure raises before anything is sent;
+        only server-side failures per item come back as None.
 
         Returns a list parallel to ``actions``. Each element is either a
         SignatureResponse on success or None on failure. To inspect failures,
@@ -71,6 +86,7 @@ class _AgentSigning:
             raise ValueError("actions must contain at most 100 items per call")
 
         body_actions: list[dict[str, Any]] = []
+        action_types: list[str] = []
         for a in actions:
             if "action_type" not in a:
                 raise ValueError("each action must include 'action_type'")
@@ -79,6 +95,7 @@ class _AgentSigning:
                 context=a.get("context") or {},
                 context_schema=context_schema,
             )
+            action_types.append(action_type)
             # Same per-item builder as sign(): the context is digested locally.
             body_actions.append(
                 _build_sign_body(
@@ -100,6 +117,7 @@ class _AgentSigning:
                 results.append(None)
             else:
                 results.append(_signature_response(sig))
+        _dispatch_after_each(action_types, results)
         return results
 
     def sign_output(
