@@ -337,7 +337,7 @@ wheels = [
 
 [[package]]
 name = "asqav"
-version = "0.10.15"
+version = "0.10.16"
 source = { editable = "." }
 
 [package.optional-dependencies]
