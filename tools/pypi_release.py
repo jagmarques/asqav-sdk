@@ -132,7 +132,7 @@ def fetch(url: str, files: int = 0) -> dict:
             if not left or len(page.get("urls", [])) >= files:
                 return page
             print(f"{url}: a file is missing, {left} tries left", file=sys.stderr)
-        except urllib.error.URLError as error:
+        except OSError as error:
             print(f"{url}: {error}, {left} tries left", file=sys.stderr)
             if not left:
                 raise SystemExit(f"{url} can not be read") from error

@@ -22,7 +22,6 @@ SIGNER = Path(__file__).parent / "fixtures" / "pypi-signer-0.10.15.txt"
 REF = "refs/tags/py-v0.10.15"
 COMMIT = "75544a7d246cc0879ba4e389037ce45f15765015"
 SDIST, WHEEL = "asqav-0.10.15.tar.gz", "asqav-0.10.15-py3-none-any.whl"
-TOKEN = "ACTIONS_ID_TOKEN_REQUEST_TOKEN"
 # Stand-ins log each call, and the signer leaves out the file named in UNSIGNED
 FAKE_SIGNER = """#!/bin/sh
 echo "pypi-attestations $*" >> "$CALLS"
@@ -305,6 +304,8 @@ def _answers(monkeypatch: pytest.MonkeyPatch, tool, *answers) -> list[str]:
     def urlopen(url: str, timeout: int) -> io.BytesIO:
         asked.append(url)
         answer = queue.pop(0)
+        if isinstance(answer, OSError):
+            raise answer
         if isinstance(answer, int):
             raise urllib.error.HTTPError(url, answer, "stand-in", {}, None)
         return io.BytesIO(json.dumps(answer).encode())
@@ -330,7 +331,7 @@ def test_only_a_404_means_that_pypi_holds_nothing(monkeypatch) -> None:
 
 def test_the_read_waits_for_both_files(monkeypatch) -> None:
     tool, half = _tool(), {"urls": PAGE["urls"][:1]}
-    _answers(monkeypatch, tool, 404, half, PAGE)
+    _answers(monkeypatch, tool, 404, TimeoutError("slow"), half, PAGE)
     assert tool.fetch("https://pypi.org/release", 2) == PAGE
     # NEGCTL: the second file never shows, so the caller sees the half release
     monkeypatch.setattr(tool, "READ_TRIES", 2)
