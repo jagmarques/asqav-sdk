@@ -5,6 +5,10 @@
 from __future__ import annotations
 
 import copy
+import json
+import os
+import subprocess
+from pathlib import Path
 
 import pytest
 import yaml
@@ -28,6 +32,14 @@ RELEASES = [
 SBOM_COMMANDS = {
     "publish-python": ("uv export ", "--frozen --no-dev", "--format cyclonedx1.5"),
     "publish-typescript": ("npm sbom ", "--omit dev", "--sbom-format cyclonedx"),
+}
+
+
+# What npm sbom prints: the root package carries the name of its folder
+NPM_SBOM = {
+    "bomFormat": "CycloneDX",
+    "metadata": {"component": {"bom-ref": "@asqav/sdk@9.9.9", "name": "typescript"}},
+    "components": [{"name": "@noble/post-quantum"}],
 }
 
 
@@ -67,13 +79,54 @@ def test_release_files_are_signed_before_they_ship(workflow, name, action, subje
     assert _problems(_jobs(workflow)[name], action, subject, ship) == []
 
 
+def _sbom_step(name: str) -> tuple[int, str]:
+    """The place and the script of the one step that writes the SBOM."""
+    steps = _jobs("publish.yml")[name]["steps"]
+    found = [(i, s["run"]) for i, s in enumerate(steps) if SBOM_FILE in s.get("run", "")]
+    assert len(found) == 1, f"{name} writes its SBOM in {len(found)} steps"
+    return found[0]
+
+
 @pytest.mark.parametrize("name", SBOM_COMMANDS)
 def test_the_signed_sbom_lists_the_locked_runtime_dependencies(name: str) -> None:
-    steps = _jobs("publish.yml")[name]["steps"]
-    (write,) = [i for i, step in enumerate(steps) if SBOM_FILE in step.get("run", "")]
-    assert write < _at(steps, SBOM)[0]
+    write, script = _sbom_step(name)
+    assert write < _at(_jobs("publish.yml")[name]["steps"], SBOM)[0]
     for part in SBOM_COMMANDS[name]:
-        assert part in steps[write]["run"]
+        assert part in script
+
+
+def _write_npm_sbom(folder: Path, package: dict, npm_exit: int = 0) -> tuple[int, str]:
+    """Run the npm step of the workflow with a stand-in for npm."""
+    _, script = _sbom_step("publish-typescript")
+    (folder / "package.json").write_text(json.dumps(package), encoding="utf-8")
+    (folder / "npm.json").write_text(json.dumps(NPM_SBOM), encoding="utf-8")
+    npm = folder / "npm"
+    npm.write_text(f"#!/bin/sh\ncat npm.json\nexit {npm_exit}\n", encoding="utf-8")
+    npm.chmod(0o755)
+    env = os.environ | {"PATH": f"{folder}:{os.environ['PATH']}", "RUNNER_TEMP": str(folder)}
+    done = subprocess.run(["bash", "-e", "-c", script], cwd=folder, env=env, check=False)
+    return done.returncode, (folder / "sbom.cdx.json").read_text(encoding="utf-8")
+
+
+def test_the_npm_sbom_has_the_name_of_the_package(tmp_path: Path) -> None:
+    package = json.loads((WORKFLOWS.parents[1] / "typescript/package.json").read_text())
+    code, written = _write_npm_sbom(tmp_path, package)
+    expected = copy.deepcopy(NPM_SBOM)
+    expected["metadata"]["component"]["name"] = "@asqav/sdk"
+    assert code == 0
+    assert json.loads(written) == expected
+
+
+@pytest.mark.parametrize("package", [{"version": "9.9.9"}, {"name": "", "version": "9.9.9"}])
+def test_negctl_a_package_without_a_name_gets_no_sbom(tmp_path: Path, package: dict) -> None:
+    code, written = _write_npm_sbom(tmp_path, package)
+    assert code != 0
+    assert written == ""
+
+
+def test_negctl_a_failed_npm_stops_the_release(tmp_path: Path) -> None:
+    code, _ = _write_npm_sbom(tmp_path, {"name": "@asqav/sdk"}, npm_exit=1)
+    assert code == 1
 
 
 @pytest.mark.parametrize("workflow, name, action, subject, ship", RELEASES)

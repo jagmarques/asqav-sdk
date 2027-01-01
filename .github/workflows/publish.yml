@@ -94,7 +94,17 @@ jobs:
           subject-path: ${{ steps.pack.outputs.tarball }}
       - name: Write the SBOM of the locked runtime dependencies
         working-directory: typescript
-        run: npm sbom --omit dev --sbom-format cyclonedx > "$RUNNER_TEMP/sbom.cdx.json"
+        # npm names the package after its folder, the signed file must not
+        run: |
+          set -euo pipefail
+          npm sbom --omit dev --sbom-format cyclonedx | node -e '
+            const read = (from) => JSON.parse(require("fs").readFileSync(from, "utf8"));
+            const sbom = read(0);
+            const { name } = read("package.json");
+            if (!name) throw new Error("package.json has no name");
+            sbom.metadata.component.name = name;
+            console.log(JSON.stringify(sbom, null, 2));
+          ' > "$RUNNER_TEMP/sbom.cdx.json"
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2
         with:
           subject-path: ${{ steps.pack.outputs.tarball }}
