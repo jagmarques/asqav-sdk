@@ -132,7 +132,7 @@ CALLS: dict[str, Callable[[], Any]] = {
 def test_answer_of_the_wrong_shape_is_a_response_error(
     server: Server, name: str, body: str
 ) -> None:
-    if name in ("list_agents", "sign_batch") and body == '{"x": 1}':
+    if name == "list_agents" and body == '{"x": 1}':
         pytest.skip("an absent list is an empty one here")
     server.answer(body)
     assert isinstance(outcome(CALLS[name]), asqav.AsqavResponseError)
@@ -140,10 +140,13 @@ def test_answer_of_the_wrong_shape_is_a_response_error(
 
 @pytest.mark.parametrize("name", ["list_agents", "sign_batch"])
 def test_member_that_is_no_list_is_a_response_error(server: Server, name: str) -> None:
-    server.answer({})
-    assert outcome(CALLS[name]) == []
     server.answer({"agents": None, "signatures": None})
     assert isinstance(outcome(CALLS[name]), asqav.AsqavResponseError)
+
+
+def test_an_absent_agent_list_is_an_empty_one(server: Server) -> None:
+    server.answer({})
+    assert outcome(CALLS["list_agents"]) == []
 
 
 @pytest.mark.parametrize("name", CALLS)

@@ -21,8 +21,8 @@ Both language halves version together; tags are independent (`py-v*`, `ts-v*`).
   signed (Python).** A changed document with a new hash and an old signature id is not `valid`.
   A document from before the SDK sent that digest is not `valid` either.
 - **`all_valid` is False for an empty signature list (Python).**
-- **`sign_batch` raises `AsqavResponseError` when the answer has another number of results than
-  the actions sent (Python).**
+- **`sign_batch` raises `AsqavResponseError` when the answer has no `signatures` list or another
+  number of results than the actions sent (Python).**
 - **`LocalQueue` refuses a folder that other users can open and that it cannot restrict (Python,
   not on Windows).** The `queue` and `sync` commands print the reason and exit 1.
 - **`asqav keys generate --out` never overwrites a file (both CLIs).** It writes the key only after

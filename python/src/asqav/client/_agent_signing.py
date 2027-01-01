@@ -10,7 +10,7 @@ from ..phases import sign_with_phases as _sign_with_phases
 from . import _transport
 from ._agent_sign import _signature_response
 from ._common import _hash_value
-from ._errors import _wrong_shape, require_list, require_object
+from ._errors import _wrong_shape, require_field, require_list
 from ._models import SignatureResponse
 from ._sign_body import _build_sign_body, _prepare_sign_context
 
@@ -99,13 +99,13 @@ class _AgentSigning:
         )
 
         results: list[SignatureResponse | None] = []
-        for sig in require_list(require_object(data).get("signatures", [])):
+        for sig in require_list(require_field(data, "signatures")):
             if sig is None:
                 results.append(None)
             else:
                 results.append(_signature_response(sig))
         # Results match actions by position, a short list would mix them up
-        if results and len(results) != len(action_types):
+        if len(results) != len(action_types):
             raise _wrong_shape(
                 f"sign-batch answered {len(results)} results for {len(action_types)} actions"
             )

@@ -123,9 +123,9 @@ def test_the_after_hook_gets_the_complete_receipt_once(door: Door) -> None:
     assert (receipt.payload, receipt.anchors) == (_answer()["payload"], _answer()["anchors"])
 
 
-def _batch_with_hooks(monkeypatch, answers: list[Any]) -> tuple[Any, list[tuple[str, str]]]:
+def _batch_with_hooks(monkeypatch, answer: dict[str, Any]) -> tuple[Any, list[tuple[str, str]]]:
     """Sign actions one and two and return the error and the hook calls."""
-    monkeypatch.setattr(_transport, "_post", lambda path, body: {"signatures": answers})
+    monkeypatch.setattr(_transport, "_post", lambda path, body: answer)
     seen: list[tuple[str, str]] = []
     for action in ("one", "two"):
         hooks.register_after(action, lambda r, a=action: seen.append((a, r.signature_id)))
@@ -134,11 +134,21 @@ def _batch_with_hooks(monkeypatch, answers: list[Any]) -> tuple[Any, list[tuple[
 
 
 def test_each_batch_hook_gets_the_receipt_of_its_own_action(monkeypatch) -> None:
-    error, seen = _batch_with_hooks(monkeypatch, [None, _answer(2)])
+    error, seen = _batch_with_hooks(monkeypatch, {"signatures": [None, _answer(2)]})
     assert error is None and seen == [("two", "sig_2")]
 
 
-@pytest.mark.parametrize("numbers", [[2], [1, 2, 3]], ids=["short", "long"])
+@pytest.mark.parametrize("numbers", [[], [2], [1, 2, 3]], ids=["empty", "short", "long"])
 def test_a_batch_answer_of_another_length_reaches_no_hook(monkeypatch, numbers) -> None:
-    error, seen = _batch_with_hooks(monkeypatch, [_answer(n) for n in numbers])
+    error, seen = _batch_with_hooks(monkeypatch, {"signatures": [_answer(n) for n in numbers]})
     assert isinstance(error, AsqavResponseError) and seen == []
+
+
+def test_a_batch_answer_without_signatures_reaches_no_hook(monkeypatch) -> None:
+    error, seen = _batch_with_hooks(monkeypatch, {})
+    assert isinstance(error, AsqavResponseError) and seen == []
+
+
+def test_negctl_a_batch_where_every_sign_failed_is_no_error(monkeypatch) -> None:
+    error, seen = _batch_with_hooks(monkeypatch, {"signatures": [None, None]})
+    assert error is None and seen == []
