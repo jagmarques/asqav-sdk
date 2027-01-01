@@ -6,7 +6,9 @@ import base64
 import copy
 import hashlib
 import importlib.util
+import io
 import json
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -85,9 +87,11 @@ class Release:
         }
         for name, value in env.items():
             monkeypatch.setenv(name, value)
+        self.held: dict[str, str] = {}
         monkeypatch.setattr(self.tool, "fetch", self._fetch)
+        monkeypatch.setattr(self.tool, "held_files", lambda version: self.held)
 
-    def _fetch(self, url: str) -> dict:
+    def _fetch(self, url: str, files: int = 0) -> dict:
         if url.endswith("/pypi/asqav/0.10.15/json"):
             return {"urls": self.shown}
         assert url.startswith("https://pypi.org/integrity/asqav/0.10.15/asqav-0.10.15")
@@ -227,6 +231,10 @@ def _other_digest(release: Release) -> None:
     release.shown[0]["digests"]["sha256"] = "0" * 64
 
 
+def _half_a_release(release: Release) -> None:
+    del release.shown[0]
+
+
 @pytest.mark.parametrize(
     "break_it, named",
     [
@@ -234,6 +242,7 @@ def _other_digest(release: Release) -> None:
         (_empty_bundle, "holds no attestation"),
         (_other_environment, "another publisher"),
         (_other_digest, "shows other files"),
+        (_half_a_release, "shows other files"),
     ],
 )
 def test_negctl_a_release_without_its_provenance_is_red(release, break_it, named) -> None:
@@ -241,6 +250,92 @@ def test_negctl_a_release_without_its_provenance_is_red(release, break_it, named
     break_it(release)
     release.refused("upload", named)
     assert not release.nothing_left()
+
+
+def _hold(release: Release, name: str) -> None:
+    """PyPI holds this file of the build since an upload that stopped half way."""
+    release.held = {
+        entry["filename"]: entry["digests"]["sha256"]
+        for entry in release.shown
+        if entry["filename"] == name
+    }
+
+
+@pytest.mark.parametrize("name", [SDIST, WHEEL])
+def test_a_rerun_finishes_a_half_upload(release: Release, name: str) -> None:
+    _hold(release, name)
+    held, *rest = release.run("upload")
+    assert held.startswith("pypi-attestations verify pypi ") and held.endswith(f"/{name}")
+    # Both files go to uv again, PyPI skips the one it holds
+    assert [line.split()[:2] for line in rest] == [
+        ["pypi-attestations", "sign"],
+        ["pypi-attestations", "verify"],
+        ["uv", "publish"],
+        ["pypi-attestations", "verify"],
+        ["pypi-attestations", "verify"],
+    ]
+    assert all(f"/dist/{file} " in rest[2] for file in (SDIST, WHEEL))
+
+
+@pytest.mark.parametrize("name", [SDIST, "asqav-0.10.15-cp312-cp312-linux_aarch64.whl"])
+def test_negctl_a_release_of_another_build_gets_no_file(release: Release, name: str) -> None:
+    # NEGCTL: PyPI holds one file more, with another digest or another name
+    _hold(release, WHEEL)
+    release.held[name] = "0" * 64
+    release.refused("upload", "holds files of another build")
+    assert release.logged() == []
+
+
+@pytest.mark.parametrize(
+    "break_it, named",
+    [(_no_bundle, "holds no attestation"), (_other_environment, "another publisher")],
+)
+def test_negctl_a_held_file_without_provenance_gets_no_second(release, break_it, named) -> None:
+    # NEGCTL: the digest is right, only the provenance of the held file is not
+    _hold(release, WHEEL)
+    break_it(release)
+    release.refused("upload", named)
+    assert release.logged() == []
+
+
+def _answers(monkeypatch: pytest.MonkeyPatch, tool, *answers) -> list[str]:
+    """PyPI gives these answers in turn, and the asked addresses are kept."""
+    asked, queue = [], list(answers)
+
+    def urlopen(url: str, timeout: int) -> io.BytesIO:
+        asked.append(url)
+        answer = queue.pop(0)
+        if isinstance(answer, int):
+            raise urllib.error.HTTPError(url, answer, "stand-in", {}, None)
+        return io.BytesIO(json.dumps(answer).encode())
+
+    monkeypatch.setattr(tool.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(tool.time, "sleep", lambda seconds: None)
+    return asked
+
+
+PAGE = {"urls": [{"filename": name, "digests": {"sha256": name}} for name in (SDIST, WHEEL)]}
+
+
+def test_only_a_404_means_that_pypi_holds_nothing(monkeypatch) -> None:
+    tool = _tool()
+    asked = _answers(monkeypatch, tool, 404, PAGE, 503)
+    assert tool.held_files("0.10.15") == {}
+    assert tool.held_files("0.10.15") == {SDIST: SDIST, WHEEL: WHEEL}
+    # NEGCTL: another error is no empty release
+    with pytest.raises(tool.urllib.error.HTTPError, match="503"):
+        tool.held_files("0.10.15")
+    assert asked == ["https://pypi.org/pypi/asqav/0.10.15/json"] * 3
+
+
+def test_the_read_waits_for_both_files(monkeypatch) -> None:
+    tool, half = _tool(), {"urls": PAGE["urls"][:1]}
+    _answers(monkeypatch, tool, 404, half, PAGE)
+    assert tool.fetch("https://pypi.org/release", 2) == PAGE
+    # NEGCTL: the second file never shows, so the caller sees the half release
+    monkeypatch.setattr(tool, "READ_TRIES", 2)
+    _answers(monkeypatch, tool, half, half)
+    assert tool.fetch("https://pypi.org/release", 2) == half
 
 
 def _jobs() -> dict:

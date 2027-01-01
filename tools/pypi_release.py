@@ -15,6 +15,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from http import HTTPStatus
 from pathlib import Path
 
 from cryptography import x509
@@ -118,18 +119,43 @@ def publish(files: list[Path], attestations: list[Path]) -> None:
     subprocess.run([*command, *files, *attestations], env=env, check=True)
 
 
-def fetch(url: str) -> dict:
-    """The JSON at the address, which PyPI can show a little after the upload."""
+def load(url: str) -> dict:
+    with urllib.request.urlopen(url, timeout=TIMEOUT_S) as response:
+        return json.load(response)
+
+
+def fetch(url: str, files: int = 0) -> dict:
+    """The JSON at the address, once PyPI shows it with that many files."""
     for left in reversed(range(READ_TRIES)):
         try:
-            with urllib.request.urlopen(url, timeout=TIMEOUT_S) as response:
-                return json.load(response)
+            page = load(url)
+            if not left or len(page.get("urls", [])) >= files:
+                return page
+            print(f"{url}: a file is missing, {left} tries left", file=sys.stderr)
         except urllib.error.URLError as error:
             print(f"{url}: {error}, {left} tries left", file=sys.stderr)
             if not left:
-                raise SystemExit(f"{url} can not be read after the upload") from error
+                raise SystemExit(f"{url} can not be read") from error
         time.sleep(READ_PAUSE_S)
     raise AssertionError("READ_TRIES is not positive")
+
+
+def release_url(version: str) -> str:
+    return f"{PYPI}/pypi/{PROJECT}/{version}/json"
+
+
+def digests(release: dict) -> dict[str, str]:
+    return {entry["filename"]: entry["digests"]["sha256"] for entry in release["urls"]}
+
+
+def held_files(version: str) -> dict[str, str]:
+    """What PyPI holds of this version before the upload, nothing on a 404."""
+    try:
+        return digests(load(release_url(version)))
+    except urllib.error.HTTPError as error:
+        if error.code != HTTPStatus.NOT_FOUND:
+            raise
+        return {}
 
 
 def check_provenance(path: Path, provenance: dict, ref: str, commit: str) -> None:
@@ -150,11 +176,22 @@ def check_provenance(path: Path, provenance: dict, ref: str, commit: str) -> Non
         subprocess.run([*verify, "--provenance-file", saved, path], check=True)
 
 
+def check_held(files: dict[Path, str], version: str, ref: str, commit: str) -> None:
+    """Let a rerun finish its own release, and never mix two builds in one."""
+    held = held_files(version)
+    if not held.items() <= {path.name: digest for path, digest in files.items()}.items():
+        raise SystemExit(f"PyPI holds files of another build of {version}: {held}")
+    check_shown([path for path in files if path.name in held], version, ref, commit)
+
+
 def read_back(files: dict[Path, str], version: str, ref: str, commit: str) -> None:
-    release = fetch(f"{PYPI}/pypi/{PROJECT}/{version}/json")
-    shown = {entry["filename"]: entry["digests"]["sha256"] for entry in release["urls"]}
+    shown = digests(fetch(release_url(version), len(files)))
     if shown != {path.name: digest for path, digest in files.items()}:
         raise SystemExit(f"PyPI shows other files for {version}: {shown}")
+    check_shown(list(files), version, ref, commit)
+
+
+def check_shown(files: list[Path], version: str, ref: str, commit: str) -> None:
     for path in files:
         provenance = fetch(f"{PYPI}/integrity/{PROJECT}/{version}/{path.name}/provenance")
         check_provenance(path, provenance, ref, commit)
@@ -168,6 +205,8 @@ def main(argv: list[str]) -> None:
     version = release_version(ref)
     files = release_files(Path(argv[1]), os.environ["SHA256SUMS"], version)
     if argv[0] == "upload":
+        check_held(files, version, ref, commit)
+        # PyPI answers 200 to a file it holds with the same digest
         publish(list(files), sign(list(files), ref, commit))
         read_back(files, version, ref, commit)
 
