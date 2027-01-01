@@ -47,3 +47,24 @@ def test_adapter_schema_rejects_unknown_control_key() -> None:
     res, note = adapter.schema(doc)
     assert res == "FAIL"
     assert "bogus" in note
+
+
+def test_oversized_nonce_is_refused_out_of_the_index() -> None:
+    from asqav.verifier.verify_receipt import MAX_NONCE_LENGTH, check_nonce
+
+    seen: set[str] = set()
+    result, _note = check_nonce(
+        {"nonce": "n" * (MAX_NONCE_LENGTH + 1), "issuer_id": "iss"}, seen
+    )
+    assert result == "FAIL"
+    assert seen == set()
+
+
+def test_nonce_index_stays_bounded_under_fresh_nonces() -> None:
+    from asqav.verifier.verify_receipt import MAX_NONCE_INDEX_ENTRIES, check_nonce
+
+    seen = set()
+    for i in range(MAX_NONCE_INDEX_ENTRIES + 50):
+        result, _note = check_nonce({"nonce": f"n{i}", "issuer_id": "iss"}, seen)
+        assert result == "PASS"
+    assert len(seen) <= MAX_NONCE_INDEX_ENTRIES

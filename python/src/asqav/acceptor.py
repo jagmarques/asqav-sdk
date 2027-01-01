@@ -4,6 +4,7 @@ Adds expiry, seq-downgrade and challenge rules on top of the shared verifier."""
 from __future__ import annotations
 
 import base64
+import hmac
 import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -42,6 +43,18 @@ class AcceptorDecision:
 
 # _parse_stamp is the verifier's canonical stamp parser (imported above): one
 # grammar for every time axis, so expiry refuses exactly what skew refuses
+def _uses_inband_key(receipt: dict) -> bool:
+    """True when the signing key travels in the receipt, not the key provider."""
+    if isinstance(receipt.get("signerPublicKey"), dict):
+        return True
+    proof = receipt.get("proof")
+    method = proof.get("verificationMethod") if isinstance(proof, dict) else None
+    if isinstance(method, str) and method.startswith("did:key:"):
+        return True
+    issuer = receipt.get("issuer")
+    return isinstance(issuer, str) and issuer.startswith("did:key:")
+
+
 def _payload_of(receipt: dict) -> dict:
     payload = receipt.get("payload")
     return payload if isinstance(payload, dict) else receipt
@@ -67,6 +80,16 @@ def check_peer_receipt(
             verdict=result.verdict,
             failure_class=result.failure_class,
             first_failing_edge=edge,
+            rule="verifier",
+        )
+
+    if _uses_inband_key(receipt):
+        return AcceptorDecision(
+            accepted=False,
+            reason="peer receipt carries its own signing key, not one the acceptor trusts",
+            verdict=result.verdict,
+            failure_class="unverifiable",
+            first_failing_edge="signing_key",
             rule="verifier",
         )
 
@@ -101,6 +124,19 @@ def check_peer_receipt(
                 rule="expiry",
             )
 
+    # Non-native adapters report expiry on this axis and the verdict never
+    # folds it (criterion 426), so admission must refuse what the axis failed
+    expiry_axis = result.axis("expiry")
+    if expiry_axis is not None and expiry_axis.result != "PASS":
+        return AcceptorDecision(
+            accepted=False,
+            reason=expiry_axis.note,
+            verdict=result.verdict,
+            failure_class=expiry_axis.failure_class or "invalid",
+            first_failing_edge="expiry",
+            rule="expiry",
+        )
+
     # A peer that carried a counter and stopped is the one case where absence is
     # not the legacy case: it is the transition that makes a gap uncheckable.
     if predecessor is not None:
@@ -131,7 +167,9 @@ def check_peer_receipt(
                 first_failing_edge="challenge_nonce",
                 rule="challenge",
             )
-        if answered != challenge:
+        if not isinstance(answered, str) or not hmac.compare_digest(
+            answered.encode("utf-8"), str(challenge).encode("utf-8")
+        ):
             return AcceptorDecision(
                 accepted=False,
                 reason="receipt answers a different challenge than the one issued",

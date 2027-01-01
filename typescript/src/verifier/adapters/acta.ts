@@ -131,6 +131,13 @@ export class ActaAdapter extends FormatAdapter {
     for (const f of ["alg", "kid", "sig"]) {
       if (!(f in s)) missing.push(`signature.${f}`);
     }
+    // Rev-02 Asqav profile: with `type`, `issuer_id` is required too
+    if ("type" in p) {
+      if (typeof p.type !== "string" || p.type.length === 0) {
+        return ["FAIL", "type must be a non-empty namespaced string"];
+      }
+      if (!("issuer_id" in p)) missing.push("issuer_id");
+    }
     if (missing.length > 0) {
       return ["FAIL", `missing required fields: ${missing.join(",")}`];
     }

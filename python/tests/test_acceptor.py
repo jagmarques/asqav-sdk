@@ -486,3 +486,69 @@ class TestDecodeReceipt:
         from asqav.acceptor import _decode_receipt
 
         assert _decode_receipt(b'{"a": 1, "a": 2}') is None
+
+
+def _raw_vec(name: str):
+    """A corpus vector as (receipt, key_material|None) without requiring jwks."""
+    d = _CORPUS / name
+    receipt = json.loads((d / "receipt.json").read_text())
+    key_material = None
+    for fname in ("jwks.json", "did_map.json"):
+        if (d / fname).exists():
+            key_material = json.loads((d / fname).read_text())
+    return receipt, key_material
+
+
+class TestInbandSigningKeysAreRefused:
+    """A receipt carrying its own key proves nothing about who issued it."""
+
+    def test_did_key_receipt_the_verifier_accepts_is_refused(self) -> None:
+        receipt, _ = _raw_vec("w3c-vc-08-didkey-happy-path")
+        result = verify(receipt, ADAPTERS)
+        assert result.verdict in (VERDICT_VERIFIED, VERDICT_VERIFIED_KEYED), result.verdict
+        got = check_peer_receipt(receipt)
+        assert not got.accepted
+        assert got.rule == "verifier"
+        assert got.first_failing_edge == "signing_key"
+        assert got.failure_class == "unverifiable"
+
+    def test_inline_signer_public_key_receipt_is_refused(self) -> None:
+        receipt, _ = _raw_vec("authproof-01-genesis-real-sdk")
+        result = verify(receipt, ADAPTERS)
+        assert result.verdict in (VERDICT_VERIFIED, VERDICT_VERIFIED_KEYED), result.verdict
+        got = check_peer_receipt(receipt)
+        assert not got.accepted
+        assert got.first_failing_edge == "signing_key"
+
+
+class TestNonNativeExpiryAxisRefusal:
+    """Non-native expiry rides the expiry axis, which the verdict never folds."""
+
+    def test_expired_w3c_receipt_is_refused_on_the_expiry_axis(self) -> None:
+        receipt, did_map = _raw_vec("w3c-vc-06-expired")
+        result = verify(receipt, ADAPTERS, key_provider=did_map)
+        expiry = result.axis("expiry")
+        assert result.verdict in (VERDICT_VERIFIED, VERDICT_VERIFIED_KEYED), result.verdict
+        assert expiry is not None and expiry.result == "FAIL"
+        got = check_peer_receipt(receipt, key_provider=did_map)
+        assert not got.accepted
+        assert got.rule == "expiry"
+        assert got.first_failing_edge == "expiry"
+
+
+class TestChallengeAnswerType:
+    def test_non_string_challenge_answer_is_refused(self) -> None:
+        doc, jwks, pred = _chained({"seq": 7}, {"seq": 8, "challenge_nonce": 12345})
+        got = check_peer_receipt(
+            doc, key_provider=jwks, predecessor=pred, challenge="12345"
+        )
+        assert not got.accepted
+        assert got.rule == "challenge"
+        assert got.failure_class == "invalid"
+
+    def test_matching_string_challenge_is_admitted(self) -> None:
+        doc, jwks, pred = _chained({"seq": 7}, {"seq": 8, "challenge_nonce": "12345"})
+        got = check_peer_receipt(
+            doc, key_provider=jwks, predecessor=pred, challenge="12345"
+        )
+        assert got.accepted, got.reason

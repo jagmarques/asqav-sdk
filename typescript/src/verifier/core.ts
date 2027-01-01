@@ -2,7 +2,7 @@
 /** Verdict rules live in semantic.ts; proves only what the bytes prove */
 
 import type { FormatAdapter, KeyProvider, VerificationContext } from "./adapter.js";
-import { compareCodePoints, exceedsDepth, hasLoneSurrogate } from "./canonical.js";
+import { compareCodePoints, exceedsDepth, hasLoneSurrogate, isRawFloatLeaf, MAX_CANONICAL_INTEGER } from "./canonical.js";
 import { FAIL, PASS, SKIPPED, verifySignature, type VerifyState } from "./crypto.js";
 import { REGISTRY_EDITION, REGISTRY_VERSION, hasNonFinite } from "./vrShim.js";
 import { notCheckedDeclaration, coverageDeclaration, type Coverage, type NotCheckedEntry } from "./not-checked.js";
@@ -256,6 +256,26 @@ const TOO_DEEP_NOTE = `receipt nesting exceeds the supported depth (> ${MAX_NEST
 
 const LONE_SURROGATE_NOTE = "receipt has a lone surrogate, so it has no canonical bytes";
 const NON_FINITE_NOTE = "receipt has a NaN or infinite number, so it has no canonical bytes";
+const UNSAFE_INTEGER_NOTE =
+  "an integer outside +/-2**53 has no exact double; raw-text ingest refuses it";
+
+/** Same refusal strict raw-text ingest gives, for an already parsed object */
+function holdsUnsafeInteger(value: unknown): boolean {
+  const stack: unknown[] = [value];
+  const seen = new Set<object>();
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (isRawFloatLeaf(node)) continue;
+    if (typeof node === "number") {
+      if (Number.isInteger(node) && Math.abs(node) > MAX_CANONICAL_INTEGER) return true;
+    } else if (node !== null && typeof node === "object") {
+      if (seen.has(node)) continue;
+      seen.add(node);
+      for (const item of Object.values(node)) stack.push(item);
+    }
+  }
+  return false;
+}
 
 /** One-axis unverified result for a pre-axis refusal (depth, profile range) */
 function earlyUnverified(fmt: string, note: string): VerifyResult {
@@ -310,6 +330,13 @@ export function verify(
     earlyNote = LONE_SURROGATE_NOTE;
   } else if (hasNonFinite(doc) || hasNonFinite(predecessor)) {
     earlyNote = NON_FINITE_NOTE;
+  } else if (
+    holdsUnsafeInteger(doc) ||
+    holdsUnsafeInteger(predecessor) ||
+    holdsUnsafeInteger(keyProvider) ||
+    holdsUnsafeInteger(resolved.originatingEnvelope)
+  ) {
+    earlyNote = UNSAFE_INTEGER_NOTE;
   } else {
     const predAd = predecessor === null ? null : detect(predecessor, adapters);
     earlyNote = ad.profilePrecheck(
