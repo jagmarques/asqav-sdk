@@ -53,7 +53,7 @@ export const BINDING_SCOPE = "envelope_minus_anchors";
 /** Interaction profile version this SDK can speak (must-understand). */
 export const PROFILE_VERSION = "0.1";
 
-const BINDING_MEMBERS = new Set([
+export const BINDING_MEMBERS = new Set([
   "envelope_hash",
   "receipt_ref",
   "expect_ack_from",
@@ -64,14 +64,18 @@ const BINDING_MEMBERS = new Set([
   "terms_digest",
 ]);
 
-function rejectNegativeZero(value: unknown): void {
+function rejectNegativeZero(value: unknown, parent?: object): void {
   if (typeof value === "number" && Object.is(value, -0)) {
-    throw new Error("counterparty_binding_malformed: terms carry a negative zero");
+    // Plain -0 in a float-preserving parse was the integer -0, Python's 0
+    if (parent === undefined || !isPreservedContainer(parent)) {
+      throw new Error("counterparty_binding_malformed: terms carry a negative zero");
+    }
+    return;
   }
   if (Array.isArray(value)) {
-    for (const item of value) rejectNegativeZero(item);
+    for (const item of value) rejectNegativeZero(item, value);
   } else if (isObject(value)) {
-    for (const item of Object.values(value)) rejectNegativeZero(item);
+    for (const item of Object.values(value)) rejectNegativeZero(item, value);
   }
 }
 

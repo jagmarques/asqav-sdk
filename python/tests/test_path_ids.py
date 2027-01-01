@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from dataclasses import fields
 from typing import Any
 
 import pytest
 
 from asqav import async_client, client
 from asqav.client import Agent, _transport, _verify
-from tests._security_helpers import BAD_ID, ENCODED_ID, caught, make_agent
+from tests._security_helpers import BAD_ID, ENCODED_ID, caught, make_agent, make_async_agent
 
 BASE = "https://api.example.test/api/v1"
 
@@ -119,25 +118,18 @@ def test_preflight_sends_the_agent_id_as_one_path_segment(monkeypatch) -> None:
     assert paths[0] == f"/agents/{ENCODED_ID}/status"
 
 
-def _async_agent(agent_id: str = "agt_123") -> async_client.AsyncAgent:
-    agent = make_agent(agent_id)
-    return async_client.AsyncAgent(
-        **{f.name: getattr(agent, f.name) for f in fields(agent) if f.init}
-    )
-
-
 ASYNC_CASES: dict[str, tuple[Callable[[], Any], str]] = {
     "get agent": (lambda: async_client.AsyncAgent.get(BAD_ID), "/agents/{}"),
-    "sign": (lambda: _async_agent(BAD_ID).sign("t", {}), "/agents/{}/sign"),
+    "sign": (lambda: make_async_agent(BAD_ID).sign("t", {}), "/agents/{}/sign"),
     "countersign agent": (
-        lambda: _async_agent(BAD_ID).countersign("sig_1"), "/agents/{}/countersign/sig_1",
+        lambda: make_async_agent(BAD_ID).countersign("sig_1"), "/agents/{}/countersign/sig_1",
     ),
     "countersign signature": (
-        lambda: _async_agent().countersign(BAD_ID), "/agents/agt_123/countersign/{}",
+        lambda: make_async_agent().countersign(BAD_ID), "/agents/agt_123/countersign/{}",
     ),
-    "end_session": (lambda: _in_session(_async_agent()).end_session(), "/sessions/{}"),
-    "preflight": (lambda: _async_agent(BAD_ID).preflight("t"), "/agents/{}/status"),
-    "verify": (lambda: _async_agent().verify(BAD_ID), BASE + "/verify/{}"),
+    "end_session": (lambda: _in_session(make_async_agent()).end_session(), "/sessions/{}"),
+    "preflight": (lambda: make_async_agent(BAD_ID).preflight("t"), "/agents/{}/status"),
+    "verify": (lambda: make_async_agent().verify(BAD_ID), BASE + "/verify/{}"),
 }
 
 

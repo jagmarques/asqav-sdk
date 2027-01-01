@@ -8,14 +8,16 @@ import errno
 import hashlib
 import json
 import os
+import stat
 import time
 from collections import OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import quote
 from uuid import uuid4
 
+from . import _private_fs
+from ._private_fs import write_private_file
 from .client._errors import refuse_lone_surrogate
 
 __all__ = ["LocalQueue", "local_sign"]
@@ -139,10 +141,8 @@ def _load_or_create_local_ed25519(
         encryption_algorithm=serialization.NoEncryption(),
     )
     tmp = key_path.parent / f".{key_path.name}.{uuid4().hex[:8]}.tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    write_private_file(tmp, pem)
     try:
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(pem)
         os.link(tmp, key_path)
     except FileExistsError:
         return _load_ed25519_pem(key_path, serialization, Ed25519PrivateKey)
@@ -250,6 +250,12 @@ class LocalQueue:
         # Items carry agent context: the queue dir is owner-only.
         with contextlib.suppress(OSError):
             self.queue_dir.chmod(0o700)
+        mode = stat.S_IMODE(self.queue_dir.stat().st_mode)
+        if _private_fs.POSIX_MODES and mode != 0o700:
+            raise PermissionError(
+                f"refusing queue dir {self.queue_dir}: mode is {mode:04o}, not 0700; "
+                "point ASQAV_QUEUE_DIR at a directory this user owns"
+            )
 
     def _latest_receipt_hash(self, agent_id: str) -> str:
         for item in reversed(self.list_pending()):
@@ -304,9 +310,7 @@ class LocalQueue:
         # Write-then-rename: a crash never leaves a truncated .json behind.
         filepath = self.queue_dir / f"{item_id}.json"
         tmp_path = self.queue_dir / f"{item_id}.json.tmp"
-        fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w") as fh:
-            fh.write(json.dumps(payload, indent=2))
+        write_private_file(tmp_path, json.dumps(payload, indent=2).encode("utf-8"))
         os.replace(tmp_path, filepath)
         return LocalReceiptId(
             item_id,
@@ -334,7 +338,7 @@ class LocalQueue:
         self, on_progress: Callable[[str, bool, str | None], Any] | None = None
     ) -> dict[str, Any]:
         from .client._sign_body import _build_sign_body
-        from .client._transport import _post
+        from .client._transport import _post, _segment
 
         self._reclaim_stale_claims()
         items = self.list_pending()
@@ -355,7 +359,7 @@ class LocalQueue:
                 # Same body builder as Agent.sign(): under hash-only the context
                 # is digested locally and never sent.
                 _post(
-                    f"/agents/{quote(str(agent_id), safe='')}/sign",
+                    f"/agents/{_segment(agent_id)}/sign",
                     _build_sign_body(
                         action_type=action_type,
                         context=context,

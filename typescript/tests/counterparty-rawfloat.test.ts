@@ -3,7 +3,11 @@
 
 import { describe, expect, it } from "vitest";
 
-import { computeEnvelopeHash, verifyCounterpartyBinding } from "../src/counterparty.js";
+import {
+  computeEnvelopeHash,
+  termsDigestOf,
+  verifyCounterpartyBinding,
+} from "../src/counterparty.js";
 import { canonicalJson } from "../src/jcs.js";
 import { parseJsonPreservingFloats, RawFloat } from "../src/verifier/index.js";
 import {
@@ -85,6 +89,16 @@ describe("verifyCounterpartyBinding on float-preserving input", () => {
     expect(r.label).toBe("mismatch");
     expect(r.valid).toBe(false);
   });
+});
+
+describe("termsDigestOf on float-preserving input", () => {
+  for (const c of FLOAT_TABLE.terms_cases) {
+    it(`gives Python's answer: ${c.name}`, () => {
+      const digest = (): string => termsDigestOf(parseJsonPreservingFloats(c.terms_text));
+      if (c.terms_digest === null) expect(digest).toThrow(c.error as string);
+      else expect(digest()).toBe(c.terms_digest);
+    });
+  }
 });
 
 describe("canonicalJson of a float literal", () => {

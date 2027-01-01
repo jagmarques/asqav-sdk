@@ -8,10 +8,13 @@ import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import {
   checkCounterpartyBinding,
   checkPayloadDigest,
+  counterpartyEnvelopeHash,
 } from "../src/verifier/vrShim.js";
+import { BINDING_SCOPE, PROFILE_VERSION, termsDigestOf } from "../src/counterparty.js";
 import { asqavJcs } from "../src/verifier/canonical.js";
 import { verify } from "../src/verifier/core.js";
 import { ADAPTERS } from "../src/verifier/index.js";
+import { verifyReceiptOffline } from "../src/index.js";
 
 const CASES_FILE = resolve(__dirname, "..", "..", "verifier", "axis-parity-cases.json");
 const TABLE = JSON.parse(readFileSync(CASES_FILE, "utf-8"));
@@ -129,7 +132,7 @@ describe("receipt-internal integrity parity", () => {
   });
 
   it("never lets a fabricated counterparty binding read as corroborated", () => {
-    const forged = { scope: "envelope_minus_anchors", receipt_ref: "sig_NEVER_EXISTED", envelope_hash: Buffer.alloc(32).toString("base64") };
+    const forged = { scope: BINDING_SCOPE, receipt_ref: "sig_NEVER_EXISTED", envelope_hash: Buffer.alloc(32).toString("base64") };
     const axis = verify(receipt({ counterparty_binding: forged }), ADAPTERS, jwks()).axes.find(
       (a) => a.axis === "counterparty",
     )!;
@@ -161,11 +164,14 @@ describe("receipt-internal integrity parity", () => {
   });
 
   // Genuinely Ed25519-signed over its final payload (criterion 727)
-  function genuinelySigned(digest: Record<string, unknown>): {
+  function genuinelySigned(
+    digest: Record<string, unknown>,
+    extra: Record<string, unknown> = {},
+  ): {
     doc: Record<string, unknown>;
     provider: Record<string, unknown>;
   } {
-    const doc = receipt({ payload_digest: digest });
+    const doc = receipt({ payload_digest: digest, ...extra });
     const payload = doc.payload as Record<string, unknown>;
     const { privateKey, publicKey } = generateKeyPairSync("ed25519");
     const sig = sign(null, Buffer.from(asqavJcs(payload)), privateKey).toString("base64");
@@ -204,5 +210,51 @@ describe("receipt-internal integrity parity", () => {
     expect(r.axes.find((a) => a.axis === "signature")!.result).toBe("PASS");
     const axis = r.axes.find((a) => a.axis === "payload_digest")!;
     expect(axis.result, axis.note).toBe("PASS");
+  });
+
+  // Every other axis passes here, so the binding alone decides the verdict
+  function verifiedWithBinding(change: Record<string, unknown>) {
+    const originator = receipt();
+    const terms = { fee: "0.50" };
+    const binding = {
+      scope: BINDING_SCOPE,
+      receipt_ref: "sig_origin",
+      envelope_hash: counterpartyEnvelopeHash(originator),
+      profile_version: PROFILE_VERSION,
+      terms,
+      terms_digest: termsDigestOf(terms),
+      ...change,
+    };
+    const { doc, provider } = genuinelySigned(
+      { hash: HONEST, size: asqavJcs(CTX).length },
+      { mode: "payload", counterparty_binding: binding },
+    );
+    const result = verifyReceiptOffline(doc, provider, null, originator);
+    return { result, axis: result.axes.find((a) => a.axis === "counterparty")! };
+  }
+
+  it("verifies a signed receipt whose counterparty terms match", () => {
+    const { result, axis } = verifiedWithBinding({});
+    expect(axis.result, axis.note).toBe("PASS");
+    expect(result.verdict, JSON.stringify(result.axes)).toBe("verified");
+  });
+
+  it.each([
+    [
+      "tampered terms",
+      { terms_digest: Buffer.alloc(32).toString("base64") },
+      "FAIL",
+      "invalid",
+      "counterparty_terms_mismatch",
+    ],
+    ["an unsupported profile version", { profile_version: "9.9" }, "SKIPPED", "unverifiable", "profile_unsupported"],
+  ])("does not verify a signed receipt with %s", (_name, change, state, failureClass, note) => {
+    const { result, axis } = verifiedWithBinding(change);
+    expect(axis.result, axis.note).toBe(state);
+    expect(axis.note).toContain(note);
+    expect(axis.failureClass).toBe(failureClass);
+    expect(result.verdict).toBe("unverified");
+    expect(result.failureClass).toBe(failureClass);
+    expect(result.firstFailingEdge).toBe("counterparty");
   });
 });

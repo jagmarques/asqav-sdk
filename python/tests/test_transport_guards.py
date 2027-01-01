@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import urllib.error
+import urllib.request
 from unittest.mock import MagicMock
 
 import httpx
 import pytest
 
 from asqav import async_client
-from asqav.client import APIError, _transport
+from asqav.client import APIError, AsqavConnectionError, _transport, export_audit_csv
 from tests._security_helpers import Resp, caught, patch_opener, redirecting_server
 
 HTTPS_BASE = "https://api.example.test/api/v1"
@@ -106,3 +108,17 @@ def test_a_refused_init_keeps_the_settings_in_use(monkeypatch, bad, error_type) 
     made[0].close.assert_not_called()
     _transport.init(api_key="sk_good")
     assert _transport._api_base == HTTPS_BASE
+
+
+def test_csv_export_without_httpx_refuses_http_and_maps_a_network_fault(monkeypatch) -> None:
+    def unreachable(request: urllib.request.Request) -> Resp:
+        raise urllib.error.URLError("connection refused")
+
+    opened = patch_opener(monkeypatch, unreachable)
+    monkeypatch.setattr(_transport, "_HTTPX_AVAILABLE", False)
+    monkeypatch.setattr(_transport, "_api_base", HTTP_BASE)
+    error = caught(export_audit_csv)
+    assert isinstance(error, ValueError) and opened == []
+    monkeypatch.setattr(_transport, "_api_base", HTTPS_BASE)
+    error = caught(export_audit_csv)
+    assert isinstance(error, AsqavConnectionError) and len(opened) == 1

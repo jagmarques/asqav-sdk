@@ -12,7 +12,11 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 from asqav._jcs import canonical_json
-from asqav.counterparty import compute_envelope_hash, verify_counterparty_binding
+from asqav.counterparty import (
+    compute_envelope_hash,
+    terms_digest_of,
+    verify_counterparty_binding,
+)
 
 TABLE = json.loads(
     (Path(__file__).resolve().parents[2] / "verifier" / "counterparty-float-cases.json").read_text()
@@ -64,6 +68,16 @@ def test_binding_label_follows_the_hash(case: dict) -> None:
     claimed = case["envelope_hash"] or UNRELATED_HASH
     result = verify_counterparty_binding(_ack(claimed), _envelope(case))
     assert result.label == ("matches" if case["envelope_hash"] else "unresolved")
+
+
+def test_terms_rows_are_python_output() -> None:
+    for case in TABLE["terms_cases"]:
+        terms = json.loads(case["terms_text"])
+        if case["terms_digest"] is None:
+            with pytest.raises(ValueError, match=case["error"]):
+                terms_digest_of(terms)
+        else:
+            assert terms_digest_of(terms) == case["terms_digest"]
 
 
 def test_float_repr_rows_are_python_output() -> None:

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from . import hooks as _hooks
 from ._http import require_secure_url
 from ._useragent import USER_AGENT
 from .client import (
@@ -18,6 +20,7 @@ from .client import (
     VerificationResponse,
 )
 from .client._agent_session import _blocking_policies
+from .client._agent_sign import _signature_response
 from .client._common import _parse_timestamp
 from .client._errors import (
     _connection_error,
@@ -210,18 +213,23 @@ class AsyncAgent:
         receipt_type: str | None = None,
         action_ref: str | None = None,
         compliance_mode: bool | None = None,
+        context_schema: dict[str, Any] | Callable[[dict[str, Any]], None] | None = None,
     ) -> SignatureResponse:
         from .client._errors import refuse_lone_surrogate
-        from .client._sign_body import _build_sign_body, _digest_result_value
+        from .client._sign_body import (
+            _build_sign_body,
+            _digest_result_value,
+            _prepare_sign_context,
+        )
 
-        if tool_name or model_name or parent_id:
-            context = dict(context) if context else {}
-            if tool_name:
-                context["_tool_name"] = tool_name
-            if model_name:
-                context["_model_name"] = model_name
-            if parent_id:
-                context["_parent_id"] = parent_id
+        action_type, context = _prepare_sign_context(
+            action_type=action_type,
+            context=context,
+            context_schema=context_schema,
+            tool_name=tool_name,
+            model_name=model_name,
+            parent_id=parent_id,
+        )
 
         refuse_lone_surrogate(
             {
@@ -256,28 +264,9 @@ class AsyncAgent:
             body["compliance_mode"] = compliance_mode
         data = await _async_post(f"/agents/{_segment(self.agent_id)}/sign", body)
 
-        return SignatureResponse(
-            signature=require_field(data, "signature"),
-            signature_id=require_field(data, "signature_id"),
-            action_id=require_field(data, "action_id"),
-            timestamp=require_field(data, "timestamp"),
-            verification_url=require_field(data, "verification_url"),
-            algorithm=data.get("algorithm"),
-            chain_hash=data.get("chain_hash") or data.get("record_hash"),
-            rfc3161_tsa=(data.get("rfc3161_timestamp") or {}).get("tsa"),
-            rfc3161_serial=(data.get("rfc3161_timestamp") or {}).get("serial_number"),
-            scan_result=data.get("scan_result"),
-            policy_digest=data.get("policy_digest"),
-            policy_decision=data.get("policy_decision", "permit"),
-            authorization_ref=data.get("authorization_ref"),
-            bitcoin_anchor=_parse_bitcoin_anchor(data.get("bitcoin_anchor")),
-            required_co_signers=data.get("required_co_signers"),
-            co_signatures=data.get("co_signatures"),
-            countersign_url=data.get("countersign_url"),
-            user_intent_verified=optional_bool(data, "user_intent_verified"),
-            action_ref=_resolve_action_ref(data),
-            previous_receipt_hash=_resolve_previous_receipt_hash(data),
-        )
+        response = _signature_response(data)
+        _hooks._dispatch_after(action_type, response)
+        return response
 
     async def attach_result(
         self,

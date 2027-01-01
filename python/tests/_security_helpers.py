@@ -5,16 +5,17 @@ from __future__ import annotations
 import urllib.request
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import fields, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from typing import Any
 
+from asqav.async_client import AsyncAgent
 from asqav.client import Agent
 
 from tests.test_client_hash_mode import _make_agent
 
-#: One id that would add a route and a query, and the one segment it must become.
+#: One id that would add a route and a query, and the segment it must become
 BAD_ID = "../x?y=1"
 ENCODED_ID = "..%2Fx%3Fy%3D1"
 
@@ -45,6 +46,11 @@ class Resp:
 
 def make_agent(agent_id: str = "agt_123") -> Agent:
     return replace(_make_agent(), agent_id=agent_id)
+
+
+def make_async_agent(agent_id: str = "agt_123") -> AsyncAgent:
+    agent = make_agent(agent_id)
+    return AsyncAgent(**{f.name: getattr(agent, f.name) for f in fields(agent) if f.init})
 
 
 def caught(call: Callable[[], Any]) -> Exception | None:
@@ -85,7 +91,7 @@ def _start_server(answer: Callable[[BaseHTTPRequestHandler], None]) -> Threading
 
 @contextmanager
 def redirecting_server() -> Iterator[tuple[str, list[dict[str, str]]]]:
-    """A loopback API that redirects to a second host, and what that host got."""
+    """A loopback API that redirects to a second host, and what it received."""
     hits: list[dict[str, str]] = []
 
     def steal(handler: BaseHTTPRequestHandler) -> None:
