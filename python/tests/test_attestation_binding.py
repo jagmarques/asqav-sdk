@@ -214,6 +214,17 @@ def test_an_answer_that_does_not_cover_the_document_is_refused(
     assert client.verify_attestation(document)["valid"] is False
 
 
+@pytest.mark.parametrize("named", ["sig_att", "sig_member"])
+def test_a_changed_document_is_refused_with_any_real_signature_id(
+    cloud: Cloud, named: str
+) -> None:
+    document = _generate()
+    document["agent_name"] = "forged-agent"
+    document["attestation_signature"]["signature_id"] = named
+    _rehash(document)
+    assert client.verify_attestation(document)["valid"] is False
+
+
 def test_another_embedded_signature_is_refused(cloud: Cloud) -> None:
     document = _generate()
     document["attestation_signature"]["signature"]["sig"] = "b3RoZXI"
