@@ -1,4 +1,4 @@
-"""Pull request jobs run on hosted runners, the publish job installs one npm."""
+"""Forks stay off our own runners, the publish job installs one npm."""
 
 from __future__ import annotations
 
@@ -8,9 +8,14 @@ import pytest
 import yaml
 
 from tests.test_publish_environments import PUBLISH_WORKFLOW
-from tests.test_publish_runner_isolation import WORKFLOWS, _triggers, _workflow_files
+from tests.test_publish_runner_isolation import (
+    PR_RUNNER,
+    WORKFLOWS,
+    _triggers,
+    _workflow_files,
+)
 
-HOSTED_LABELS = frozenset({"ubuntu-latest"})
+OWN_LABELS = """'["self-hosted","hz-ci-light"]'"""
 PR_TRIGGERS = frozenset({"pull_request", "pull_request_target"})
 PIN = "npm install -g npm@11.5.1"
 PIN_STEP = {"run": PIN}
@@ -38,14 +43,6 @@ WORKFLOW_KEYS = frozenset({"name", True, "concurrency", "permissions", "jobs"})
 JOB_KEYS = frozenset({"if", "runs-on", "timeout-minutes", "permissions", "environment", "steps"})
 
 
-def _is_hosted(runs_on: object) -> bool:
-    """True for hosted labels only; a runner group may bear any name."""
-    labels = [runs_on] if isinstance(runs_on, str) else runs_on
-    if not isinstance(labels, list) or not labels:
-        return False
-    return all(isinstance(label, str) and label in HOSTED_LABELS for label in labels)
-
-
 def _runner_problems(text: str) -> list[str]:
     doc = yaml.safe_load(text)
     if PR_TRIGGERS.isdisjoint(_triggers(doc)):
@@ -53,38 +50,46 @@ def _runner_problems(text: str) -> list[str]:
     return [
         f"{name} runs on {job.get('runs-on')!r}"
         for name, job in doc["jobs"].items()
-        if not _is_hosted(job.get("runs-on"))
+        if job.get("runs-on") != PR_RUNNER
     ]
 
 
-def test_pull_request_jobs_run_only_on_hosted_runners() -> None:
+def _planted(trigger: str, runs_on: object) -> str:
+    return yaml.safe_dump({"on": trigger, "jobs": {"a": {"runs-on": runs_on}}})
+
+
+def test_a_fork_reaches_no_own_runner() -> None:
     found = {path.name: _runner_problems(path.read_text()) for path in _workflow_files(WORKFLOWS)}
     assert {name: problems for name, problems in found.items() if problems} == {}
 
 
+@pytest.mark.parametrize("trigger", sorted(PR_TRIGGERS))
 @pytest.mark.parametrize(
     "runs_on",
     [
         "hz-ci-light",
-        "[self-hosted, hz-ci-light]",
-        "[ubuntu-latest, hz-ci-light]",
-        "[]",
+        ["self-hosted", "hz-ci-light"],
+        "ubuntu-latest",
+        [],
         "${{ matrix.os }}",
-        "{group: ubuntu-latest}",
-        "{labels: ubuntu-latest}",
-        "{group: ubuntu-latest, labels: ubuntu-latest}",
+        {"group": PR_RUNNER},
+        {"labels": PR_RUNNER},
+        [PR_RUNNER],
+        PR_RUNNER.replace("vars.CI_RUNS_ON_FORK", f"vars.CI_RUNS_ON_FORK || {OWN_LABELS}"),
+        PR_RUNNER.replace("==", "!="),
+        PR_RUNNER.replace("head.repo", "base.repo"),
+    ],
+    ids=[
+        "own label", "own labels", "hosted label", "no label", "matrix", "group", "labels key",
+        "list", "own runner as the fallback", "turned around", "base repository",
     ],
 )
-@pytest.mark.parametrize("trigger", sorted(PR_TRIGGERS))
-def test_any_other_runner_is_refused_for_pull_requests(trigger: str, runs_on: str) -> None:
-    job = f"jobs:\n  a:\n    runs-on: {runs_on}\n"
-    assert len(_runner_problems(f"on: {trigger}\n{job}")) == 1
-    assert _runner_problems(f"on: push\n{job}") == []
-
-
-@pytest.mark.parametrize("runs_on", ["ubuntu-latest", "[ubuntu-latest]"])
-def test_a_hosted_label_is_accepted(runs_on: str) -> None:
-    assert _runner_problems(f"on: pull_request\njobs:\n  a:\n    runs-on: {runs_on}\n") == []
+def test_NEGCTL_any_other_runner_is_refused_for_pull_requests(
+    trigger: str, runs_on: object
+) -> None:
+    assert len(_runner_problems(_planted(trigger, runs_on))) == 1
+    assert _runner_problems(_planted("push", runs_on)) == []
+    assert _runner_problems(_planted(trigger, PR_RUNNER)) == []
 
 
 def _action(step: dict) -> str:

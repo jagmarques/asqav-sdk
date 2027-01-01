@@ -11,6 +11,12 @@ import yaml
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
 PUBLISH_LABEL = "hz-publish"
 SUFFIXES = (".yml", ".yaml")
+#: The own light runner, or for a fork the pool that a repository variable names
+PR_RUNNER = (
+    "${{ fromJSON((!github.event.pull_request"
+    " || github.event.pull_request.head.repo.full_name == github.repository)"
+    """ && '["self-hosted","hz-ci-light"]' || vars.CI_RUNS_ON_FORK) }}"""
+)
 #: Every job that may write, all others keep the read-only default
 WRITE_GRANTS = {
     ("build-verifier-binary.yml", "release"): {"contents", "id-token", "attestations"},
@@ -33,7 +39,7 @@ def _uses_publish_runner(doc: dict) -> bool:
     jobs = doc.get("jobs") or {}
     for job in jobs.values():
         labels = _strings(job.get("runs-on"))
-        if any(PUBLISH_LABEL in s or "${{" in s for s in labels):
+        if any(PUBLISH_LABEL in s or ("${{" in s and s != PR_RUNNER) for s in labels):
             return True
     return False
 
@@ -130,6 +136,9 @@ def test_a_workflow_on_the_publish_runner_with_another_trigger_is_refused() -> N
     assert _problems("planted.yml", f"on: [push, workflow_dispatch]\n{job}")
     expr = "jobs:\n  j:\n    runs-on: ${{ matrix.os }}\n"
     assert _problems("planted.yml", f"on:\n  pull_request:\n{expr}")
+    near = yaml.safe_dump({"on": "pull_request", "jobs": {"j": {"runs-on": f"{PR_RUNNER} "}}})
+    assert _problems("planted.yml", near)
+    assert _problems("planted.yml", near.replace(f"{PR_RUNNER} ", PR_RUNNER)) == []
 
 
 def test_allowed_triggers_and_other_runners_pass() -> None:
