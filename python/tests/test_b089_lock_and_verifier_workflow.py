@@ -13,7 +13,8 @@ WORKFLOW = ROOT / ".github" / "workflows" / "build-verifier-binary.yml"
 BUILD_REQS = ROOT / "tools" / "verifier-build-requirements.txt"
 PUBLISH_REQS = ROOT / "tools" / "publish-build-requirements.txt"
 RELEASE_RUNNER = ["self-hosted", "hz-publish"]
-TAG_ONLY = "startsWith(github.ref, 'refs/tags/')"
+TAG_ONLY = "startsWith(github.ref, 'refs/tags/verifier-binary-')"
+ANY_TAG = "startsWith(github.ref, 'refs/tags/')"
 BUILD_LINE = "    runs-on: [self-hosted, hz-publish]\n    timeout-minutes: 30"
 DIGEST_CHECK = """echo "$SHA256  $(ls | grep -v '\\.sha256$')" | sha256sum --strict -c -"""
 SIGNING_ACTIONS = [
@@ -52,8 +53,8 @@ def assert_signed_bytes_stay_on_the_release_runner(text: str) -> None:
     jobs = yaml.safe_load(text)["jobs"]
     runners = {name: job["runs-on"] for name, job in jobs.items()}
     assert runners == {"build": RELEASE_RUNNER, "release": RELEASE_RUNNER}, runners
-    branch_runs = [name for name, job in jobs.items() if job.get("if") != TAG_ONLY]
-    assert not branch_runs, f"a branch can start {branch_runs} on the release runner"
+    open_to_all = [name for name, job in jobs.items() if job.get("if") != TAG_ONLY]
+    assert not open_to_all, f"another ref can start {open_to_all} on the release runner"
 
 
 def assert_verifier_workflow_hardened(text: str) -> None:
@@ -134,7 +135,8 @@ def test_uv_is_installed_before_it_exports_the_lock() -> None:
     ("old", "new", "named"),
     [
         (BUILD_LINE, BUILD_LINE.replace("hz-publish", "hz-ci-light"), "hz-ci-light"),
-        (f"    if: {TAG_ONLY}\n{BUILD_LINE}", BUILD_LINE, "a branch can start"),
+        (f"    if: {TAG_ONLY}\n{BUILD_LINE}", BUILD_LINE, "another ref can start"),
+        (f"{TAG_ONLY}\n{BUILD_LINE}", f"{ANY_TAG}\n{BUILD_LINE}", "another ref can start"),
     ],
 )
 def test_negctl_a_binary_from_another_runner_or_a_branch_fails(old, new, named) -> None:
