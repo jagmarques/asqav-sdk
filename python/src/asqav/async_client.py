@@ -38,7 +38,6 @@ from .client._transport import (
     _segment,
     _strict_response_json,
 )
-from .client._vocabulary import _resolve_action_ref, _resolve_previous_receipt_hash
 from .patterns import resolve_pattern
 from .retry import with_async_retry
 

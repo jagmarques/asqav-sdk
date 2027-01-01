@@ -1582,11 +1582,13 @@ def doctor() -> None:
     )
 
     # Check 2: API reachable
+    ready = False
     if api_key:
         import asqav
 
         try:
             asqav.init(api_key=api_key)
+            ready = True
             from asqav.client import health_check
 
             health_check()
@@ -1606,9 +1608,9 @@ def doctor() -> None:
             + "  API reachable (no key)"
         )
 
-    # Check 2b: force the stdlib fallback path (_urllib_request + _join_url) via
-    # /agents (only under the API prefix); /health passes with a broken join.
-    if api_key:
+    # Check 2b: probe the stdlib path on /agents, /health passes with a bad join
+    # A refused init keeps the default base, and the key must not go there
+    if ready:
         from asqav import client as _probe_mod
         from asqav.client import APIError as _APIError
 
@@ -1640,7 +1642,7 @@ def doctor() -> None:
     else:
         typer.echo(
             typer.style("SKIP", fg=typer.colors.YELLOW, bold=True)
-            + "  URL join probe (no key)"
+            + "  URL join probe (client not set up)"
         )
 
     # Check 3: API edge accepts this client (catches the Cloudflare 403/1010
