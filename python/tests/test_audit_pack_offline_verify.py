@@ -4,8 +4,10 @@ receipts, pending OTS anchors) and a minted RFC3161 pack, network refused."""
 from __future__ import annotations
 
 import base64
+import contextlib
 import copy
 import hashlib
+import io
 import json
 import os
 import socket
@@ -40,21 +42,51 @@ def _no_network(monkeypatch):
     monkeypatch.delenv("ASQAV_API_KEY", raising=False)
 
 
+_REAL_PACK_CACHE: dict | None = None
+_MINTED_CACHE: dict[tuple, dict] = {}
+
+
 def _real_pack() -> dict:
-    return vr._load(str(REAL_PACK))
+    global _REAL_PACK_CACHE
+    if _REAL_PACK_CACHE is None:
+        _REAL_PACK_CACHE = vr._load(str(REAL_PACK))
+    return copy.deepcopy(_REAL_PACK_CACHE)
 
 
-def _run_cli(tmp_path: Path, pack: dict, *extra: str) -> subprocess.CompletedProcess:
-    (tmp_path / "sitecustomize.py").write_text(SITECUSTOMIZE)
+def _run_cli(
+    tmp_path: Path, pack: dict, *extra: str, use_subprocess: bool = False
+) -> subprocess.CompletedProcess:
     path = tmp_path / "pack.json"
     path.write_text(json.dumps(pack))
-    env = {k: v for k, v in os.environ.items() if k != "ASQAV_API_KEY"}
-    path_entries = os.pathsep.join([str(tmp_path), str(Path(pv.__file__).parents[2])])
-    env.update(PYTHONPATH=path_entries, ASQAV_API_URL=DEAD_BASE, ASQAV_API_BASE=DEAD_BASE)
-    code = "import sys; from asqav.cli import app; sys.argv[0] = 'asqav'; app()"
     argv = ["audit-pack", "verify", "--offline", str(path), *extra]
-    return subprocess.run(
-        [sys.executable, "-c", code, *argv], cwd=tmp_path, capture_output=True, text=True, env=env
+    if use_subprocess:
+        (tmp_path / "sitecustomize.py").write_text(SITECUSTOMIZE)
+        env = {k: v for k, v in os.environ.items() if k != "ASQAV_API_KEY"}
+        path_entries = os.pathsep.join([str(tmp_path), str(Path(pv.__file__).parents[2])])
+        env.update(PYTHONPATH=path_entries, ASQAV_API_URL=DEAD_BASE, ASQAV_API_BASE=DEAD_BASE)
+        code = "import sys; from asqav.cli import app; sys.argv[0] = 'asqav'; app()"
+        return subprocess.run(
+            [sys.executable, "-c", code, *argv],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+    from asqav.cli import app
+
+    stdout_buf, stderr_buf = io.StringIO(), io.StringIO()
+    saved_argv = sys.argv
+    exit_code = 0
+    try:
+        sys.argv = ["asqav", *argv]
+        with contextlib.redirect_stdout(stdout_buf), contextlib.redirect_stderr(stderr_buf):
+            app()
+    except SystemExit as exc:
+        exit_code = exc.code if isinstance(exc.code, int) else (1 if exc.code else 0)
+    finally:
+        sys.argv = saved_argv
+    return subprocess.CompletedProcess(
+        ["asqav", *argv], exit_code, stdout_buf.getvalue(), stderr_buf.getvalue()
     )
 
 
@@ -76,7 +108,7 @@ def _write_jwks(tmp_path: Path, jwks: dict) -> str:
 
 def test_real_pack_verifies_offline_with_sockets_refused(tmp_path: Path) -> None:
     jwks = _write_jwks(tmp_path, _real_pack()["jwks"])
-    proc = _run_cli(tmp_path, _real_pack(), "--jwks", jwks, "--output", "json")
+    proc = _run_cli(tmp_path, _real_pack(), "--jwks", jwks, "--output", "json", use_subprocess=True)
     report = _json_report(proc)
     assert proc.returncode == 2, proc.stdout + proc.stderr
     assert report["status"] == pv.NOT_OFFLINE and report["trust"]["anchored"] is True
@@ -248,28 +280,39 @@ def _seal(pack: dict, sk, pk: bytes) -> dict:
 
 def _minted(seqs=(1, 2, 3), *, carry_tsa=False, expires_at="2099-01-01T00:00:00.000000Z") -> dict:
     """An RFC3161-anchored chain, holder and TSA keys, sealed by the key."""
-    from dilithium_py.ml_dsa import ML_DSA_65
+    cache_key = (tuple(seqs), carry_tsa, expires_at)
+    if cache_key not in _MINTED_CACHE:
+        from dilithium_py.ml_dsa import ML_DSA_65
 
-    pk, sk = ML_DSA_65.keygen()
-    receipts, tsa_keys, prev = [], [], "0" * 64
-    for seq in seqs:
-        payload = _payload(seq, prev, expires_at)
-        entry, tsa = _sign_entry(sk, payload, seq)
-        receipts.append(entry)
-        tsa_keys.append(tsa)
-        prev = hashlib.sha256(vr.canonical_json(payload)).hexdigest()
-    key = {"kid": "minted-key-01", "issuer_id": ORG, "org_id": ORG, "agent_id": AGENT,
-           "alg": "ML-DSA-65", "status": "active", "public_key": base64.b64encode(pk).decode()}
-    pack = {
-        "organization_id": ORG, "start": "2026-06-19T00:00:00", "end": "2026-06-20T00:00:00",
-        "agent_id": None, "only_compliance": True, "algorithm_registry_version": "2026-05-04.v1",
-        "receipts": receipts, "revocation_manifest": [], "regime_mapping": {},
-        "jwks": {"keys": [key]},
-    }
-    if carry_tsa:
-        pack["tsa_trust"] = tsa_keys
-    return {"pack": _seal(pack, sk, pk), "jwks": {"keys": [dict(key)]}, "tsa": tsa_keys,
-            "sk": sk, "pk": pk}
+        pk, sk = ML_DSA_65.keygen()
+        receipts, tsa_keys, prev = [], [], "0" * 64
+        for seq in seqs:
+            payload = _payload(seq, prev, expires_at)
+            entry, tsa = _sign_entry(sk, payload, seq)
+            receipts.append(entry)
+            tsa_keys.append(tsa)
+            prev = hashlib.sha256(vr.canonical_json(payload)).hexdigest()
+        key = {"kid": "minted-key-01", "issuer_id": ORG, "org_id": ORG, "agent_id": AGENT,
+               "alg": "ML-DSA-65", "status": "active", "public_key": base64.b64encode(pk).decode()}
+        pack = {
+            "organization_id": ORG,
+            "start": "2026-06-19T00:00:00",
+            "end": "2026-06-20T00:00:00",
+            "agent_id": None,
+            "only_compliance": True,
+            "algorithm_registry_version": "2026-05-04.v1",
+            "receipts": receipts,
+            "revocation_manifest": [],
+            "regime_mapping": {},
+            "jwks": {"keys": [key]},
+        }
+        if carry_tsa:
+            pack["tsa_trust"] = tsa_keys
+        _MINTED_CACHE[cache_key] = {
+            "pack": _seal(pack, sk, pk), "jwks": {"keys": [dict(key)]}, "tsa": tsa_keys,
+            "sk": sk, "pk": pk,
+        }
+    return copy.deepcopy(_MINTED_CACHE[cache_key])
 
 
 def _tsa_files(tmp_path: Path, tsa_keys: list) -> list:

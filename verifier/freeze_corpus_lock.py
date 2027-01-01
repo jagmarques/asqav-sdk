@@ -78,9 +78,21 @@ def _lock_digest(lock: dict) -> str:
     return hashlib.sha256(_jcs_bytes(body)).hexdigest()
 
 
-def _mldsa_signing_section(message_hex: str, signature_hex: str) -> dict:
+def _mldsa_kat(message_hex: str) -> tuple[bytes, bytes, bytes]:
     seed = hashlib.sha256(MLDSA_SEED_PHRASE).digest()
-    pk, _sk = ML_DSA_65.key_derive(seed)
+    pk, sk = ML_DSA_65.key_derive(seed)
+    signature = ML_DSA_65.sign(sk, bytes.fromhex(message_hex), deterministic=True)
+    return seed, pk, signature
+
+
+def _mldsa_signing_section(
+    message_hex: str, signature_hex: str, *, seed_pk: tuple[bytes, bytes] | None = None
+) -> dict:
+    if seed_pk is None:
+        seed = hashlib.sha256(MLDSA_SEED_PHRASE).digest()
+        pk, _sk = ML_DSA_65.key_derive(seed)
+    else:
+        seed, pk = seed_pk
     return {
         "algorithm": "ML-DSA-65",
         "derivation": f"seed = SHA-256 of the ASCII phrase {MLDSA_SEED_PHRASE.decode()!r}",
@@ -121,14 +133,17 @@ def _rolling_version(root: Path, files: list[dict]) -> tuple[int, list[dict]]:
     return version + 1, history
 
 
-def freeze_fingerprint_corpus() -> str:
+def freeze_fingerprint_corpus(
+    _kat: tuple[str, bytes, bytes, bytes] | None = None,
+) -> str:
     root = _ROOT / "conformance"
-    vectors = json.loads((root / "vectors.json").read_text())
-    kat = next(v for v in vectors["vectors"] if v["name"] == KAT_VECTOR_NAME)
-    message = bytes.fromhex(kat["sha256"])
-    seed = hashlib.sha256(MLDSA_SEED_PHRASE).digest()
-    _pk, sk = ML_DSA_65.key_derive(seed)
-    signature = ML_DSA_65.sign(sk, message, deterministic=True)
+    if _kat is None:
+        vectors = json.loads((root / "vectors.json").read_text())
+        kat = next(v for v in vectors["vectors"] if v["name"] == KAT_VECTOR_NAME)
+        message_hex = kat["sha256"]
+        seed, pk, signature = _mldsa_kat(message_hex)
+    else:
+        message_hex, seed, pk, signature = _kat
     files = _file_pins(root)
     version, history = _rolling_version(root, files)
     lock = {
@@ -147,8 +162,9 @@ def freeze_fingerprint_corpus() -> str:
                 "are not reproducible; verification is deterministic and that is what audits."
             ),
             "mldsa65": _mldsa_signing_section(
-                kat["sha256"],
+                message_hex,
                 signature.hex(),
+                seed_pk=(seed, pk),
             ),
             "known_answer_message_note": (
                 f"the 32-byte SHA-256 digest of the canonical bytes of vector "
@@ -162,16 +178,19 @@ def freeze_fingerprint_corpus() -> str:
     return lock["digest"]
 
 
-def freeze_verifier_corpus() -> str:
+def freeze_verifier_corpus(
+    _kat: tuple[str, bytes, bytes, bytes] | None = None,
+) -> str:
     root = _HERE / "conformance-vectors"
-    vectors = json.loads(
-        (root.parent.parent / "conformance" / "vectors.json").read_text()
-    )
-    kat = next(v for v in vectors["vectors"] if v["name"] == KAT_VECTOR_NAME)
-    message = bytes.fromhex(kat["sha256"])
-    seed = hashlib.sha256(MLDSA_SEED_PHRASE).digest()
-    _pk, sk = ML_DSA_65.key_derive(seed)
-    signature = ML_DSA_65.sign(sk, message, deterministic=True)
+    if _kat is None:
+        vectors = json.loads(
+            (root.parent.parent / "conformance" / "vectors.json").read_text()
+        )
+        kat = next(v for v in vectors["vectors"] if v["name"] == KAT_VECTOR_NAME)
+        message_hex = kat["sha256"]
+        seed, pk, signature = _mldsa_kat(message_hex)
+    else:
+        message_hex, seed, pk, signature = _kat
     ed_pub = (
         Ed25519PrivateKey.from_private_bytes(bytes.fromhex(ACTA_ED25519_SEED_HEX))
         .public_key()
@@ -210,7 +229,9 @@ def freeze_verifier_corpus() -> str:
                 "signing": "Ed25519 per RFC 8032: deterministic, signature bytes reproduce",
             },
             "mldsa65": {
-                **_mldsa_signing_section(kat["sha256"], signature.hex()),
+                **_mldsa_signing_section(
+                    message_hex, signature.hex(), seed_pk=(seed, pk)
+                ),
                 "used_by": ["asqav-12-time-edge-expiry"],
             },
         },
@@ -222,8 +243,12 @@ def freeze_verifier_corpus() -> str:
 
 
 def main() -> None:
-    fp = freeze_fingerprint_corpus()
-    vv = freeze_verifier_corpus()
+    vectors = json.loads((_ROOT / "conformance" / "vectors.json").read_text())
+    kat = next(v for v in vectors["vectors"] if v["name"] == KAT_VECTOR_NAME)
+    message_hex = kat["sha256"]
+    shared_kat = (message_hex, *_mldsa_kat(message_hex))
+    fp = freeze_fingerprint_corpus(_kat=shared_kat)
+    vv = freeze_verifier_corpus(_kat=shared_kat)
     print(f"conformance/{LOCK_NAME} digest: {fp}")
     print(f"verifier/conformance-vectors/{LOCK_NAME} digest: {vv}")
 

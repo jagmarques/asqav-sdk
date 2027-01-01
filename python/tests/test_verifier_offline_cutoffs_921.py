@@ -5,16 +5,22 @@
 from __future__ import annotations
 
 import base64
+import contextlib
+import copy
 import inspect
+import io
 import json
+import socket
 import subprocess
 import sys
 import urllib.parse
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from asqav.verifier import verify_receipt as _vr
 from asqav.verifier.verify_receipt import (
     CUTOFF_AXES,
     FAILURE_INVALID,
@@ -103,14 +109,51 @@ CLI = "\n".join(
 )
 
 
+_MINTED_CACHE: dict[tuple, tuple] = {}
+
+
 def _minted(key=None, **payload_overrides):
     """A receipt that verifies offline, its jwks (key entry updated by key) and
     its issued_at instant."""
-    payload, sig, jwks = _signed(**payload_overrides)
-    jwks["keys"][0].update(key or {})
-    envelope, tsa_pk = _trusted_envelope(payload, sig, kid="k1")
-    issued = datetime.fromisoformat(payload["issued_at"].replace("Z", "+00:00"))
-    return envelope, jwks, tsa_pk, issued
+    cache_key = (
+        tuple(sorted((key or {}).items())),
+        tuple(sorted(payload_overrides.items())),
+    )
+    if cache_key not in _MINTED_CACHE:
+        payload, sig, jwks = _signed(**payload_overrides)
+        jwks["keys"][0].update(key or {})
+        envelope, tsa_pk = _trusted_envelope(payload, sig, kid="k1")
+        issued = datetime.fromisoformat(payload["issued_at"].replace("Z", "+00:00"))
+        _MINTED_CACHE[cache_key] = (envelope, jwks, tsa_pk, issued)
+    envelope, jwks, tsa_pk, issued = _MINTED_CACHE[cache_key]
+    return copy.deepcopy(envelope), copy.deepcopy(jwks), tsa_pk, issued
+
+
+@contextlib.contextmanager
+def _in_process_socket_ban(attempts: list):
+    saved = (
+        socket.socket.connect,
+        socket.socket.connect_ex,
+        socket.create_connection,
+        socket.getaddrinfo,
+    )
+
+    def _patch(obj, attr, fn):
+        setattr(obj, attr, fn)
+
+    def _record(name, target):
+        attempts.append((name, str(target)))
+
+    _socket_ban(_patch, _record)
+    try:
+        yield
+    finally:
+        (
+            socket.socket.connect,
+            socket.socket.connect_ex,
+            socket.create_connection,
+            socket.getaddrinfo,
+        ) = saved
 
 
 def _attempts(stderr: str) -> list:
@@ -126,9 +169,15 @@ def _assert_no_egress(attempts: list) -> None:
     assert not attempts, f"{MARKER}: network attempt(s) recorded: {attempts}"
 
 
-def _verify(envelope, jwks, tsa_pk, script=STRUCTURED, **pins):
-    """run_structured of this tree under the socket ban, out of process."""
+def _verify(envelope, jwks, tsa_pk, script=STRUCTURED, *, in_process=True, **pins):
+    """run_structured of this tree under the socket ban (in-process by default)."""
     pins = {k: v.isoformat() if isinstance(v, datetime) else v for k, v in pins.items()}
+    if in_process and script is STRUCTURED:
+        attempts: list = []
+        with _in_process_socket_ban(attempts):
+            out = _vr.run_structured(envelope, jwks, None, trusted_tsa_keys=[tsa_pk], **pins)
+        _assert_no_egress(attempts)
+        return out
     args = {"envelope": envelope, "jwks": jwks, "tsa": tsa_pk.hex(), "pins": pins}
     proc = subprocess.run(
         [sys.executable, "-I", "-c", script],
@@ -142,7 +191,30 @@ def _verify(envelope, jwks, tsa_pk, script=STRUCTURED, **pins):
     return json.loads(proc.stdout)
 
 
-def _run_cli(argv, *, demand_offline=True):
+def _run_cli(argv, *, demand_offline=True, in_process=True):
+    if in_process:
+        attempts: list = []
+        stdout_buf, stderr_buf = io.StringIO(), io.StringIO()
+        saved_argv = sys.argv
+        code = 0
+        try:
+            sys.argv = ["verify_receipt", *argv]
+            with (
+                _in_process_socket_ban(attempts),
+                contextlib.redirect_stdout(stdout_buf),
+                contextlib.redirect_stderr(stderr_buf),
+            ):
+                code = _vr.main()
+        except SystemExit as exc:
+            code = exc.code if isinstance(exc.code, int) else (1 if exc.code else 0)
+        finally:
+            sys.argv = saved_argv
+        if demand_offline:
+            _assert_no_egress(attempts)
+        proc = SimpleNamespace(
+            returncode=code, stdout=stdout_buf.getvalue(), stderr=stderr_buf.getvalue()
+        )
+        return proc, attempts
     proc = subprocess.run(
         [sys.executable, "-I", "-c", CLI],
         input=json.dumps({"argv": argv}),
@@ -208,7 +280,15 @@ def test_held_pin_passes_its_axis(pin) -> None:
 
 def test_unpinned_run_keeps_policy_resolution_and_verdict() -> None:
     envelope, jwks, tsa_pk, _ = _minted()
-    out = _verify(envelope, jwks, tsa_pk, policy_digest=None, at_time=None, status_cutoff=None)
+    out = _verify(
+        envelope,
+        jwks,
+        tsa_pk,
+        in_process=False,
+        policy_digest=None,
+        at_time=None,
+        status_cutoff=None,
+    )
     assert out["verdict"] == VERDICT_VERIFIED
     assert POLICY_DIGEST_RESOLUTION in _unjudged(out)
     assert CUTOFF_AXES["policy_digest"] not in [a["name"] for a in out["axes"]]
@@ -281,7 +361,10 @@ def test_status_cutoff_before_the_revocation_stays_skipped_without_an_anchor() -
     pinned = _verify(envelope, jwks, tsa_pk, status_cutoff=issued + HOUR / 2)
     assert _axis(unpinned, "status_cutoff")["result"] == "SKIPPED"
     assert _axis(pinned, "status_cutoff")["result"] == "SKIPPED"
-    assert (pinned["verdict"], pinned["failure_class"]) == (VERDICT_UNVERIFIED, FAILURE_UNVERIFIABLE)
+    assert (pinned["verdict"], pinned["failure_class"]) == (
+        VERDICT_UNVERIFIED,
+        FAILURE_UNVERIFIABLE,
+    )
 
 
 def test_status_cutoff_before_the_revocation_passes_under_an_anchored_cutoff() -> None:
@@ -386,8 +469,10 @@ def test_cli_fetch_without_offline_is_caught_by_the_ban(tmp_path) -> None:
     envelope, jwks, tsa_pk, _ = _minted()
     pins = {"policy_digest": envelope["payload"]["policy_digest"]}
     args = _cli_args(tmp_path, envelope, jwks, tsa_pk, pins, jwks_arg=False, offline=False)
-    proc, attempts = _run_cli(args, demand_offline=False)
+    proc, attempts = _run_cli(args, demand_offline=False, in_process=False)
     assert proc.returncode != 0
-    assert any(name == "create_connection" and JWKS_HOST in target for name, target in attempts), attempts
+    assert any(
+        name == "create_connection" and JWKS_HOST in target for name, target in attempts
+    ), attempts
     with pytest.raises(AssertionError, match="network attempt"):
         _assert_no_egress(attempts)

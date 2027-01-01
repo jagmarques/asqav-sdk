@@ -7,12 +7,14 @@ module also owns the README vector index format (criterion 821).
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import importlib.util
 import json
 import shutil
 import subprocess
 import sys
+from functools import lru_cache
 from pathlib import Path
 
 import pytest
@@ -52,9 +54,23 @@ def _jcs_bytes(obj: object) -> bytes:
     ).encode("utf-8")
 
 
-def _load_lock(path: Path) -> dict:
+@lru_cache(maxsize=4)
+def _load_lock_cached(path: Path) -> dict:
     assert path.exists(), f"missing lock file: {path}"
     return json.loads(path.read_text())
+
+
+def _load_lock(path: Path) -> dict:
+    return copy.deepcopy(_load_lock_cached(path))
+
+
+@lru_cache(maxsize=2)
+def _mldsa_kat(seed_hex: str, message_hex: str) -> tuple[bytes, bytes, bytes]:
+    seed = bytes.fromhex(seed_hex)
+    pk, sk = ML_DSA_65.key_derive(seed)
+    message = bytes.fromhex(message_hex)
+    signature = ML_DSA_65.sign(sk, message, deterministic=True)
+    return pk, message, signature
 
 
 def _locks() -> list[tuple[Path, Path, str]]:
@@ -153,12 +169,9 @@ def test_ed25519_corpus_seed_rederives_the_public_key() -> None:
 def test_mldsa_corpus_seed_gives_signature_byte_parity(lock_path) -> None:
     lock = _load_lock(lock_path)
     mldsa = lock["signing"]["mldsa65"]
-    seed = bytes.fromhex(mldsa["seed_hex"])
-    pk, sk = ML_DSA_65.key_derive(seed)
-    assert pk.hex() == mldsa["public_key_hex"], "published ML-DSA seed does not match its key"
     kat = mldsa["known_answer"]
-    message = bytes.fromhex(kat["message_hex"])
-    signature = ML_DSA_65.sign(sk, message, deterministic=True)
+    pk, message, signature = _mldsa_kat(mldsa["seed_hex"], kat["message_hex"])
+    assert pk.hex() == mldsa["public_key_hex"], "published ML-DSA seed does not match its key"
     assert signature.hex() == kat["signature_hex"], (
         "ML-DSA-65 signature bytes drifted from the pinned KAT: deterministic signing "
         "must reproduce them exactly"
@@ -258,9 +271,14 @@ def test_lock_rejects_em_dash_readme(tmp_path: Path) -> None:
     # The negative control runs the real lock checker over a copy that carries
     # an em dash, then re-freezes that copy and checks it a second time.
     corpus = tmp_path / "corpus"
-    corpus.mkdir()
-    shutil.copytree(_REPO_ROOT / "verifier", corpus / "verifier")
+    (corpus / "verifier").mkdir(parents=True)
     shutil.copytree(_REPO_ROOT / "conformance", corpus / "conformance")
+    shutil.copytree(
+        _REPO_ROOT / "verifier" / "conformance-vectors",
+        corpus / "verifier" / "conformance-vectors",
+    )
+    for script_name in ("check_corpus_lock.sh", "freeze_corpus_lock.py"):
+        shutil.copy2(_REPO_ROOT / "verifier" / script_name, corpus / "verifier" / script_name)
     readme = corpus / "verifier" / "conformance-vectors" / "README.md"
     readme.write_text(readme.read_text(encoding="utf-8") + " " + EM_DASH, encoding="utf-8")
     check = corpus / "verifier" / "check_corpus_lock.sh"

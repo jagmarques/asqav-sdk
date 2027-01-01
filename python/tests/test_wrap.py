@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import base64
+import contextlib
+import io
 import json
 import os
 import select
+import shutil
 import signal
+import socket
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -19,6 +24,18 @@ pytest.importorskip("cryptography")
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 CLI = [sys.executable, "-c", "from asqav.cli import app; app()"]
+WRAP_FAST = [
+    sys.executable,
+    "-c",
+    (
+        "import sys; from asqav.wrap import ChainError, run_wrap\n"
+        "try:\n"
+        "    sys.exit(run_wrap(sys.argv[3:], sys.argv[1], sys.argv[2] or None))\n"
+        "except (ChainError, OSError, ValueError) as exc:\n"
+        "    print(f'Error: {exc}', file=sys.stderr)\n"
+        "    sys.exit(1)"
+    ),
+]
 NO_NETWORK = """
 import socket
 def refuse(*args, **kwargs):
@@ -50,6 +67,45 @@ def call(number: int, tool: str = "read_file", **arguments: object) -> str:
     return json.dumps({"jsonrpc": "2.0", "id": number, "method": "tools/call", "params": params})
 
 
+@contextlib.contextmanager
+def _no_network():
+    saved = (
+        socket.socket.connect,
+        socket.socket.connect_ex,
+        socket.getaddrinfo,
+        socket.gethostbyname,
+    )
+
+    def refuse(*_args, **_kwargs):
+        raise OSError("network blocked in tests")
+
+    socket.socket.connect = socket.socket.connect_ex = refuse
+    socket.getaddrinfo = socket.gethostbyname = refuse
+    try:
+        yield
+    finally:
+        (
+            socket.socket.connect,
+            socket.socket.connect_ex,
+            socket.getaddrinfo,
+            socket.gethostbyname,
+        ) = saved
+
+
+@contextlib.contextmanager
+def _temp_env(overrides: dict[str, str]):
+    saved = {k: os.environ.get(k) for k in overrides}
+    os.environ.update(overrides)
+    try:
+        yield
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
 class Bench:
     def __init__(self, tmp: Path) -> None:
         self.tmp, self.out, self.seen = tmp, tmp / "t.json", tmp / "seen.txt"
@@ -65,8 +121,54 @@ class Bench:
             "ASQAV_LOCAL_KEY_PATH": str(tmp / "key.pem"),
         }
 
-    def cli(self, *args: str, text: str = "", **env: str) -> Done:
-        return self.run(*CLI, *args, text=text, **env)
+    def _in_process_env(self, extra: dict[str, str]) -> dict[str, str]:
+        return {
+            "HOME": str(self.tmp),
+            "ASQAV_API_URL": "http://stub.invalid",
+            "ASQAV_LOCAL_KEY_PATH": str(self.tmp / "key.pem"),
+            **extra,
+        }
+
+    def cli(self, *args: str, text: str = "", use_subprocess: bool = False, **env: str) -> Done:
+        if use_subprocess:
+            return self.run(*CLI, *args, text=text, **env)
+        from asqav.cli import app
+
+        stdout_buf, stderr_buf = io.StringIO(), io.StringIO()
+        saved_argv = sys.argv
+        code = 0
+        raw_in = text.encode("utf-8", errors="surrogateescape")
+        with (
+            tempfile.TemporaryFile() as in_f,
+            tempfile.TemporaryFile() as out_f,
+            _temp_env(self._in_process_env(env)),
+            _no_network(),
+        ):
+            in_f.write(raw_in)
+            in_f.seek(0)
+            saved_fd0, saved_fd1 = os.dup(0), os.dup(1)
+            try:
+                os.dup2(in_f.fileno(), 0)
+                os.dup2(out_f.fileno(), 1)
+                sys.argv = ["asqav", *args]
+                with (
+                    contextlib.redirect_stdout(stdout_buf),
+                    contextlib.redirect_stderr(stderr_buf),
+                ):
+                    app()
+            except SystemExit as exc:
+                code = exc.code if isinstance(exc.code, int) else (1 if exc.code else 0)
+            finally:
+                sys.argv = saved_argv
+                sys.stdout.flush() if not sys.stdout.closed else None
+                os.dup2(saved_fd0, 0)
+                os.dup2(saved_fd1, 1)
+                os.close(saved_fd0)
+                os.close(saved_fd1)
+            out_f.seek(0)
+            fd_out = out_f.read().decode("utf-8", errors="surrogateescape")
+        combined_out = stdout_buf.getvalue() + fd_out
+        return Done(["asqav", *args], code, combined_out, stderr_buf.getvalue())
 
     def run(self, *command: str, text: str = "", **env: str) -> Done:
         try:
@@ -78,19 +180,24 @@ class Bench:
             return Done(command, "hang", "", "")
 
     def live(self, *server: str) -> subprocess.Popen:
-        command = [*CLI, "wrap", "--local", "--out", str(self.out), "--", *(server or self.server)]
+        command = [*WRAP_FAST, str(self.out), "", *(server or self.server)]
         return subprocess.Popen(
             command, env=self.env, text=True, bufsize=1,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         )
 
-    def wrap(self, *lines: str, server: list[str] | None = None) -> Done:
+    def wrap(
+        self, *lines: str, server: list[str] | None = None, use_subprocess: bool = False
+    ) -> Done:
         text = "".join(f"{line}\n" for line in lines)
         command = server or self.server
-        return self.cli("wrap", "--local", "--out", str(self.out), "--", *command, text=text)
+        return self.cli(
+            "wrap", "--local", "--out", str(self.out), "--", *command,
+            text=text, use_subprocess=use_subprocess,
+        )
 
-    def verify(self, *args: str, **env: str) -> Done:
-        return self.cli("verify", str(self.out), *args, **env)
+    def verify(self, *args: str, use_subprocess: bool = False, **env: str) -> Done:
+        return self.cli("verify", str(self.out), *args, use_subprocess=use_subprocess, **env)
 
     def contexts(self) -> list[dict]:
         return [r["payload"]["context"] for r in json.loads(self.out.read_text())["receipts"]]
@@ -143,7 +250,7 @@ def bench(tmp_path: Path) -> Bench:
 def test_every_call_is_signed_and_the_chain_verifies(bench: Bench) -> None:
     listing = '{"jsonrpc":"2.0","id":0,"method":"tools/list"}'
     calls = [call(n, f"tool_{n}", path="secret-value") for n in range(1, 4)]
-    run = bench.wrap(listing, *calls)
+    run = bench.wrap(listing, *calls, use_subprocess=True)
     assert run.returncode == 0, run.stderr
     assert [json.loads(line)["id"] for line in run.stdout.splitlines()] == [0, 1, 2, 3]
     assert bench.seen.read_text().splitlines() == [listing, *calls]
@@ -152,7 +259,7 @@ def test_every_call_is_signed_and_the_chain_verifies(bench: Bench) -> None:
     assert names == ["tool_1", "tool_2", "tool_3", "asqav:wrap-end"]
     assert "secret-value" not in bench.out.read_text()
     assert bench.out.stat().st_mode & 0o077 == 0
-    checked = bench.verify("--strict")
+    checked = bench.verify("--strict", use_subprocess=True)
     assert checked.returncode == 0, checked.stdout + checked.stderr
     assert checked.stdout.startswith("VALID: 3 tool calls, 4 receipts")
 
@@ -227,6 +334,14 @@ def _reseed(receipts: list) -> None:
     receipts.insert(1, receipts[0])
 
 
+@pytest.fixture(scope="module")
+def _three_call_chain(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
+    base = Bench(tmp_path_factory.mktemp("three_call"))
+    run = base.wrap(call(1), call(2), call(3))
+    assert run.returncode == 0, run.stderr
+    return base.out, base.tmp / "key.pem"
+
+
 @pytest.mark.parametrize(
     ("change", "problem"),
     [
@@ -238,10 +353,13 @@ def _reseed(receipts: list) -> None:
         (lambda r: r.pop(), "no end receipt"),
     ],
 )
-def test_negctl_a_changed_file_is_refused(bench: Bench, change, problem: str) -> None:
+def test_negctl_a_changed_file_is_refused(
+    bench: Bench, _three_call_chain: tuple[Path, Path], change, problem: str
+) -> None:
     # NEGCTL: verify the changed file through the same command
-    run = bench.wrap(call(1), call(2), call(3))
-    assert run.returncode == 0, run.stderr
+    chain_src, key_src = _three_call_chain
+    shutil.copy2(chain_src, bench.out)
+    shutil.copy2(key_src, bench.tmp / "key.pem")
     bench.edit(change)
     checked = bench.verify("--strict")
     assert checked.returncode == 1
@@ -722,74 +840,87 @@ def _busy_output_run(bench: Bench, mode: str, count: int = 24) -> tuple[Done, di
 
 @pytest.mark.parametrize("failure", ["missing", "constructor", "register", "observe", "all"])
 @pytest.mark.parametrize("closed", [True, False])
-def test_missing_poll_keeps_the_writer_deadline(bench: Bench, closed: bool, failure: str) -> None:
-    code = """
-import os, select, sys
-from types import SimpleNamespace
-import asqav.wrap as w
+def test_missing_poll_keeps_the_writer_deadline(
+    monkeypatch: pytest.MonkeyPatch, closed: bool, failure: str
+) -> None:
+    from types import SimpleNamespace
 
-now = 0.0
-w.time = SimpleNamespace(monotonic=lambda: now)
-failure = sys.argv[2]
-faults = []
-def refuse(*args):
-    faults.append(failure)
-    if failure == "register":
-        raise PermissionError("registration denied")
-    raise OSError("poll unavailable")
-def observer():
-    register = refuse if failure == "register" else lambda *args: None
-    return SimpleNamespace(register=register, poll=refuse)
+    from asqav import wrap as w
 
-api = {key: getattr(select, key) for key in dir(select) if key not in ("poll", "POLLHUP")}
-if failure == "all":
-    api = {}
-if failure != "missing":
-    api.update(poll=refuse if failure == "constructor" else observer,
-               POLLIN=1, POLLHUP=16, POLLERR=8, POLLNVAL=32)
-w.select = SimpleNamespace(**api)
-reader, writer = os.pipe()
-os.write(writer, b"still queued")
-if sys.argv[1] == "True":
-    os.close(writer)
-with os.fdopen(reader, "rb", buffering=0) as pipe:
-    child = SimpleNamespace(stdout=pipe, poll=lambda: 0, terminate=lambda: None,
-                            wait=lambda timeout: 0)
-    state = w._RelayState(child)
-    state.pause_read(True)
-    data = b""
-    if sys.argv[1] == "True" and not ("kqueue" in api or "epoll" in api):
-        queue = w.queue.Queue()
-        w._read_output(pipe, queue, state)
-        data = b"".join(w._queued_chunks(queue, state))
-    def advance(timeout):
-        global now
-        now += 0.25
-        state.progress()
-        if now >= 4:
-            state.output_done = True
-    state.lock.wait = advance
-    w._await_relay(state)
-    print("outcome", now, state.error, data or pipe.read(12))
-    print("faults", len(faults), "lookahead", state.lookahead, file=sys.stderr)
-if sys.argv[1] != "True":
-    os.close(writer)
-"""
-    run = bench.run(sys.executable, "-c", code, str(closed), failure)
-    assert run.returncode == 0, run.stderr
-    if failure != "missing":
-        assert int(run.stderr.split("faults ")[1].split()[0]) > 0, run.stderr
+    now = 0.0
+    monkeypatch.setattr(w, "time", SimpleNamespace(monotonic=lambda: now))
+    faults: list[str] = []
+
+    def refuse(*_args):
+        faults.append(failure)
+        if failure == "register":
+            raise PermissionError("registration denied")
+        raise OSError("poll unavailable")
+
+    def observer():
+        register = refuse if failure == "register" else lambda *_args: None
+        return SimpleNamespace(register=register, poll=refuse)
+
+    base_select = select
+    api = {
+        key: getattr(base_select, key)
+        for key in dir(base_select)
+        if key not in ("poll", "POLLHUP")
+    }
     if failure == "all":
-        assert "lookahead 4" in run.stderr, run.stderr
-    if closed:
-        assert run.stdout.startswith("outcome 4.0 None "), run.stdout
-    else:
-        assert run.stdout.startswith(
-            "outcome 3.0 command exited with status 0, but stdout did not reach EOF"
+        api = {}
+    if failure != "missing":
+        api.update(
+            poll=refuse if failure == "constructor" else observer,
+            POLLIN=1,
+            POLLHUP=16,
+            POLLERR=8,
+            POLLNVAL=32,
         )
+    monkeypatch.setattr(w, "select", SimpleNamespace(**api))
+    reader, writer = os.pipe()
+    os.write(writer, b"still queued")
+    if closed:
+        os.close(writer)
+    try:
+        with os.fdopen(reader, "rb", buffering=0) as pipe:
+            child = SimpleNamespace(
+                stdout=pipe, poll=lambda: 0, terminate=lambda: None, wait=lambda timeout: 0
+            )
+            state = w._RelayState(child)
+            state.pause_read(True)
+            data = b""
+            if closed and not ("kqueue" in api or "epoll" in api):
+                queue = w.queue.Queue()
+                w._read_output(pipe, queue, state)
+                data = b"".join(w._queued_chunks(queue, state))
+
+            def advance(timeout):
+                nonlocal now
+                now += 0.25
+                state.progress()
+                if now >= 4:
+                    state.output_done = True
+
+            state.lock.wait = advance
+            w._await_relay(state)
+            outcome = f"outcome {now} {state.error} {data or pipe.read(12)}"
+    finally:
+        if not closed:
+            os.close(writer)
+    if failure != "missing":
+        assert len(faults) > 0
+    if failure == "all":
+        assert state.lookahead == 4
+    if closed:
+        assert outcome.startswith("outcome 4.0 None "), outcome
+    else:
+        assert outcome.startswith(
+            "outcome 3.0 command exited with status 0, but stdout did not reach EOF"
+        ), outcome
     if failure == "all" and not closed:
-        assert "no hangup probe works" in run.stdout, run.stdout
-    assert run.stdout.strip().endswith("b'still queued'")
+        assert "no hangup probe works" in outcome
+    assert outcome.strip().endswith("b'still queued'")
 
 
 def test_read_ahead_stops_at_byte_limit_and_resumes_in_order(monkeypatch):
@@ -845,7 +976,9 @@ def test_partial_drain_keeps_byte_wait_off_the_read_clock(monkeypatch, drained):
 
     now = 0.0
     monkeypatch.setattr(wrap, "time", SimpleNamespace(monotonic=lambda: now))
-    child = SimpleNamespace(stdout=None, poll=lambda: 0, terminate=lambda: None, wait=lambda timeout: 0)
+    child = SimpleNamespace(
+        stdout=None, poll=lambda: 0, terminate=lambda: None, wait=lambda timeout: 0
+    )
     state = wrap._RelayState(child)
     chunks = queue.Queue(maxsize=wrap._QUEUE_DEPTH * state.lookahead)
     cap = wrap._QUEUE_DEPTH * wrap._READ_SIZE
@@ -861,7 +994,9 @@ def test_partial_drain_keeps_byte_wait_off_the_read_clock(monkeypatch, drained):
         assert next(stream) == small
     waiting = threading.Event()
     real_wait = state.lock.wait
-    writer = threading.Thread(target=wrap._queue_output, args=(b"z" * size, chunks, state), daemon=True)
+    writer = threading.Thread(
+        target=wrap._queue_output, args=(b"z" * size, chunks, state), daemon=True
+    )
     ticks = iter([0.125, 1.125, 2.875, 3.0])
 
     def advance(timeout):
@@ -941,7 +1076,9 @@ def test_busy_inherited_stdout_full_queue_fails_closed(bench: Bench, mode: str) 
 @pytest.mark.parametrize(("mode", "count"), [
     ("eof", 24), ("eof", 48), ("portable-eof", 48), ("portable-eof", 96),
 ])
-def test_full_queue_prompt_eof_allows_finite_slow_drain(bench: Bench, mode: str, count: int) -> None:
+def test_full_queue_prompt_eof_allows_finite_slow_drain(
+    bench: Bench, mode: str, count: int
+) -> None:
     run, observed, line = _busy_output_run(bench, mode, count)
     assert run.returncode == 0, run.stderr
     elapsed = observed["returned"] - observed["child_exit"]
