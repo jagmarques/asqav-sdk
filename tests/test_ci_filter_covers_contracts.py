@@ -8,7 +8,7 @@ import yaml
 
 CI = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "ci.yml"
 REQUIRED = {
-    "python": ("contracts/**", "verifier/artifact_probe/**"),
+    "python": ("contracts/**", "verifier/artifact_probe/**", "tools/stage-npm-tarball.sh"),
     "typescript": ("contracts/**",),
     "verifier": ("contracts/**",),
 }

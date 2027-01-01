@@ -40,6 +40,7 @@ jobs:
               - 'verifier/independent-runs.json'
               - 'verifier/commit-rewrite-map.json'
               - 'tools/publish-build-requirements.txt'
+              - 'tools/stage-npm-tarball.sh'
               - 'tools/verifier-build-requirements.txt'
               - 'verifier/float-repr-cases.json'
               - 'verifier/generate_float_repr_cases.py'

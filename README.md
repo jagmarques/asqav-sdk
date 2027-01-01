@@ -223,8 +223,10 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). The short version:
 3. Open a PR against `main`. CI must be green to land. Direct pushes to `main` are blocked.
 
 **Releases** are driven by prefixed tags: `py-v*` publishes to PyPI via OIDC, `ts-v*`
-publishes to npm via the `NPM_TOKEN` secret. Bump the manifest, update
-[CHANGELOG.md](CHANGELOG.md), then tag and push.
+stages the package on npm, and a maintainer approves it there with 2FA. Each staged
+tarball has its build attestation on GitHub, not on npm: fetch the file with
+`npm pack @asqav/sdk` and run `gh attestation verify <file> -R jagmarques/asqav-sdk`.
+Bump the manifest, update [CHANGELOG.md](CHANGELOG.md), then tag and push.
 
 ## Plans
 
