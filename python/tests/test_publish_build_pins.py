@@ -38,6 +38,16 @@ def test_every_python_build_requirement_has_a_hash() -> None:
     assert lines and [x for x in lines if not PINNED.fullmatch(x)] == []
 
 
+def test_python_release_writes_its_sbom_with_the_hashed_uv() -> None:
+    # setup-uv trusts a fetched manifest for a uv newer than its own list
+    assert "astral-sh/setup-uv" not in PUBLISH.read_text()
+    assert re.search(r"^uv==", REQUIREMENTS.read_text(), re.MULTILINE), "uv has no hash"
+    runs = _runs("publish-python")
+    (install,) = [i for i, line in enumerate(runs) if REQUIREMENTS.name in line]
+    (export,) = [i for i, line in enumerate(runs) if line.startswith("uv export")]
+    assert install < export
+
+
 def test_typescript_release_installs_npm_only_from_a_checked_tarball() -> None:
     runs = _runs("publish-typescript")
     installs = [line for line in runs if line.startswith("npm install")]
