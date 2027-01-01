@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import stat
 from collections.abc import Iterator
@@ -10,8 +11,10 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import load_pem_private_key
 
-from asqav import local
+from asqav import local, verify_receipt_offline
 from tests._security_helpers import caught
 
 posix_only = pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
@@ -30,8 +33,28 @@ def test_a_queued_item_is_signed_without_an_inherited_key(
     tmp_path: Path, inherited_key: Path
 ) -> None:
     local.LocalQueue(queue_dir=str(tmp_path / "queue")).enqueue("agt_1", "api:call", {})
-    assert len(list((tmp_path / "queue").glob("*.json"))) == 1
+    [path] = (tmp_path / "queue").glob("*.json")
+    item = json.loads(path.read_text())
+    assert (item["signed"], item["self_signed"]) == (True, True)
+    assert verify_receipt_offline(item["receipt"], item["jwks"])["verdict"] == "verified"
     assert not inherited_key.exists()
+
+
+@posix_only
+def test_a_new_local_key_has_mode_0600_under_a_closing_umask(
+    monkeypatch, tmp_path: Path
+) -> None:
+    key_path = tmp_path / "local.pem"
+    monkeypatch.setenv("ASQAV_LOCAL_KEY_PATH", str(key_path))
+    old = os.umask(0o777)
+    try:
+        error = caught(lambda: local._load_or_create_local_ed25519(tmp_path, False))
+    finally:
+        os.umask(old)
+    assert error is None
+    assert stat.S_IMODE(key_path.stat().st_mode) == 0o600
+    key = load_pem_private_key(key_path.read_bytes(), password=None)
+    assert isinstance(key, Ed25519PrivateKey)
 
 
 @posix_only

@@ -60,8 +60,12 @@ def test_join_keeps_query_string() -> None:
 
 
 class _FakeResponse:
-    def __init__(self, body: bytes = b"{}") -> None:
+    def __init__(self, url: str, body: bytes = b"{}") -> None:
+        self._url = url
         self._body = body
+
+    def geturl(self) -> str:
+        return self._url
 
     def __enter__(self) -> "_FakeResponse":
         return self
@@ -87,7 +91,7 @@ def test_urllib_fallback_requests_same_url_as_httpx(
 
     def fake_urlopen(request: urllib.request.Request, timeout: float = 0) -> _FakeResponse:
         captured["url"] = request.full_url
-        return _FakeResponse()
+        return _FakeResponse(request.full_url)
 
     monkeypatch.setattr(client_mod._transport, "_api_key", "sk_test")
     monkeypatch.setattr(client_mod._transport, "_api_base", base)
@@ -110,7 +114,7 @@ def test_urllib_fallback_never_strips_api_prefix(
 
     def fake_urlopen(request: urllib.request.Request, timeout: float = 0) -> _FakeResponse:
         captured["url"] = request.full_url
-        return _FakeResponse()
+        return _FakeResponse(request.full_url)
 
     monkeypatch.setattr(client_mod._transport, "_api_key", "sk_test")
     monkeypatch.setattr(client_mod._transport, "_api_base", BASE_WITH_PATH)

@@ -12,6 +12,7 @@ from typer.testing import CliRunner
 
 from asqav import __version__
 from asqav.cli import app
+from asqav.credentials import resolve_api_base
 
 runner = CliRunner()
 
@@ -454,7 +455,7 @@ def test_agents_list(mock_init: MagicMock, mock_get: MagicMock) -> None:
     assert "alpha" in result.output
     assert "agent_001" in result.output
     assert "beta" in result.output
-    mock_init.assert_called_once_with(api_key="sk_test")
+    mock_init.assert_called_once_with(api_key="sk_test", base_url=resolve_api_base())
 
 
     # agents list prints message when no agents exist.

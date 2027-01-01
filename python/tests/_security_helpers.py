@@ -33,7 +33,7 @@ class Resp:
         status: int | None = None,
     ) -> None:
         self._body = body
-        self._final_url = final_url
+        self.final_url = final_url
         self.status = status
 
     def __enter__(self) -> Resp:
@@ -45,8 +45,8 @@ class Resp:
     def read(self) -> bytes:
         return self._body
 
-    def geturl(self) -> str:
-        return self._final_url or ""
+    def geturl(self) -> str | None:
+        return self.final_url
 
 
 def make_agent(agent_id: str = "agt_123") -> Agent:
@@ -96,7 +96,10 @@ def patch_opener(monkeypatch, answer: Callable[[urllib.request.Request], Resp]) 
 
     def fake_open(_self: object, request: Any, *_args: Any, **_kwargs: Any) -> Resp:
         opened.append(request.full_url)
-        return answer(request)
+        response = answer(request)
+        if response.final_url is None:
+            response.final_url = request.full_url
+        return response
 
     monkeypatch.setattr(urllib.request.OpenerDirector, "open", fake_open)
     return opened

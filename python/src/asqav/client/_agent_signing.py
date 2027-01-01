@@ -10,7 +10,7 @@ from ..phases import sign_with_phases as _sign_with_phases
 from . import _transport
 from ._agent_sign import _signature_response
 from ._common import _hash_value
-from ._errors import _wrong_shape, require_field, require_list
+from ._errors import _wrong_shape, refuse_lone_surrogate, require_field, require_list
 from ._models import SignatureResponse
 from ._sign_body import _build_sign_body, _prepare_sign_context
 
@@ -82,6 +82,7 @@ class _AgentSigning:
                 context=a.get("context") or {},
                 context_schema=context_schema,
             )
+            refuse_lone_surrogate({"action_type": action_type, "context": context})
             action_types.append(action_type)
             # Same per-item builder as sign(): the context is digested locally.
             body_actions.append(

@@ -45,7 +45,7 @@ def _api(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_urllib_transport_refuses_http_before_sending_the_key(monkeypatch) -> None:
-    opened = patch_opener(monkeypatch, lambda request: Resp())
+    opened = patch_opener(monkeypatch, lambda request: Resp(final_url=request.full_url))
     monkeypatch.setattr(_transport, "_api_base", HTTP_BASE)
     error = caught(lambda: _transport._urllib_request("GET", "/agents"))
     assert isinstance(error, ValueError) and "https" in str(error)
@@ -59,10 +59,12 @@ class Wire:
         self.built: list[str] = []
         self.sent: list[tuple[str, str | None]] = []
         self.body = OK_BODY
+        self.status = 200
+        self.headers: dict[str, str] = {}
 
     def answer(self, request: httpx.Request) -> httpx.Response:
         self.sent.append((str(request.url), request.headers.get("X-API-Key")))
-        return httpx.Response(200, content=self.body)
+        return httpx.Response(self.status, headers=self.headers, content=self.body)
 
     def patch(self, monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
         real = getattr(httpx, kind)
@@ -105,12 +107,22 @@ def test_an_httpx_client_sends_nothing_over_http_to_another_host(
 
 
 @pytest.mark.parametrize("call", CALLS.values(), ids=CALLS)
-def test_NEGCTL_an_answer_that_is_no_json_is_an_error(
+def test_an_answer_that_is_no_json_is_an_error(
     wire: Wire, call: Callable[[], Any]
 ) -> None:
     wire.body = b"<html>"
     assert isinstance(caught(call), AsqavResponseError)
     assert len(wire.sent) == 1
+
+
+@pytest.mark.parametrize("call", CALLS.values(), ids=CALLS)
+def test_NEGCTL_a_redirect_with_a_valid_body_is_refused(
+    wire: Wire, call: Callable[[], Any]
+) -> None:
+    wire.status, wire.headers = 302, {"Location": "https://other.example/steal"}
+    error = caught(call)
+    assert isinstance(error, APIError) and error.status_code == 302
+    assert wire.sent == [(f"{LOOPBACK_BASE}/agents", "sk_test")]
 
 
 def test_urllib_transport_takes_an_answer_only_from_its_own_origin(monkeypatch) -> None:

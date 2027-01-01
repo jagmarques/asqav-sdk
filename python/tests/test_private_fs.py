@@ -129,11 +129,11 @@ def test_without_posix_modes_neither_file_nor_queue_checks_them(
 
 
 def test_without_posix_modes_the_cli_claims_no_mode(monkeypatch, tmp_path: Path) -> None:
-    target = tmp_path / "key.pem"
+    target = tmp_path / "key-0600.pem"
     monkeypatch.setattr(_private_fs, "POSIX_MODES", False)
     result = CliRunner().invoke(app, ["keys", "generate", "--out", str(target)])
     assert result.exit_code == 0, result.output
-    assert f"Private key written to {target}." in result.output
-    assert "0600" not in result.output
+    written = [line for line in result.output.splitlines() if line.startswith("Private key")]
+    assert written == [f"Private key written to {target}."]
     key: Any = load_pem_private_key(target.read_bytes(), password=None)
     key.public_key().verify(key.sign(b"message"), b"message")

@@ -11,13 +11,15 @@ import pytest
 from asqav import client
 from asqav.client import _transport, _verify
 from asqav.client._sign_body import _digest_result_value
-from tests._security_helpers import caught
+from tests._security_helpers import HTTP_BASE, HTTPS_BASE, caught
 
 AGENT = "agt_att"
 SESSION = "sess_att"
 SIGNATURE = "c2ln-bmF0_dXJl"
 MODES = [("hash-only", False), ("full-payload", True), ("full-payload", False)]
 MODE_IDS = ["hash row", "payload row", "row without stored payload"]
+MEMBER_ASKED = f"{HTTPS_BASE}/verify/sig_member"
+BOTH_ASKED = [f"{HTTPS_BASE}/verify/sig_att", MEMBER_ASKED]
 
 
 class Cloud:
@@ -79,13 +81,14 @@ class Cloud:
 
     def verify(self, url: str) -> dict[str, Any]:
         sig_id = url.rsplit("/", 1)[1]
-        self.asked.append(sig_id)
+        self.asked.append(url)
         row = self.attested if sig_id == "sig_att" else self.row(sig_id, "api:call")
         return {**row, **self.changes.get(sig_id, {})}
 
 
 def _use(monkeypatch: pytest.MonkeyPatch, mode: str, stores_payload: bool) -> Cloud:
     cloud = Cloud(stores_payload)
+    monkeypatch.setattr(_transport, "_api_base", HTTPS_BASE)
     monkeypatch.setattr(_transport, "_mode", mode)
     monkeypatch.setattr(_transport, "_get", cloud.get)
     monkeypatch.setattr(_transport, "_post", cloud.post)
@@ -133,6 +136,14 @@ def test_a_genuine_document_is_valid_and_a_changed_one_is_not(
     document["agent_name"] = "forged-agent"
     _rehash(document)
     assert client.verify_attestation(document)["valid"] is False
+
+
+def test_the_cloud_replaces_an_inherited_api_base(monkeypatch) -> None:
+    monkeypatch.setattr(_transport, "_api_base", HTTP_BASE)
+    _use(monkeypatch, "hash-only", stores_payload=False)
+    results: list[dict[str, Any]] = []
+    error = caught(lambda: results.append(client.verify_attestation(_generate())))
+    assert error is None and results[0]["valid"] is True
 
 
 @pytest.mark.parametrize(
@@ -183,6 +194,7 @@ def test_a_member_the_api_does_not_verify_is_not_all_valid(cloud: Cloud) -> None
     cloud.changes["sig_member"] = {"verified": False}
     result = client.verify_attestation(document)
     assert (result["valid"], result["signatures_checked"], result["all_valid"]) == (True, 1, False)
+    assert cloud.asked == BOTH_ASKED
 
 
 @pytest.mark.parametrize("denial", [{"present": False}, {"none_by_design": True}], ids=str)
@@ -244,7 +256,7 @@ def test_the_embedded_verification_url_is_not_covered(cloud: Cloud) -> None:
     document = _generate()
     document["attestation_signature"]["verification_url"] = "https://other.test/sig_att"
     assert client.verify_attestation(document)["valid"] is True
-    assert cloud.asked == ["sig_att", "sig_member"]
+    assert cloud.asked == BOTH_ASKED
 
 
 UNUSABLE_IDS = [".", "..", "", None, 7]
@@ -258,7 +270,7 @@ def test_an_unusable_document_id_is_invalid_and_never_fetched(cloud: Cloud, sig_
     error = caught(lambda: results.append(client.verify_attestation(document)))
     assert error is None
     assert (results[0]["valid"], results[0]["signatures_checked"]) == (False, 1)
-    assert cloud.asked == ["sig_member"]
+    assert cloud.asked == [MEMBER_ASKED]
 
 
 @pytest.mark.parametrize("sig_id", UNUSABLE_IDS)
@@ -271,7 +283,7 @@ def test_an_unusable_member_id_is_a_failed_check_not_an_error(cloud: Cloud, sig_
     assert error is None
     assert (results[0]["valid"], results[0]["all_valid"]) == (True, False)
     assert results[0]["signatures_checked"] == 1
-    assert cloud.asked == ["sig_att", "sig_member"]
+    assert cloud.asked == BOTH_ASKED
 
 
 def test_text_that_cannot_be_signed_is_not_valid(cloud: Cloud) -> None:

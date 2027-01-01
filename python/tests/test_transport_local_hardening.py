@@ -81,6 +81,7 @@ def test_urllib_post_sends_idempotency_key(monkeypatch: pytest.MonkeyPatch) -> N
         resp = MagicMock()
         resp.read.return_value = b'{"ok": true}'
         resp.__enter__.return_value = resp
+        resp.geturl.return_value = request.full_url
         return resp
 
     monkeypatch.setattr(
@@ -133,6 +134,16 @@ def test_sync_quotes_agent_id_in_path(tmp_path: Path) -> None:
     with patch("asqav.client._transport._post", return_value={}) as post:
         queue.sync()
     assert post.call_args.args[0] == "/agents/..%2Fadmin%3Fx%3D1%23y/sign"
+
+
+@pytest.mark.parametrize("agent_id", [".", ".."])
+def test_sync_sends_nothing_for_a_dot_segment_agent_id(tmp_path: Path, agent_id: str) -> None:
+    queue = LocalQueue(queue_dir=str(tmp_path))
+    queue.enqueue(agent_id, "act")
+    with patch("asqav.client._transport._post", return_value={}) as post:
+        result = queue.sync()
+    post.assert_not_called()
+    assert (result["synced"], result["failed"], queue.count()) == (0, 1, 1)
 
 
 @pytest.mark.parametrize("bad", ["", None, 7])

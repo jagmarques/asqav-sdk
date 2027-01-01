@@ -142,7 +142,7 @@ ASYNC_CASES: dict[str, tuple[Callable[[], Any], str]] = {
 
 #: Every field the async calls read, so each of them has to succeed
 ANSWER = {
-    **VERIFIED, **SIGNED,
+    **VERIFIED, **SIGNED, "signature_id": BAD_ID,
     "name": "n", "public_key": "pk", "key_id": "kid", "capabilities": [], "created_at": 1.0,
     "status": "completed", "started_at": 1.0, "revoked": False, "suspended": False,
 }
@@ -194,3 +194,25 @@ def test_an_id_that_names_another_route_is_refused(monkeypatch, bad: str) -> Non
     error = caught(lambda: Agent.get(bad))
     assert isinstance(error, ValueError) and "refusing path identifier" in str(error)
     assert paths == []
+
+
+VERIFY_CALLS = {
+    "sync": lambda: client.verify_signature("sig_1"),
+    "async": lambda: asyncio.run(make_async_agent().verify("sig_1")),
+}
+
+
+@pytest.mark.parametrize("name", VERIFY_CALLS)
+def test_negctl_a_verified_answer_for_another_signature_is_refused(monkeypatch, name: str) -> None:
+    answers = [VERIFIED, {**VERIFIED, "signature_id": "sig_2"}]
+
+    async def async_answer(*_args: Any, **_kwargs: Any) -> Any:
+        return httpx.Response(200, json=answers.pop(0))
+
+    monkeypatch.setattr(_transport, "_api_key", "sk_test")
+    monkeypatch.setattr(_transport, "_api_base", HTTPS_BASE)
+    monkeypatch.setattr(async_client, "_send", async_answer)
+    monkeypatch.setattr(_verify, "_fetch_verification", lambda _url: answers.pop(0))
+    assert VERIFY_CALLS[name]().signature_id == "sig_1"
+    error = caught(VERIFY_CALLS[name])
+    assert isinstance(error, client.AsqavResponseError) and "'sig_2'" in str(error)

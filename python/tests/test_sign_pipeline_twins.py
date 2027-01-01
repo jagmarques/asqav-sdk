@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 from collections.abc import Iterator
 from typing import Any
@@ -49,15 +50,20 @@ class Door:
         self.name = name
         self.sent: list[dict[str, Any]] = []
         self.requests: list[dict[str, Any]] = []
+        self.events: list[tuple[str, str]] = []
+
+        def record(body: dict[str, Any]) -> dict[str, Any]:
+            """Keep the request as it was when sent."""
+            self.requests.append(copy.deepcopy(body))
+            self.events.append(("send", json.dumps(body)))
+            return self.requests[-1]
 
         def post(path: str, body: dict[str, Any]) -> dict[str, Any]:
-            self.requests.append(body)
-            self.sent += body["actions"]
+            self.sent += record(body)["actions"]
             return {"signatures": [_answer(n) for n, _ in enumerate(body["actions"], 1)]}
 
         async def async_post(path: str, body: dict[str, Any]) -> dict[str, Any]:
-            self.requests.append(body)
-            self.sent.append(body)
+            self.sent.append(record(body))
             return _answer()
 
         monkeypatch.setattr(_transport, "_post", post)
@@ -128,11 +134,17 @@ def test_the_after_hook_gets_the_complete_receipt_once(door: Door) -> None:
 
 
 def test_each_hook_runs_once_before_and_after_the_call(door: Door) -> None:
-    calls: list[tuple[str, str]] = []
-    hooks.register_before("*", lambda action, ctx: calls.append(("before", action)) or ctx)
-    hooks.register_after("*", lambda receipt: calls.append(("after", receipt.signature_id)))
-    door.sign({"x": 1})
-    assert calls == [("before", "api:call"), ("after", "sig_1")]
+    def redact(action: str, ctx: dict[str, Any]) -> dict[str, Any]:
+        door.events.append(("before", action))
+        return {**ctx, "prompt": "[redacted]"}
+
+    hooks.register_before("*", redact)
+    hooks.register_after("*", lambda r: door.events.append(("after", r.signature_id)))
+    door.sign({"prompt": "secret-token"})
+    assert [name for name, _ in door.events] == ["before", "send", "after"]
+    before, send, after = door.events
+    assert (before[1], after[1]) == ("api:call", "sig_1")
+    assert "[redacted]" in send[1] and "secret-token" not in send[1]
 
 
 #: Each batch of two runs both before hooks, in input order

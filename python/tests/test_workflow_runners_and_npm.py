@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import re
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -13,12 +13,30 @@ from tests.test_publish_runner_isolation import WORKFLOWS, _triggers, _workflow_
 
 HOSTED_LABELS = frozenset({"ubuntu-latest"})
 PR_TRIGGERS = frozenset({"pull_request", "pull_request_target"})
-NAMES_NPM = re.compile("np[mx]")
-PINNED_NPM = re.compile("npm install -g npm@[0-9]+[.][0-9]+[.][0-9]+")
-NPM_LINES = frozenset({"npm ci", "npm run build", "npm publish --access public"})
-RUN_STEP_KEYS = frozenset({"name", "run", "working-directory", "env"})
 PIN = "npm install -g npm@11.5.1"
-PUBLISH = "npm publish --access public"
+PIN_STEP = {"run": PIN}
+TS = "typescript"
+#: Every run step a publish job may have, matched as a whole mapping
+RUN_STEPS = (
+    {"run": "pip install build"},
+    {"run": "python -m build", "working-directory": "python"},
+    PIN_STEP,
+    {"run": "npm ci", "working-directory": TS},
+    {"run": "npm run build", "working-directory": TS},
+    {
+        "run": "npm publish --access public",
+        "working-directory": TS,
+        "env": {"NODE_AUTH_TOKEN": "${{ secrets.NPM_TOKEN }}"},
+    },
+)
+SETUP_NODE = "actions/setup-node"
+ACTIONS = frozenset(
+    {"actions/checkout", "actions/setup-python", SETUP_NODE, "pypa/gh-action-pypi-publish"}
+)
+#: Other keys, env and defaults among them, can change what a step runs
+#: YAML reads the "on" key as True
+WORKFLOW_KEYS = frozenset({"name", True, "concurrency", "permissions", "jobs"})
+JOB_KEYS = frozenset({"if", "runs-on", "timeout-minutes", "permissions", "environment", "steps"})
 
 
 def _is_hosted(runs_on: object) -> bool:
@@ -70,48 +88,101 @@ def test_a_hosted_label_is_accepted(runs_on: str) -> None:
     assert _runner_problems(f"on: pull_request\njobs:\n  a:\n    runs-on: {runs_on}\n") == []
 
 
-def _npm_job_problems(job: dict) -> list[str]:
-    """Whole lines are compared, so no shell syntax has to be understood."""
-    steps = [step for step in job["steps"] if "run" in step]
-    lines = [line.strip() for step in steps for line in step["run"].splitlines()]
-    lines = [line for line in lines if line and not line.startswith("#")]
-    pins = [line for line in lines if PINNED_NPM.fullmatch(line)]
-    problems = [line for line in lines if line not in pins and line not in NPM_LINES]
-    problems += [key for step in steps for key in step if key not in RUN_STEP_KEYS]
-    if len(pins) != 1 or lines[0] != pins[0]:
-        problems.append("the first line is not the only exact npm install")
+def _action(step: dict) -> str:
+    return step.get("uses", "").partition("@")[0]
+
+
+def _is_permitted(step: dict) -> bool:
+    return _action(step) in ACTIONS if "uses" in step else step in RUN_STEPS
+
+
+def _runs_npm(step: dict) -> bool:
+    return step != PIN_STEP and step.get("run", "").startswith("npm ")
+
+
+def _pin_is_placed(steps: list[dict]) -> bool:
+    """True for one pin after the last Node setup and before npm is used."""
+    pins = [number for number, step in enumerate(steps) if step == PIN_STEP]
+    setups = [number for number, step in enumerate(steps) if _action(step) == SETUP_NODE]
+    first = next(number for number, step in enumerate(steps) if _runs_npm(step))
+    return len(pins) == 1 and max(setups, default=-1) < pins[0] < first
+
+
+def _job_problems(name: str, job: dict) -> list[str]:
+    steps = job.get("steps", [])
+    problems = [f"{name}: key {key}" for key in job if key not in JOB_KEYS]
+    problems += [
+        f"{name}: step {number} is not permitted"
+        for number, step in enumerate(steps)
+        if not _is_permitted(step)
+    ]
+    if any(map(_runs_npm, steps)) and not _pin_is_placed(steps):
+        problems.append(f"{name}: npm runs without the one pin after Node setup")
     return problems
 
 
-def _npm_problems(text: str) -> list[str]:
-    """What is wrong in the jobs of a publish workflow that name npm or npx."""
-    jobs = [job for job in yaml.safe_load(text)["jobs"].values() if _names_npm(job)]
-    if not jobs:
-        return ["no job names npm"]
-    return [problem for job in jobs for problem in _npm_job_problems(job)]
+def _npm_problems(doc: dict) -> list[str]:
+    """What a publish workflow holds beyond the permitted keys and steps."""
+    problems = [f"workflow: key {key}" for key in doc if key not in WORKFLOW_KEYS]
+    for name, job in doc["jobs"].items():
+        problems += _job_problems(name, job)
+    if not any(_runs_npm(step) for job in doc["jobs"].values() for step in job.get("steps", [])):
+        problems.append("no job runs npm")
+    return problems
 
 
-def _names_npm(job: dict) -> bool:
-    return NAMES_NPM.search(yaml.safe_dump(job)) is not None
+NPM_JOB = "publish-typescript"
+UNPINNED = f"{NPM_JOB}: npm runs without the one pin after Node setup"
+DRY_RUN = {"NPM_CONFIG_DRY_RUN": "true"}
+SHELL = {"run": {"shell": "cat {0}"}}
 
 
-def _publish_workflow(*scripts: str, **step: object) -> str:
-    """One job for each script, its run step carries the given extra keys."""
-    jobs = {
-        f"publish-{number}": {"steps": [{"uses": "a/b@c"}, {"run": script, **step}]}
-        for number, script in enumerate(scripts)
-    }
-    return yaml.safe_dump({"jobs": jobs})
+def _refused(number: int) -> str:
+    return f"{NPM_JOB}: step {number} is not permitted"
+
+
+def _publish_doc() -> dict:
+    """The real publish workflow, a fresh copy for each planted change."""
+    return yaml.safe_load(PUBLISH_WORKFLOW.read_text())
+
+
+def _steps(doc: dict) -> list[dict]:
+    """Checkout, Node setup, pin, npm ci, build and publish, in that order."""
+    return doc["jobs"][NPM_JOB]["steps"]
 
 
 def test_the_publish_workflow_installs_one_exact_npm() -> None:
-    assert _npm_problems(PUBLISH_WORKFLOW.read_text()) == []
+    assert _npm_problems(_publish_doc()) == []
 
 
-def test_a_pin_before_the_known_lines_is_accepted() -> None:
-    script = f"# installs the publisher\n{PIN}\n\nnpm ci\nnpm run build\n{PUBLISH}\n"
-    assert _npm_problems(_publish_workflow(script, name="publish")) == []
-    assert _npm_problems(_publish_workflow(script, "python -m build")) == []
+def _second_job_runs_a_variable(doc: dict) -> None:
+    doc["env"] = {"CLI": "npm"}
+    doc["jobs"]["other"] = {"steps": [{"run": "$CLI publish"}]}
+
+
+@pytest.mark.parametrize(
+    ("plant", "problems"),
+    [
+        (lambda doc: _steps(doc).insert(3, _steps(doc)[1]), [UNPINNED]),
+        (lambda doc: _steps(doc)[2].update(run=f"# note\v{PIN}"), [_refused(2), UNPINNED]),
+        (lambda doc: doc.update(defaults=SHELL), ["workflow: key defaults"]),
+        (lambda doc: doc["jobs"][NPM_JOB].update(defaults=SHELL), [f"{NPM_JOB}: key defaults"]),
+        (lambda doc: _steps(doc)[2].update(env=DRY_RUN), [_refused(2), UNPINNED]),
+        (lambda doc: doc.update(env=DRY_RUN), ["workflow: key env"]),
+        (lambda doc: doc["jobs"][NPM_JOB].update(env=DRY_RUN), [f"{NPM_JOB}: key env"]),
+        (_second_job_runs_a_variable, ["workflow: key env", "other: step 0 is not permitted"]),
+    ],
+    ids=[
+        "setup-node after the pin", "pin behind a vertical tab", "workflow shell", "job shell",
+        "dry run on the pin", "workflow dry run", "job dry run", "variable in a second job",
+    ],
+)
+def test_NEGCTL_a_change_that_swaps_or_silences_npm_is_refused(
+    plant: Callable[[dict], object], problems: list[str]
+) -> None:
+    doc = _publish_doc()
+    plant(doc)
+    assert _npm_problems(doc) == problems
 
 
 @pytest.mark.parametrize(
@@ -121,48 +192,82 @@ def test_a_pin_before_the_known_lines_is_accepted() -> None:
         "npm install -g npm@latest",
         "npm install -g npm@^11.5.1",
         "npm install -g npm@~11.2",
+        "npm install -g npm@11.5.2",
         "npm i --location=global npm@11",
         "sudo npm install -g npm@latest",
         "npx npm@latest publish",
     ],
 )
-def test_a_loose_npm_is_refused_beside_a_pinned_one(loose: str) -> None:
-    for line in (loose, f"{PIN} && {loose}", f"echo build#1 && {loose}", f"npm ci  # {loose}"):
-        assert _npm_problems(_publish_workflow(f"{PIN}\n{line}")) == [line]
-    assert _npm_problems(_publish_workflow(f"# {PIN}\n{loose}")) == [
-        loose,
-        "the first line is not the only exact npm install",
-    ]
+def test_a_loose_npm_is_refused_beside_the_pinned_one(loose: str) -> None:
+    doc = _publish_doc()
+    _steps(doc).insert(3, {"run": loose})
+    assert _npm_problems(doc) == [_refused(3)]
 
 
 @pytest.mark.parametrize(
     "script",
     [
+        f"{PIN} && npm install -g npm@latest",
+        f"echo build#1 && {PIN}",
+        f"# {PIN}\nnpm install -g npm",
         f"printf '%s' ';' '{PIN}'",
         f"printf '%s' '|' '{PIN}'",
         f"printf '%s' '&' '{PIN}'",
         f"cat <<END\n{PIN}\nEND",
         f"if false; then\n{PIN}\nfi",
-        f"{PUBLISH}\n{PIN}",
-        f"{PIN}\nnpm install -g npm@11.5.2",
-        f"{PIN}\n{PIN}",
-        PUBLISH,
     ],
     ids=[
-        "quoted semicolon", "quoted pipe", "quoted ampersand", "here document", "dead branch",
-        "pin after publish", "two versions", "same pin twice", "no pin",
+        "chained", "after a hash", "commented out", "quoted semicolon", "quoted pipe",
+        "quoted ampersand", "here document", "dead branch",
     ],
 )
-def test_a_pin_that_does_not_run_first_and_alone_is_refused(script: str) -> None:
-    missing = "the first line is not the only exact npm install"
-    assert missing in _npm_problems(_publish_workflow(script))
+def test_a_pin_step_with_any_other_script_is_refused(script: str) -> None:
+    doc = _publish_doc()
+    _steps(doc)[2]["run"] = script
+    assert _npm_problems(doc) == [_refused(2), UNPINNED]
 
 
-def test_a_pin_of_another_job_or_of_a_skipped_step_does_not_count() -> None:
-    assert _npm_problems(_publish_workflow(f"{PIN}\nnpm ci", PUBLISH)) != []
-    for key, value in {"if": "false", "continue-on-error": True, "shell": "cat {0}"}.items():
-        assert _npm_problems(_publish_workflow(f"{PIN}\n{PUBLISH}", **{key: value})) == [key]
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda steps: steps.append(steps.pop(2)),
+        lambda steps: steps.insert(2, steps[2]),
+        lambda steps: steps.pop(2),
+    ],
+    ids=["pin after publish", "same pin twice", "no pin"],
+)
+def test_a_pin_that_is_not_once_before_npm_is_refused(
+    change: Callable[[list[dict]], object]
+) -> None:
+    doc = _publish_doc()
+    change(_steps(doc))
+    assert _npm_problems(doc) == [UNPINNED]
+
+
+@pytest.mark.parametrize("number", [2, 5], ids=["pin", "publish"])
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("if", "false"), ("continue-on-error", True), ("shell", "cat {0}"), ("working-directory", "x")],
+)
+def test_a_step_that_may_not_run_is_refused(number: int, key: str, value: object) -> None:
+    doc = _publish_doc()
+    _steps(doc)[number][key] = value
+    assert _refused(number) in _npm_problems(doc)
+
+
+def test_a_pin_of_another_job_does_not_count() -> None:
+    doc = _publish_doc()
+    doc["jobs"]["other"] = {"steps": [_steps(doc)[5]]}
+    assert _npm_problems(doc) == ["other: npm runs without the one pin after Node setup"]
+
+
+def test_an_unlisted_action_is_refused() -> None:
+    doc = _publish_doc()
+    _steps(doc).insert(3, {"uses": "JS-DevTools/npm-publish@v3"})
+    assert _npm_problems(doc) == [_refused(3)]
 
 
 def test_a_workflow_without_an_npm_job_is_refused() -> None:
-    assert _npm_problems(_publish_workflow("python -m build")) == ["no job names npm"]
+    doc = _publish_doc()
+    del doc["jobs"][NPM_JOB]
+    assert _npm_problems(doc) == ["no job runs npm"]

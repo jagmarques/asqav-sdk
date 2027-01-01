@@ -4,6 +4,8 @@ Every command wraps a public Python API; run ``asqav --help`` for the list."""
 from __future__ import annotations
 
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 try:
@@ -58,6 +60,18 @@ compliance_app = typer.Typer(
 )
 app.add_typer(compliance_app, name="compliance")
 app.add_typer(hook_app, name="hook")
+
+
+@contextmanager
+def _sdk_errors(label: str = "Error") -> Iterator[None]:
+    # A failed call or a refused id ends in one line and exit 1
+    from asqav import AsqavError
+
+    try:
+        yield
+    except (AsqavError, ValueError) as exc:
+        print(f"{label}: {exc}")
+        raise typer.Exit(code=1) from exc
 
 
 def _seg(value: object) -> str:
@@ -181,7 +195,7 @@ def verify(
             raise typer.Exit(code=1) from exc
         print(f"Error: {exc}")
         raise typer.Exit(code=1) from exc
-    except AsqavError as exc:
+    except (AsqavError, ValueError) as exc:
         print(f"Error: {exc}")
         raise typer.Exit(code=1) from exc
     except (httpx.RequestError, urllib.error.URLError) as exc:
@@ -395,7 +409,7 @@ def verify_litellm_log(
     Prints ``verified N/N`` and exits non-zero if any receipt fails."""
     import json as json_mod
 
-    from asqav import APIError, strict_json, verify_signature
+    from asqav import AsqavError, strict_json, verify_signature
 
     try:
         with open(path) as fh:
@@ -425,7 +439,7 @@ def verify_litellm_log(
         total += 1
         try:
             result = verify_signature(sig_id)
-        except APIError as exc:
+        except (AsqavError, ValueError) as exc:
             failures.append(
                 {"line": lineno, "signature_id": sig_id, "reason": str(exc)}
             )
@@ -633,7 +647,7 @@ def sign(
     """Issue a Compliance Receipt via the cloud `/agents/{id}/sign` route.
     Mirrors :py:meth:`asqav.Agent.sign`; each flag maps 1:1 to a kwarg."""
     _init_sdk()
-    from asqav import Agent, APIError
+    from asqav import Agent
 
     action_obj = _load_json_arg(action_json, "action JSON") or {}
     policy_artefact_obj = _load_json_arg(policy_artefact, "policy artefact")
@@ -644,11 +658,8 @@ def sign(
         )
         raise typer.Exit(code=1)
 
-    try:
+    with _sdk_errors("Error fetching agent"):
         agent = Agent.get(agent_id)
-    except APIError as exc:
-        print(f"Error fetching agent: {exc}")
-        raise typer.Exit(code=1) from exc
 
     sign_kwargs = _build_sign_kwargs(
         compliance_mode=compliance_mode,
@@ -676,11 +687,8 @@ def sign(
             f"{agent.algorithm}. The cloud signs under the agent's algorithm."
         )
 
-    try:
+    with _sdk_errors("Error signing"):
         sig = agent.sign(action_type, context=context, **sign_kwargs)
-    except (APIError, ValueError) as exc:
-        print(f"Error signing: {exc}")
-        raise typer.Exit(code=1) from exc
 
     if output == "json":
         _print_sign_result_json(sig)
@@ -754,14 +762,10 @@ def replay(
 
         _init_sdk()
 
-        from asqav import APIError
         from asqav import replay as replay_api
 
-        try:
+        with _sdk_errors():
             timeline = replay_api(agent_id, session_id)
-        except APIError as exc:
-            print(f"Error: {exc}")
-            raise typer.Exit(code=1) from exc
 
     if output:
         timeline.to_file(output)
@@ -838,14 +842,10 @@ def agents_revoke(
 ) -> None:
     # Revoke an agent's credentials. Irreversible.
     _init_sdk()
-    from asqav import Agent, APIError
+    from asqav import Agent
 
-    try:
-        agent = Agent.get(agent_id)
-        agent.revoke(reason=reason)
-    except APIError as exc:
-        print(f"Error: {exc}")
-        raise typer.Exit(code=1) from exc
+    with _sdk_errors():
+        Agent.get(agent_id).revoke(reason=reason)
     print(f"Revoked {agent_id}")
 
 
@@ -1073,11 +1073,9 @@ def _init_sdk() -> None:
     if not api_key:
         print("Error: API key required. Run `asqav login` or set ASQAV_API_KEY.")
         raise typer.Exit(code=1)
-    try:
-        asqav.init(api_key=api_key)
-    except ValueError as exc:
-        print(f"Error: {exc}")
-        raise typer.Exit(code=1) from exc
+    # A base from an earlier init in this process must not get this key
+    with _sdk_errors():
+        asqav.init(api_key=api_key, base_url=resolve_api_base())
 
 
 @app.command()
@@ -1750,14 +1748,10 @@ def preflight(
     import json as json_mod
 
     _init_sdk()
-    from asqav import Agent, APIError
+    from asqav import Agent
 
-    try:
-        agent = Agent.get(agent_id)
-        result = agent.preflight(action_type)
-    except APIError as exc:
-        print(f"Error: {exc}")
-        raise typer.Exit(code=1) from exc
+    with _sdk_errors():
+        result = Agent.get(agent_id).preflight(action_type)
 
     if json_out:
         print(json_mod.dumps({
@@ -1805,7 +1799,8 @@ def budget_check(
     _init_sdk()
     from asqav import Agent, BudgetTracker
 
-    agent = Agent.get(agent_id)
+    with _sdk_errors():
+        agent = Agent.get(agent_id)
     tracker = BudgetTracker(agent, limit=limit, currency=currency)
     tracker._spend = float(current_spend)
     result = tracker.check(estimated_cost)
@@ -1849,16 +1844,13 @@ def budget_record(
     cumulative spend after the record, and the configured limit.
     """
     _init_sdk()
-    from asqav import Agent, APIError, BudgetTracker
+    from asqav import Agent, BudgetTracker
 
-    try:
+    with _sdk_errors():
         agent = Agent.get(agent_id)
         tracker = BudgetTracker(agent, limit=limit, currency=currency)
         tracker._spend = float(current_spend)
         sig = tracker.record(action_type, actual_cost=actual_cost)
-    except APIError as exc:
-        print(f"Error: {exc}")
-        raise typer.Exit(code=1) from exc
 
     typer.echo(f"signature_id: {sig.signature_id}")
     typer.echo(f"action_id:    {sig.action_id}")
@@ -1878,13 +1870,10 @@ def approve(
     import json as json_mod
 
     _init_sdk()
-    from asqav import APIError, approve_action
+    from asqav import approve_action
 
-    try:
+    with _sdk_errors():
         result = approve_action(session_id=session_id, entity_id=entity_id)
-    except APIError as exc:
-        print(f"Error: {exc}")
-        raise typer.Exit(code=1) from exc
 
     if json_out:
         print(json_mod.dumps({
@@ -2730,14 +2719,10 @@ def replay_verify_cmd(
     import json as json_mod
 
     _init_sdk()
-    from asqav import APIError
     from asqav import replay as replay_api
 
-    try:
+    with _sdk_errors("Error fetching timeline"):
         timeline = replay_api(agent_id, session_id)
-    except APIError as exc:
-        print(f"Error fetching timeline: {exc}")
-        raise typer.Exit(code=1) from exc
 
     timeline.verify_chain()
     chain_valid = bool(timeline.compliance_chain_valid)
@@ -2891,21 +2876,14 @@ def compliance_export(
     Run 'asqav compliance frameworks' to see valid framework keys.
     """
     _init_sdk()
-    from asqav import APIError
     from asqav.client import get_session_signatures
     from asqav.compliance import export_bundle
 
-    try:
+    with _sdk_errors("Error fetching signatures"):
         sigs = get_session_signatures(session)
-    except APIError as exc:
-        print(f"Error fetching signatures: {exc}")
-        raise typer.Exit(code=1) from exc
 
-    try:
+    with _sdk_errors():
         bundle = export_bundle(sigs, framework=framework)
-    except ValueError as exc:
-        print(f"Error: {exc}")
-        raise typer.Exit(code=1) from exc
 
     bundle.to_file(output)
     typer.echo(f"wrote {bundle.receipt_count} receipts to {output}")

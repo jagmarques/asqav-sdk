@@ -13,6 +13,7 @@ from ._errors import (
     _connection_error,
     _error_message,
     optional_bool,
+    require_asked_id,
     require_bool,
     require_field,
     require_object,
@@ -127,7 +128,7 @@ def verify_signature(signature_id: str) -> VerificationResponse:
         else None
     )
     return VerificationResponse(
-        signature_id=require_field(data, "signature_id"),
+        signature_id=require_asked_id(data, signature_id),
         agent_id=require_field(data, "agent_id"),
         agent_name=require_field(data, "agent_name"),
         action_id=require_field(data, "action_id"),

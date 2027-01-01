@@ -30,6 +30,11 @@ def test_user_agent_format() -> None:
 
 
 class _FakeResponse(io.BytesIO):
+    url = ""
+
+    def geturl(self) -> str:
+        return self.url
+
     def __enter__(self):
         return self
 
@@ -46,7 +51,9 @@ def test_urllib_request_sends_user_agent() -> None:
 
     def fake_urlopen(req, timeout=None):
         captured["ua"] = req.get_header("User-agent")
-        return _FakeResponse(json.dumps({"ok": True}).encode())
+        response = _FakeResponse(json.dumps({"ok": True}).encode())
+        response.url = req.full_url
+        return response
 
     with (
         patch.object(client._transport, "_api_key", "sk_test"),

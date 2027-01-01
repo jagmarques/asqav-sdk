@@ -12,7 +12,8 @@ declared expiry, nothing more.
 
 Audit mode fetches each receipt id named in a suppression manifest via the
 public verify endpoint and exits nonzero when any referenced receipt is
-missing, fails verification, or is expired (server-evaluated valid_until).
+missing, answered under another id, fails verification, or is expired
+(server-evaluated valid_until).
 The receipt-type and supersession checks read the receipt payload, and the
 public verify surface returns no payload for hash-mode receipts (the SDK
 default against the Asqav cloud). For those receipts the audit fails closed
@@ -266,10 +267,15 @@ def _fetch_receipt(signature_id: str) -> dict[str, Any] | None:
     }
 
 
-def _receipt_failures(rec: dict[str, Any] | None, superseded_by: str | None) -> list[str]:
+def _receipt_failures(
+    sig_id: str, rec: dict[str, Any] | None, superseded_by: str | None
+) -> list[str]:
     """Return why one fetched receipt cannot carry a suppression."""
     if rec is None:
         return ["receipt not found."]
+    answered = rec.get("signature_id")
+    if answered != sig_id:
+        return [f"the verify answer is for {answered!r}, not this id."]
     failures: list[str] = []
     label = rec.get("validation_label")
     if label == EXPIRED_LABEL:
@@ -301,7 +307,7 @@ def evaluate_audit(receipts: dict[str, dict[str, Any] | None]) -> dict[str, list
         if isinstance(target, str) and target:
             superseded_by[target] = sig_id
     found = {
-        sig_id: _receipt_failures(rec, superseded_by.get(sig_id))
+        sig_id: _receipt_failures(sig_id, rec, superseded_by.get(sig_id))
         for sig_id, rec in receipts.items()
     }
     return {sig_id: reasons for sig_id, reasons in found.items() if reasons}

@@ -19,7 +19,7 @@ import asqav
 from asqav import async_client, cli, strict_json
 from asqav.client import _models, _transport, _verify, _vocabulary
 from tests import fuzz_targets
-from tests._security_helpers import make_async_agent
+from tests._security_helpers import Resp, isolate_transport, make_async_agent, patch_opener
 from tests.test_client_hash_mode import _make_agent
 
 DEEP = "[" * 100_000 + "]" * 100_000
@@ -157,6 +157,32 @@ def test_negctl_redirect_with_a_valid_body_is_refused(server: Server, name: str)
     assert error.status_code == 302
 
 
+@pytest.mark.parametrize("name", ["get_agent", "async get_agent"])
+def test_negctl_a_client_the_sdk_builds_follows_no_redirect(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    sent: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        sent.append(str(request.url))
+        if request.url.host == "other.test":
+            return httpx.Response(200, json={})
+        return httpx.Response(302, headers={"Location": "https://other.test/steal"})
+
+    transport = httpx.MockTransport(answer)
+    isolate_transport(monkeypatch)
+    monkeypatch.setattr(_transport, "_HTTPX_AVAILABLE", True)
+    for kind in ("Client", "AsyncClient"):
+        real = getattr(httpx, kind)
+        monkeypatch.setattr(
+            httpx, kind, lambda real=real, **options: real(transport=transport, **options)
+        )
+    _transport.init(api_key="stub", base_url="https://stub.invalid")
+    error = outcome(CALLS[name])
+    assert sent == ["https://stub.invalid/agents/agt_1"]
+    assert isinstance(error, asqav.APIError)
+
+
 @pytest.mark.parametrize("status", [200, 400, 502])
 @pytest.mark.parametrize("name", ["verify_signature", "async verify", "get_agent"])
 def test_deeply_nested_answer_is_a_client_error(server: Server, name: str, status: int) -> None:
@@ -235,20 +261,13 @@ def test_preflight_does_not_clear_on_an_unknown_status(
 def test_urllib_route_maps_malformed_answers(
     monkeypatch: pytest.MonkeyPatch, server: Server
 ) -> None:
-    import io
-
     monkeypatch.setattr(_transport, "_HTTPX_AVAILABLE", False)
     for body in (b"\xff", b"<html>", DEEP.encode()):
-        monkeypatch.setattr(
-            "asqav._http._NO_REDIRECT_OPENER",
-            SimpleNamespace(open=lambda *_, **__: io.BytesIO(body)),
-        )
+        patch_opener(monkeypatch, lambda request: Resp(body, request.full_url))
         assert isinstance(outcome(CALLS["verify_signature"]), asqav.AsqavResponseError)
         assert isinstance(outcome(CALLS["get_agent"]), asqav.AsqavResponseError)
-    monkeypatch.setattr(
-        "asqav._http._NO_REDIRECT_OPENER",
-        SimpleNamespace(open=lambda *_, **__: io.BytesIO(json.dumps(VERIFIED).encode())),
-    )
+    good = json.dumps(VERIFIED).encode()
+    patch_opener(monkeypatch, lambda request: Resp(good, request.full_url))
     assert _verify.verify("sig_1")["verified"] is True
 
 

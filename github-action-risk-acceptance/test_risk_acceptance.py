@@ -226,7 +226,7 @@ def _ok_receipt(sig_id, **payload_extra):
     }
 
 
-def _hash_mode_receipt(sig_id, verified=True, validation_label="fully_verified"):
+def _hash_mode_receipt(sig_id, verified, validation_label):
     return {
         "signature_id": sig_id,
         "verified": verified,
@@ -290,8 +290,11 @@ def _run_audit(monkeypatch, tmp_path, receipts):
     return mod.main()
 
 
-def test_main_audit_fails_a_valid_receipt_without_a_payload(monkeypatch, capsys, tmp_path):
-    rc = _run_audit(monkeypatch, tmp_path, {"sig_a": _hash_mode_receipt("sig_a")})
+def test_main_audit_needs_the_payload_of_a_valid_receipt(monkeypatch, capsys, tmp_path):
+    receipt = _ok_receipt("sig_a")
+    assert _run_audit(monkeypatch, tmp_path, {"sig_a": receipt}) == 0
+    assert "All manifest receipts verified" in capsys.readouterr().out
+    rc = _run_audit(monkeypatch, tmp_path, {"sig_a": {**receipt, "payload": None}})
     err = capsys.readouterr().err
     assert rc == 1
     assert "FAIL sig_a: cannot prove receipt_type or supersession" in err
@@ -299,10 +302,12 @@ def test_main_audit_fails_a_valid_receipt_without_a_payload(monkeypatch, capsys,
     assert "1 suppression(s)" in err
 
 
-def test_main_audit_passes_receipts_with_a_payload(monkeypatch, capsys, tmp_path):
-    rc = _run_audit(monkeypatch, tmp_path, {"sig_a": _ok_receipt("sig_a")})
-    assert rc == 0
-    assert "All manifest receipts verified" in capsys.readouterr().out
+def test_main_audit_fails_an_answer_for_another_receipt(monkeypatch, capsys, tmp_path):
+    assert _run_audit(monkeypatch, tmp_path, {"sig_a": _ok_receipt("sig_a")}) == 0
+    rc = _run_audit(monkeypatch, tmp_path, {"sig_a": _ok_receipt("sig_b")})
+    assert rc == 1
+    err = capsys.readouterr().err
+    assert "FAIL sig_a: the verify answer is for 'sig_b', not this id." in err
 
 
 def test_main_audit_counts_suppressions_not_reasons(monkeypatch, capsys, tmp_path):

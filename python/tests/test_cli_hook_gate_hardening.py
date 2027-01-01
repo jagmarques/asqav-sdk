@@ -344,8 +344,12 @@ def test_the_jwks_fetch_stops_at_the_page_cap(monkeypatch) -> None:
     pages: list[str] = []
 
     class _Resp:
-        def __init__(self, offset: int) -> None:
+        def __init__(self, url: str, offset: int) -> None:
+            self._url = url
             self._offset = offset
+
+        def geturl(self) -> str:
+            return self._url
 
         def __enter__(self):
             return self
@@ -359,7 +363,7 @@ def test_the_jwks_fetch_stops_at_the_page_cap(monkeypatch) -> None:
     def fake_urlopen(request, timeout=None):
         pages.append(request.full_url)
         offset = int(request.full_url.split("offset=")[-1]) if "offset=" in request.full_url else 0
-        return _Resp(offset)
+        return _Resp(request.full_url, offset)
 
     monkeypatch.setattr(
         "asqav._http._NO_REDIRECT_OPENER", SimpleNamespace(open=fake_urlopen)
@@ -372,6 +376,12 @@ def test_the_jwks_fetch_gives_up_when_its_total_budget_is_spent(monkeypatch) -> 
     calls: list[float] = []
 
     class _Resp:
+        def __init__(self, url: str) -> None:
+            self._url = url
+
+        def geturl(self) -> str:
+            return self._url
+
         def __enter__(self):
             return self
 
@@ -384,7 +394,7 @@ def test_the_jwks_fetch_gives_up_when_its_total_budget_is_spent(monkeypatch) -> 
     def slow_urlopen(request, timeout=None):
         calls.append(timeout)
         time.sleep(0.15)
-        return _Resp()
+        return _Resp(request.full_url)
 
     monkeypatch.setattr(
         "asqav._http._NO_REDIRECT_OPENER", SimpleNamespace(open=slow_urlopen)

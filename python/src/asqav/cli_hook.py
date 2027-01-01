@@ -9,6 +9,7 @@ import os
 import sys
 import threading
 import time
+import uuid
 from datetime import datetime, timezone
 from typing import Any
 
@@ -20,9 +21,10 @@ except ImportError:
     sys.exit(2 if sys.argv[1:3] == ["hook", "pretool"] else 1)
 
 from asqav import _http
+from asqav._private_fs import write_private_file
 from asqav.client import UnsignableTextError
 from asqav.code_authorship import CODE_AUTHORSHIP_WRITE_SCOPE
-from asqav.credentials import resolve_api_key
+from asqav.credentials import resolve_api_base, resolve_api_key
 
 hook_app = typer.Typer(
     name="hook",
@@ -225,6 +227,7 @@ def _sign_event(
     # --clear-context opts a deployment into sending them.
     asqav.init(
         api_key=api_key,
+        base_url=resolve_api_base(),
         mode="full-payload" if clear_context else "hash-only",
         timeout=timeout,
     )
@@ -328,15 +331,24 @@ def _read_jwks_cache() -> dict[str, Any] | None:
 def _write_jwks_cache(jwks: dict[str, Any]) -> None:
     keys = _validated_jwks_keys(jwks)
     path = _jwks_cache_path()
+    # Hooks run side by side, so each writer fills a file of its own
+    tmp = f"{path}.{uuid.uuid4().hex}.tmp"
+    document = json_mod.dumps({"fetched_at": time.time(), "keys": keys})
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        tmp = f"{path}.tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json_mod.dump({"fetched_at": time.time(), "keys": keys}, fh)
-        os.chmod(tmp, 0o600)
+        write_private_file(tmp, document.encode("utf-8"))
+        _publish_file(tmp, path)
+    except OSError as exc:
+        print(f"asqav hook: JWK Set cache not saved: {exc}", file=sys.stderr)
+
+
+def _publish_file(tmp: str, path: str) -> None:
+    """Move tmp over path, and leave no tmp behind when that fails."""
+    try:
         os.replace(tmp, path)
     except OSError:
-        pass
+        os.unlink(tmp)
+        raise
 
 
 def _load_jwks(timeout: float) -> dict[str, Any]:
@@ -834,7 +846,7 @@ def hook_code_authorship(
 
     import asqav
 
-    asqav.init(api_key=api_key)
+    asqav.init(api_key=api_key, base_url=resolve_api_base())
     try:
         result = submit_code_authorship(
             repo=repo,

@@ -294,12 +294,12 @@ def _names_agent(agent_id: Any) -> bool:
 
 
 def _verified_answer(sig_id: str) -> VerificationResponse | None:
-    """The /verify answer when it is verified and names the asked signature."""
+    """The /verify answer when it says the signature is verified."""
     try:
         answer = verify_signature(sig_id)
     except AsqavError:
         return None
-    return answer if answer.verified is True and answer.signature_id == sig_id else None
+    return answer if answer.verified is True else None
 
 
 def _evidence_covers(evidence: ExecutionEvidence | None, digest: str) -> bool:
