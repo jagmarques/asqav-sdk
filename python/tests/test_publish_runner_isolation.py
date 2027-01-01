@@ -136,9 +136,10 @@ def test_a_workflow_on_the_publish_runner_with_another_trigger_is_refused() -> N
     assert _problems("planted.yml", f"on: [push, workflow_dispatch]\n{job}")
     expr = "jobs:\n  j:\n    runs-on: ${{ matrix.os }}\n"
     assert _problems("planted.yml", f"on:\n  pull_request:\n{expr}")
-    near = yaml.safe_dump({"on": "pull_request", "jobs": {"j": {"runs-on": f"{PR_RUNNER} "}}})
-    assert _problems("planted.yml", near)
-    assert _problems("planted.yml", near.replace(f"{PR_RUNNER} ", PR_RUNNER)) == []
+    exact = {"on": "pull_request", "jobs": {"j": {"runs-on": PR_RUNNER}}}
+    near = {"on": "pull_request", "jobs": {"j": {"runs-on": f"{PR_RUNNER} "}}}
+    assert _problems("planted.yml", yaml.safe_dump(near))
+    assert _problems("planted.yml", yaml.safe_dump(exact)) == []
 
 
 def test_allowed_triggers_and_other_runners_pass() -> None:
