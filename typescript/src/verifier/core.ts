@@ -277,6 +277,23 @@ function holdsUnsafeInteger(value: unknown): boolean {
   return false;
 }
 
+/** Unsafe numbers are refused in the parts a format signs and in key
+ *  material; unsigned copies never enter a signature or hash */
+function signedInputHoldsUnsafeInteger(
+  ad: FormatAdapter,
+  doc: Record<string, unknown>,
+  predecessor: Record<string, unknown> | null,
+  adapters: FormatAdapter[],
+  keyProvider: KeyProvider,
+): boolean {
+  if (ad.signedParts(doc).some(holdsUnsafeInteger)) return true;
+  if (predecessor !== null) {
+    const predAd = detect(predecessor, adapters) ?? ad;
+    if (predAd.signedParts(predecessor, true).some(holdsUnsafeInteger)) return true;
+  }
+  return holdsUnsafeInteger(keyProvider);
+}
+
 /** One-axis unverified result for a pre-axis refusal (depth, profile range) */
 function earlyUnverified(fmt: string, note: string): VerifyResult {
   const axes = [axis("structure", FAIL, note)];
@@ -330,12 +347,7 @@ export function verify(
     earlyNote = LONE_SURROGATE_NOTE;
   } else if (hasNonFinite(doc) || hasNonFinite(predecessor)) {
     earlyNote = NON_FINITE_NOTE;
-  } else if (
-    holdsUnsafeInteger(doc) ||
-    holdsUnsafeInteger(predecessor) ||
-    holdsUnsafeInteger(keyProvider) ||
-    holdsUnsafeInteger(resolved.originatingEnvelope)
-  ) {
+  } else if (signedInputHoldsUnsafeInteger(ad, doc, predecessor, adapters, keyProvider)) {
     earlyNote = UNSAFE_INTEGER_NOTE;
   } else {
     const predAd = predecessor === null ? null : detect(predecessor, adapters);

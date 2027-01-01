@@ -489,7 +489,7 @@ class TestDecodeReceipt:
 
 
 def _raw_vec(name: str):
-    """A corpus vector as (receipt, key_material|None) without requiring jwks."""
+    """A corpus vector as (receipt, key_material|None), no jwks required."""
     d = _CORPUS / name
     receipt = json.loads((d / "receipt.json").read_text())
     key_material = None
@@ -522,7 +522,7 @@ class TestInbandSigningKeysAreRefused:
 
 
 class TestNonNativeExpiryAxisRefusal:
-    """Non-native expiry rides the expiry axis, which the verdict never folds."""
+    """Non-native expiry rides its own axis, which the verdict never folds."""
 
     def test_expired_w3c_receipt_is_refused_on_the_expiry_axis(self) -> None:
         receipt, did_map = _raw_vec("w3c-vc-06-expired")
