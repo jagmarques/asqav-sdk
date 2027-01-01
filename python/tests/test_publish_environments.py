@@ -12,7 +12,7 @@ PUBLISH_WORKFLOW = WORKFLOWS / "publish.yml"
 NPM_ENV = "npm"
 PYPI_ENV = "pypi"
 NPM_STAGE = "tools/stage-npm-tarball.sh"
-PYPI_PUBLISH = "pypa/gh-action-pypi-publish"
+PYPI_PUBLISH = "tools/pypi_release.py upload"
 TAG_PREFIX = {NPM_ENV: "refs/tags/ts-v", PYPI_ENV: "refs/tags/py-v"}
 CHECK_ENV = "environment"
 CHECK_IF = "if"
@@ -67,7 +67,7 @@ def test_npm_publish_job_has_the_npm_environment() -> None:
 
 def test_pypi_publish_job_has_the_pypi_environment() -> None:
     doc = _load()
-    assert jobs_running(doc, PYPI_PUBLISH), f"no job uses {PYPI_PUBLISH}"
+    assert jobs_running(doc, PYPI_PUBLISH), f"no job runs {PYPI_PUBLISH}"
     assert _problems(doc, PYPI_ENV, CHECK_ENV) == []
 
 
@@ -79,7 +79,7 @@ def test_npm_job_if_is_limited_to_ts_v_tags() -> None:
 
 def test_pypi_job_if_is_limited_to_py_v_tags() -> None:
     doc = _load()
-    assert jobs_running(doc, PYPI_PUBLISH), f"no job uses {PYPI_PUBLISH}"
+    assert jobs_running(doc, PYPI_PUBLISH), f"no job runs {PYPI_PUBLISH}"
     assert _problems(doc, PYPI_ENV, CHECK_IF) == []
 
 

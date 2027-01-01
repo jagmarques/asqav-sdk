@@ -333,11 +333,11 @@ class CommandTests(unittest.TestCase):
         }
         self.assertEqual(run(self.tree(files))[0], 0)
         publish = ".github/workflows/publish.yml"
-        loose, count = re.subn(r"(pypi-publish)@.*", r"\1@release/v1", files[publish])
+        loose, count = re.subn(r"(attest-build-provenance)@.*", r"\1@v4", files[publish])
         self.assertEqual(count, 1)
         code, output = run(self.tree({**files, publish: loose}))
         self.assertEqual(code, 1)
-        self.assertIn("pypa/gh-action-pypi-publish@release/v1 is not pinned", output)
+        self.assertIn("actions/attest-build-provenance@v4 is not pinned", output)
 
     def test_a_hash_that_is_not_its_release_is_caught(self):
         pin = ("a/b", HASH, "v1.2.3")
