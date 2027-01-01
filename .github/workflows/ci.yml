@@ -40,6 +40,7 @@ jobs:
               - 'verifier/independent-runs.json'
               - 'verifier/commit-rewrite-map.json'
               - 'tools/verifier-build-requirements.txt'
+              - 'tools/publish-build-requirements.txt'
               - 'verifier/float-repr-cases.json'
               - 'verifier/generate_float_repr_cases.py'
               - 'verifier/counterparty-float-cases.json'
@@ -120,7 +121,7 @@ jobs:
       # compare against; with one engine it cannot diverge and would prove nothing.
       - run: npm run build
         working-directory: typescript
-      - run: pip install -e "./python[all,dev]" pytest ruff
+      - run: pip install -e "./python[all,dev]" "pytest==9.0.3" "ruff==0.15.20"
       - run: ruff check python/src
       - run: pytest python/tests -v --tb=short --continue-on-collection-errors
       - run: pytest tests/test_ci_filter_covers_contracts.py -v --tb=short
@@ -145,7 +146,7 @@ jobs:
           python-version: '3.12'
       # Newest framework release through the extra, then the declared floor.
       # ASQAV_EXTRA_REQUIRED makes a missing or stubbed framework fail, not skip.
-      - run: pip install "./python[${{ matrix.extra }}]" pytest
+      - run: pip install "./python[${{ matrix.extra }}]" "pytest==9.0.3"
       - run: ASQAV_EXTRA_REQUIRED=${{ matrix.module }} pytest python/tests/test_extras_framework_smoke.py -v --tb=short
       - run: pip install "${{ matrix.floor }}"
       - run: ASQAV_EXTRA_REQUIRED=${{ matrix.module }} pytest python/tests/test_extras_framework_smoke.py -v --tb=short
@@ -185,6 +186,8 @@ jobs:
       - run: python -m pip install PyYAML==6.0.3
       - run: python tools/check_action_pins.py
       - run: python -m unittest discover -s tests -p test_action_pins.py
+      - run: python tools/check_build_pins.py
+      - run: python -m unittest discover -s tests -p test_build_pins.py
 
   registry-guard:
     # Drift-check rules only; registry-drift.yml checks the live registries
@@ -217,10 +220,13 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: '3.11'
-      - run: python -m pip install build
+      # The release job's own tools, so a broken pin fails here first
+      - run: |
+          python -m pip install --require-hashes --no-deps --only-binary=:all: \
+            -r tools/publish-build-requirements.txt
       - run: cmp LICENSE python/LICENSE
       # The default build creates a source archive, then builds its wheel.
-      - run: python -m build python --outdir python/dist
+      - run: python -m build python --no-isolation --outdir python/dist
       - run: python python/scripts/check_distribution_licenses.py python/dist/*.whl python/dist/*.tar.gz
       - run: python python/scripts/test_distribution_licenses.py python/dist/*.whl python/dist/*.tar.gz
 
@@ -318,7 +324,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
       # dilithium-py is required, not optional: the ML-DSA-65 forgery and
       # issuer-binding tests skip without it, so the job would prove nothing.
-      - run: pip install cryptography "dilithium-py==1.4.0" pytest "ruff==0.15.20"
+      - run: pip install "cryptography==50.0.0" "dilithium-py==1.4.0" "pytest==9.0.3" "ruff==0.15.20"
       - run: ruff check python/src/asqav/verifier
       # Check lock pins with sha256sum independently of the hashlib test.
       - run: bash verifier/check_corpus_lock.sh
@@ -344,7 +350,7 @@ jobs:
           python-version: '3.11'
       # Pinned: an unpinned ruff turns this job red on a linter release with no
       # code change. ruff 0.16 flags 10 findings here that 0.15 does not.
-      - run: pip install pytest "ruff==0.15.20"
+      - run: pip install "pytest==9.0.3" "ruff==0.15.20"
       - run: ruff check github-action github-action-risk-acceptance
       - run: pytest github-action github-action-risk-acceptance -v --tb=short
 
