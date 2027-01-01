@@ -13,6 +13,7 @@ from ._errors import (
     _connection_error,
     _error_message,
     optional_bool,
+    require_asked_id,
     require_bool,
     require_field,
     require_object,
@@ -34,6 +35,7 @@ def _fetch_verification(url: str) -> dict[str, Any]:
             raise _connection_error(url, exc) from exc
         if response.status_code == 404:
             raise APIError("Signature not found", 404)
+        _transport._refuse_redirect(response)
         if response.status_code >= 400:
             status = response.status_code
             raise APIError(_error_message(status, response.text), status)
@@ -41,10 +43,10 @@ def _fetch_verification(url: str) -> dict[str, Any]:
     import urllib.error
     import urllib.request
 
+    from .._http import open_no_redirect
     try:
         req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-        with urllib.request.urlopen(req, timeout=30) as response:
-            raw = response.read()
+        raw = open_no_redirect(req, timeout=30)
     except urllib.error.HTTPError as e:
         if e.code == 404:
             raise APIError("Signature not found", 404) from e
@@ -71,7 +73,12 @@ def verify_signature(signature_id: str) -> VerificationResponse:
         if result.verified:
             print(f"Signature valid for agent {result.agent_name}")
     """
-    url = _transport._join_url(_transport._api_base, f"/verify/{signature_id}")
+    url = _transport._join_url(
+        _transport._api_base, f"/verify/{_transport._segment(signature_id)}"
+    )
+    from .._http import require_secure_url
+
+    require_secure_url(url)
 
     data = require_object(_fetch_verification(url))
 
@@ -121,7 +128,7 @@ def verify_signature(signature_id: str) -> VerificationResponse:
         else None
     )
     return VerificationResponse(
-        signature_id=require_field(data, "signature_id"),
+        signature_id=require_asked_id(data, signature_id),
         agent_id=require_field(data, "agent_id"),
         agent_name=require_field(data, "agent_name"),
         action_id=require_field(data, "action_id"),

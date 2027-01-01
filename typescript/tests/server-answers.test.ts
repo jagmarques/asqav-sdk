@@ -28,13 +28,13 @@ const agentBody = {
 };
 const signBody = {
   signature: "s", signature_id: "sig_1", action_id: "act_1", timestamp: "2026-01-01T00:00:00Z",
-  verification_url: "http://stub.invalid/verify/sig_1",
+  verification_url: "https://stub.invalid/verify/sig_1",
   co_signatures: [{ agent_id: "agt_2", signature: "s2", signed_at: "2026-01-01T00:00:00Z" }],
 };
 const sessionBody = { session_id: "ses_1", agent_id: "agt_1", status: "active", started_at: "2026-01-01T00:00:00Z" };
 const verifyBody = {
   signature_id: "sig_1", agent_id: "agt_1", algorithm: "ml-dsa-65", signed_at: "2026-01-01T00:00:00Z",
-  verified: true, verification_url: "http://stub.invalid/verify/sig_1",
+  verified: true, verification_url: "https://stub.invalid/verify/sig_1",
   verification_detail: {
     signer_key_match: true, signature_valid: true, algorithm_match: true, agent_active: true, validation_label: "valid",
   },
@@ -64,7 +64,7 @@ const calls: Array<[string, unknown, () => Promise<unknown>]> = [
   })],
   ["listRejectedAttempts", rejectedBody, () => listRejectedAttempts()],
   ["listSessions", [sessionBody], () => listSessions()],
-  ["fetchJwks", { keys: [] }, () => fetchJwks("http://stub.invalid/jwks.json")],
+  ["fetchJwks", { keys: [] }, () => fetchJwks("https://stub.invalid/jwks.json")],
 ];
 
 function answer(text: string, status = 200): void {
@@ -104,7 +104,7 @@ beforeEach(() => {
   vi.spyOn(net.Socket.prototype, "connect").mockImplementation(refuseNetwork);
   vi.spyOn(dns, "lookup").mockImplementation(refuseNetwork as never);
   _resetForTests();
-  init({ apiKey: "sk_test", baseUrl: "http://stub.invalid/api/v1" });
+  init({ apiKey: "sk_test", baseUrl: "https://stub.invalid/api/v1" });
 });
 
 afterEach(() => {
@@ -140,6 +140,16 @@ describe("answers of the server that are not what the client expects", () => {
       answer(JSON.stringify({ ...verifyBody, verified }));
       expect(await outcome(run)).toBeInstanceOf(AsqavResponseError);
     }
+  });
+
+  it.each([
+    ["verifySignature", () => verifySignature("sig_1")],
+    ["verify", () => verify("sig_1")],
+  ])("NEGCTL %s refuses an answer about another signature", async (_name, run) => {
+    answer(JSON.stringify({ ...verifyBody, signature_id: "sig_2" }));
+    const error = await outcome(run);
+    expect(error).toBeInstanceOf(AsqavResponseError);
+    expect(String(error)).toContain('asked for signature "sig_1", got "sig_2"');
   });
 
   it.each(["agents list", "whoami"])("NEGCTL %s reads no agents only from a list", async (line) => {
@@ -330,9 +340,10 @@ describe("session responses", () => {
   const malformed = [null, undefined, {}, true, 1, "sessions", [null], [sessionBody, {}]];
   it.each(malformed.map((body) => ({ body })))(
     "listSessions refuses the malformed list %j", async ({ body }) => {
-      vi.spyOn(globalThis, "fetch").mockResolvedValue({
-        status: 200, json: async () => body,
-      } as Response);
+      // The body is handed over as it is, undefined included
+      vi.spyOn(globalThis, "fetch").mockResolvedValue(
+        Object.assign(new Response(), { json: async () => body }),
+      );
       await expect(listSessions()).rejects.toBeInstanceOf(AsqavResponseError);
     },
   );
@@ -370,7 +381,7 @@ describe("session responses", () => {
       answer(JSON.stringify({ ...sessionBody, status: "completed", session_id: undefined, ended_at: null }));
       await expect(one.endSession()).resolves.toMatchObject({ sessionId: "ses_1", endedAt: null });
       expect(vi.mocked(fetch).mock.calls.at(-1)).toMatchObject([
-        "http://stub.invalid/api/v1/sessions/ses_1", { method: "PATCH", body: '{"status":"completed"}' },
+        "https://stub.invalid/api/v1/sessions/ses_1", { method: "PATCH", body: '{"status":"completed"}' },
       ]);
       await expect(one.endSession()).rejects.toThrow("No active session");
     },
@@ -396,7 +407,7 @@ describe("session responses", () => {
     await expect(one.startSession()).rejects.toBeInstanceOf(AsqavResponseError);
     answer(JSON.stringify({ ...sessionBody, session_id: undefined }));
     await expect(one.endSession()).resolves.toMatchObject({ sessionId: "ses_1" });
-    expect(vi.mocked(fetch).mock.calls.at(-1)?.[0]).toBe("http://stub.invalid/api/v1/sessions/ses_1");
+    expect(vi.mocked(fetch).mock.calls.at(-1)?.[0]).toBe("https://stub.invalid/api/v1/sessions/ses_1");
   });
 
   it.each([undefined, null, "2026-01-01T01:00:00Z"])(

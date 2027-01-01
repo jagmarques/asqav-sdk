@@ -10,7 +10,9 @@ import uuid
 from collections.abc import Callable
 from http.client import HTTPException
 from typing import Any
+from urllib.parse import quote as _quote
 
+from .._http import open_no_redirect, require_secure_url
 from .._useragent import USER_AGENT
 from ..credentials import resolve_api_base, resolve_api_key
 from ..retry import with_retry
@@ -99,6 +101,15 @@ def _join_url(base: str, path: str) -> str:
     return base.rstrip("/") + "/" + path.lstrip("/")
 
 
+def _segment(value: object) -> str:
+    """Percent-encode one path identifier so a slash cannot add a route."""
+    text = str(value)
+    # Dot segments survive quote() and urllib collapses them into other routes
+    if text in {"", ".", ".."}:
+        raise ValueError(f"refusing path identifier {text!r}: not a valid id")
+    return _quote(text, safe="")
+
+
 _client: Any = None
 
 
@@ -177,38 +188,42 @@ def init(
     """
     global _api_key, _api_base, _explicit_api_base, _client, _mode, _org_salt, _timeout
 
-    _api_key = resolve_api_key(api_key)
-
-    if not _api_key:
+    key = resolve_api_key(api_key)
+    if not key:
         raise AuthenticationError(
             "API key required. Run `asqav login`, set ASQAV_API_KEY, or pass api_key "
             "to init(). A saved key is read from ~/.asqav/credentials. Get yours at asqav.com"
         )
 
-    _explicit_api_base = base_url or _explicit_api_base
-    _api_base = resolve_api_base(_explicit_api_base)
+    explicit_base = base_url or _explicit_api_base
+    base = resolve_api_base(explicit_base)
+    require_secure_url(base)
 
     from .._mode import _resolve_mode
 
-    _mode = _resolve_mode(
-        api_base_url=_api_base,
+    resolved_mode = _resolve_mode(
+        api_base_url=base,
         env=os.environ.get("ASQAV_MODE"),
         explicit=mode,
     )
-    _org_salt = org_salt
-    _timeout = float(timeout) if timeout else 30.0
+    seconds = float(timeout) if timeout else 30.0
+    new_client = None
+    if _HTTPX_AVAILABLE:
+        new_client = httpx.Client(
+            base_url=base,
+            headers={"X-API-Key": key, "User-Agent": USER_AGENT},
+            timeout=seconds,
+            follow_redirects=False,
+        )
 
+    # Every check passed: a refused init leaves the old settings in use
+    _api_key, _api_base, _explicit_api_base = key, base, explicit_base
+    _mode, _org_salt, _timeout = resolved_mode, org_salt, seconds
     # A re-init replaces the client; close the old one so its pool is freed.
-    old_client, _client = _client, None
+    old_client, _client = _client, new_client
     if old_client is not None:
         with contextlib.suppress(Exception):
             old_client.close()
-    if _HTTPX_AVAILABLE:
-        _client = httpx.Client(
-            base_url=_api_base,
-            headers={"X-API-Key": _api_key, "User-Agent": USER_AGENT},
-            timeout=_timeout,
-        )
 
 
 def _idempotency_headers(method: str) -> dict[str, str] | None:
@@ -225,6 +240,7 @@ def _send(
     method: str, path: str, data: Any, headers: dict[str, str] | None
 ) -> dict[str, Any]:
     _ensure_initialized()
+    require_secure_url(_api_base)
     if _HTTPX_AVAILABLE and _client:
         return _httpx_call(method.lower(), path, data, headers)
     body = None if data is _NO_BODY else data
@@ -275,6 +291,11 @@ def _ensure_initialized() -> None:
     if not _api_key:
         raise AuthenticationError("Call asqav.init() first. Get your API key at asqav.com")
 
+
+def _refuse_redirect(response: Any) -> None:
+    if 300 <= response.status_code < 400:
+        raise APIError("redirect refused: the API must answer directly", response.status_code)
+
     # Handle API response errors.
 
 
@@ -283,7 +304,8 @@ def _handle_response(response: Any) -> None:
         raise AuthenticationError("Invalid API key")
     elif response.status_code == 429:
         raise RateLimitError("Rate limit exceeded. Upgrade at asqav.com/pricing")
-    elif response.status_code >= 400:
+    _refuse_redirect(response)
+    if response.status_code >= 400:
         try:
             body = response.json()
         except (ValueError, RecursionError):
@@ -305,6 +327,7 @@ def _urllib_request(
     import urllib.request
 
     url = _join_url(_api_base, path)
+    require_secure_url(url)
     headers = {
         "X-API-Key": _api_key,
         "Content-Type": "application/json",
@@ -316,8 +339,8 @@ def _urllib_request(
 
     def _do_request() -> dict[str, Any]:
         request = urllib.request.Request(url, data=body, headers=headers, method=method)
-        with urllib.request.urlopen(request, timeout=_timeout) as response:
-            return _strict_json_text(response.read())
+        raw = open_no_redirect(request, timeout=_timeout)
+        return _strict_json_text(raw)
 
     try:
         return _with_retry(_do_request)

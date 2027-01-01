@@ -9,9 +9,12 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+permissions:
+  contents: read
+
 jobs:
   changes:
-    runs-on: [self-hosted, hz-ci-light]
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       python: ${{ steps.filter.outputs.python }}
@@ -95,7 +98,7 @@ jobs:
   python:
     needs: changes
     if: needs.changes.outputs.python == 'true'
-    runs-on: [self-hosted, hz-ci-light]
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       matrix:
@@ -125,7 +128,7 @@ jobs:
   python-framework-extras:
     needs: changes
     if: needs.changes.outputs.python == 'true'
-    runs-on: [self-hosted, hz-ci-light]
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -148,7 +151,7 @@ jobs:
       - run: ASQAV_EXTRA_REQUIRED=${{ matrix.module }} pytest python/tests/test_extras_framework_smoke.py -v --tb=short
 
   wire-vocabulary:
-    runs-on: [self-hosted, hz-ci-light]
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -160,7 +163,7 @@ jobs:
       - run: python -m unittest discover -s tests -p test_wire_vocabulary_generation.py
 
   codemap:
-    runs-on: [self-hosted, hz-ci-light]
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -172,7 +175,7 @@ jobs:
 
   action-pins:
     # Always runs: any change can add an action or edit a pinned one
-    runs-on: [self-hosted, hz-ci-light]
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -185,7 +188,7 @@ jobs:
 
   registry-guard:
     # Drift-check rules only; registry-drift.yml checks the live registries
-    runs-on: [self-hosted, hz-ci-light]
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -195,7 +198,7 @@ jobs:
       - run: python -m unittest discover -s tests -p test_registry_versions.py
 
   agents-md-parity:
-    runs-on: [self-hosted, hz-ci-light]
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -207,7 +210,7 @@ jobs:
   python-distributions:
     needs: changes
     if: needs.changes.outputs.python == 'true'
-    runs-on: [self-hosted, hz-ci-light]
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -224,7 +227,7 @@ jobs:
   typescript:
     needs: changes
     if: needs.changes.outputs.typescript == 'true'
-    runs-on: [self-hosted, hz-ci-light]
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       matrix:
@@ -286,7 +289,7 @@ jobs:
   rfc9964:
     needs: changes
     if: needs.changes.outputs.typescript == 'true'
-    runs-on: [self-hosted, hz-ci-light]
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -303,7 +306,7 @@ jobs:
   verifier:
     needs: changes
     if: needs.changes.outputs.verifier == 'true'
-    runs-on: [self-hosted, hz-ci-light]
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       matrix:
@@ -332,7 +335,7 @@ jobs:
   actions:
     needs: changes
     if: needs.changes.outputs.actions == 'true'
-    runs-on: [self-hosted, hz-ci-light]
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -350,7 +353,7 @@ jobs:
   agt:
     needs: changes
     if: needs.changes.outputs.python == 'true'
-    runs-on: [self-hosted, hz-ci-light]
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
@@ -368,7 +371,7 @@ jobs:
   uv-lock-check:
     needs: changes
     if: needs.changes.outputs.python == 'true'
-    runs-on: [self-hosted, hz-ci-light]
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -383,7 +386,7 @@ jobs:
     # Single required status check for branch protection.
     needs: [changes, python, python-distributions, uv-lock-check, typescript, rfc9964, verifier, actions, wire-vocabulary, agt, action-pins, registry-guard, agents-md-parity, python-framework-extras, codemap]
     if: always()
-    runs-on: [self-hosted, hz-ci-light]
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - env:

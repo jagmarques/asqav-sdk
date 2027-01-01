@@ -7,17 +7,22 @@ scheme or port while allowing one inside the same https origin.
 
 import email.message
 import io
+import json
 import re
+import sys
 import urllib.request
 import urllib.response
 
 import pytest
 
 from asqav.verifier.verify_receipt import (
+    API_BASE,
     VerifierInputError,
     _SameHostRedirectHandler,
     fetch_jwks,
+    main,
 )
+from tests._security_helpers import BAD_ID, ENCODED_ID, Resp, patch_opener
 
 
 def test_file_url_rejected_as_scheme() -> None:
@@ -112,3 +117,38 @@ def test_negctl_fetch_follows_a_redirect_inside_the_origin(monkeypatch, port: st
         got = str(exc)
     assert got == {"keys": []}
     assert server.opened == [url, f"https://issuer.example{port}/v2/keys"]
+
+
+@pytest.fixture
+def verify_id(monkeypatch, tmp_path):
+    """Run --id against a server that answers about one signature."""
+    jwks = tmp_path / "jwks.json"
+    jwks.write_text('{"keys": []}')
+
+    def run(asked: str, answered: str) -> tuple[int, list[str]]:
+        body = json.dumps({"signature_id": answered}).encode()
+        opened = patch_opener(monkeypatch, lambda request: Resp(body))
+        monkeypatch.setattr(sys, "argv", ["verify_receipt", "--id", asked, "--jwks", str(jwks)])
+        return main(), opened
+
+    return run
+
+
+def test_negctl_an_answer_about_another_signature_is_an_input_error(verify_id, capsys) -> None:
+    code, opened = verify_id("sig_a", "sig_b")
+    assert code == 2
+    assert "asked for signature 'sig_a', got 'sig_b'" in capsys.readouterr().err
+    assert opened == [f"{API_BASE}/verify/sig_a"]
+
+
+def test_the_id_to_fetch_is_one_path_segment(verify_id, capsys) -> None:
+    _code, opened = verify_id(BAD_ID, BAD_ID)
+    assert opened == [f"{API_BASE}/verify/{ENCODED_ID}"]
+    # The answer is taken and judged, an input error stops before this line
+    assert "canonical bytes: sha256:" in capsys.readouterr().out
+
+
+def test_negctl_a_dot_segment_as_the_id_sends_nothing(verify_id, capsys) -> None:
+    code, opened = verify_id("..", "..")
+    assert (code, opened) == (2, [])
+    assert "'..' is not a signature id" in capsys.readouterr().err

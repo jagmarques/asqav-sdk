@@ -12,8 +12,22 @@ from typer.testing import CliRunner
 
 from asqav import __version__
 from asqav.cli import app
+from asqav.credentials import resolve_api_base
 
 runner = CliRunner()
+
+
+def _answer_at_the_url_asked(mock_open: MagicMock, body: bytes = b"{}") -> None:
+    """Each answer names the URL of its request, as urllib's does."""
+
+    def answer(request, **_kwargs) -> MagicMock:
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.read.return_value = body
+        response.geturl.return_value = request.full_url
+        return response
+
+    mock_open.side_effect = answer
 
 
 # === Version ===
@@ -454,7 +468,7 @@ def test_agents_list(mock_init: MagicMock, mock_get: MagicMock) -> None:
     assert "alpha" in result.output
     assert "agent_001" in result.output
     assert "beta" in result.output
-    mock_init.assert_called_once_with(api_key="sk_test")
+    mock_init.assert_called_once_with(api_key="sk_test", base_url=resolve_api_base())
 
 
     # agents list prints message when no agents exist.
@@ -552,7 +566,7 @@ def test_quickstart_without_api_key() -> None:
 
 
     # doctor reports failure when API key is missing.
-@patch("urllib.request.urlopen")
+@patch("urllib.request.OpenerDirector.open")
 def test_doctor_no_api_key(mock_urlopen: MagicMock) -> None:
     result = runner.invoke(app, ["doctor"], env={"ASQAV_API_KEY": ""})
     assert result.exit_code == 1
@@ -563,7 +577,7 @@ def test_doctor_no_api_key(mock_urlopen: MagicMock) -> None:
 
     # doctor passes all checks when API key is set and API is reachable.
 @patch("asqav.client._transport._urllib_request")
-@patch("urllib.request.urlopen")
+@patch("urllib.request.OpenerDirector.open")
 @patch("asqav.client.health_check")
 @patch("asqav.init")
 def test_doctor_all_pass(
@@ -574,6 +588,7 @@ def test_doctor_all_pass(
 ) -> None:
     mock_health.return_value = {"status": "ok"}
     mock_urllib_req.return_value = []
+    _answer_at_the_url_asked(mock_urlopen)
     result = runner.invoke(app, ["doctor"], env={"ASQAV_API_KEY": "sk_test"})
     assert result.exit_code == 0
     assert "PASS" in result.output
@@ -586,7 +601,7 @@ def test_doctor_all_pass(
 
 
 @patch("asqav.client._transport._urllib_request")
-@patch("urllib.request.urlopen")
+@patch("urllib.request.OpenerDirector.open")
 @patch("asqav.client.health_check")
 @patch("asqav.init")
 def test_doctor_url_join_broken_fails(
@@ -612,7 +627,7 @@ def test_doctor_url_join_broken_fails(
 
     # doctor reports failure when API is unreachable.
 @patch("asqav.client._transport._urllib_request", return_value=[])
-@patch("urllib.request.urlopen")
+@patch("urllib.request.OpenerDirector.open")
 @patch("asqav.client.health_check")
 @patch("asqav.init")
 def test_doctor_api_unreachable(
@@ -629,7 +644,7 @@ def test_doctor_api_unreachable(
 
 
 @patch("asqav.client._transport._urllib_request", return_value=[])
-@patch("urllib.request.urlopen")
+@patch("urllib.request.OpenerDirector.open")
 @patch("asqav.client.health_check")
 @patch("asqav.init")
 def test_doctor_edge_blocked_403(
@@ -659,7 +674,7 @@ def test_doctor_edge_blocked_403(
 
     # doctor reports a clear failure when the edge probe cannot connect.
 @patch("asqav.client._transport._urllib_request", return_value=[])
-@patch("urllib.request.urlopen")
+@patch("urllib.request.OpenerDirector.open")
 @patch("asqav.client.health_check")
 @patch("asqav.init")
 def test_doctor_edge_unreachable(
@@ -679,7 +694,7 @@ def test_doctor_edge_unreachable(
 
 
     # The edge probe identifies itself with the SDK User-Agent.
-@patch("urllib.request.urlopen")
+@patch("urllib.request.OpenerDirector.open")
 def test_doctor_edge_probe_sends_user_agent(mock_urlopen: MagicMock) -> None:
     from asqav._useragent import USER_AGENT
 
@@ -1675,16 +1690,13 @@ def test_migrate_run_rejects_unknown(monkeypatch) -> None:
 
 
     # migrate run v3-22 POSTs to the correct path with X-Maintenance-Key.
-@patch("urllib.request.urlopen")
+@patch("urllib.request.OpenerDirector.open")
 @patch("asqav.init")
 def test_migrate_run_v3_22_calls_endpoint(
     mock_init: MagicMock, mock_urlopen: MagicMock, monkeypatch
 ) -> None:
-    response = MagicMock()
-    response.read.return_value = b'{"status": "ok", "applied": 1, "migration": "v3-22"}'
-    response.__enter__ = lambda self: response
-    response.__exit__ = lambda *a: None
-    mock_urlopen.return_value = response
+    body = b'{"status": "ok", "applied": 1, "migration": "v3-22"}'
+    _answer_at_the_url_asked(mock_urlopen, body)
 
     result = runner.invoke(
         app,

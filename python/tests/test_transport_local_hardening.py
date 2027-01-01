@@ -10,6 +10,7 @@ import time
 import urllib.request
 from pathlib import Path
 from typing import Any
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -18,6 +19,7 @@ from asqav import async_client
 from asqav.client import _transport
 from asqav.client._errors import RateLimitError
 from asqav.local import LocalQueue
+from tests._security_helpers import HTTPS_BASE, record_clients
 
 
 @pytest.fixture
@@ -25,7 +27,7 @@ def initialized(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     """A transport set up with a mock httpx client; module state is restored."""
     client = MagicMock()
     monkeypatch.setattr(_transport, "_api_key", "sk_test")
-    monkeypatch.setattr(_transport, "_api_base", "https://api.example.test/api/v1")
+    monkeypatch.setattr(_transport, "_api_base", HTTPS_BASE)
     monkeypatch.setattr(_transport, "_HTTPX_AVAILABLE", True)
     monkeypatch.setattr(_transport, "_client", client)
     monkeypatch.setattr("asqav.retry.time.sleep", lambda _s: None)
@@ -70,7 +72,7 @@ def test_get_carries_no_idempotency_key(initialized: MagicMock) -> None:
 
 def test_urllib_post_sends_idempotency_key(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_transport, "_api_key", "sk_test")
-    monkeypatch.setattr(_transport, "_api_base", "https://api.example.test/api/v1")
+    monkeypatch.setattr(_transport, "_api_base", HTTPS_BASE)
     monkeypatch.setattr(_transport, "_client", None)
     seen: list[urllib.request.Request] = []
 
@@ -79,9 +81,12 @@ def test_urllib_post_sends_idempotency_key(monkeypatch: pytest.MonkeyPatch) -> N
         resp = MagicMock()
         resp.read.return_value = b'{"ok": true}'
         resp.__enter__.return_value = resp
+        resp.geturl.return_value = request.full_url
         return resp
 
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(
+        "asqav._http._NO_REDIRECT_OPENER", SimpleNamespace(open=fake_urlopen)
+    )
     _transport._post("/agents/create", {"name": "qa"})
     assert seen and seen[0].get_header("Idempotency-key")
 
@@ -91,16 +96,9 @@ def test_init_closes_the_client_it_replaces(monkeypatch: pytest.MonkeyPatch) -> 
         monkeypatch.setattr(_transport, name, getattr(_transport, name))
     monkeypatch.setattr(_transport, "_org_salt", _transport._org_salt)
     monkeypatch.setattr(_transport, "_timeout", _transport._timeout)
-    monkeypatch.setattr(_transport, "_HTTPX_AVAILABLE", True)
-    made: list[MagicMock] = []
-
-    def factory(**_kw: Any) -> MagicMock:
-        made.append(MagicMock())
-        return made[-1]
-
-    monkeypatch.setattr(_transport.httpx, "Client", factory)
-    _transport.init(api_key="sk_test", base_url="https://api.example.test/api/v1")
-    _transport.init(api_key="sk_test", base_url="https://api.example.test/api/v1")
+    made = record_clients(monkeypatch)
+    _transport.init(api_key="sk_test", base_url=HTTPS_BASE)
+    _transport.init(api_key="sk_test", base_url=HTTPS_BASE)
     assert len(made) == 2
     made[0].close.assert_called_once()
     made[1].close.assert_not_called()
@@ -108,7 +106,7 @@ def test_init_closes_the_client_it_replaces(monkeypatch: pytest.MonkeyPatch) -> 
 
 def test_async_post_retry_reuses_one_key(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_transport, "_api_key", "sk_test")
-    monkeypatch.setattr(_transport, "_api_base", "https://api.example.test/api/v1")
+    monkeypatch.setattr(_transport, "_api_base", HTTPS_BASE)
 
     async def no_sleep(_s: float) -> None:
         return None
@@ -136,6 +134,16 @@ def test_sync_quotes_agent_id_in_path(tmp_path: Path) -> None:
     with patch("asqav.client._transport._post", return_value={}) as post:
         queue.sync()
     assert post.call_args.args[0] == "/agents/..%2Fadmin%3Fx%3D1%23y/sign"
+
+
+@pytest.mark.parametrize("agent_id", [".", ".."])
+def test_sync_sends_nothing_for_a_dot_segment_agent_id(tmp_path: Path, agent_id: str) -> None:
+    queue = LocalQueue(queue_dir=str(tmp_path))
+    queue.enqueue(agent_id, "act")
+    with patch("asqav.client._transport._post", return_value={}) as post:
+        result = queue.sync()
+    post.assert_not_called()
+    assert (result["synced"], result["failed"], queue.count()) == (0, 1, 1)
 
 
 @pytest.mark.parametrize("bad", ["", None, 7])

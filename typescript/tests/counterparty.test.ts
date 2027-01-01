@@ -17,6 +17,8 @@ import {
   verifyCounterpartyBinding,
   type CounterpartyBinding,
 } from "../src/counterparty.js";
+import { parseJsonPreservingFloats } from "../src/verifier/canonical.js";
+import { checkCounterpartyBinding } from "../src/verifier/vrShim.js";
 
 function origEnvelope(): Record<string, unknown> {
   return {
@@ -248,5 +250,75 @@ describe("profile terms portability", () => {
       orig,
     );
     expect(outcome).toMatchObject({ valid: false, label: "malformed" });
+  });
+});
+
+describe("profile members read by the library and the offline verifier", () => {
+  const orig = origEnvelope();
+  const good: Record<string, unknown> = {
+    ...computeCounterpartyBinding(orig, { profileVersion: PROFILE_VERSION, terms: { fee: "0.50" } }),
+  };
+  const digestOf = (jcs: string): string => createHash("sha256").update(jcs).digest("base64");
+  const library = (payload: Record<string, unknown>) =>
+    verifyCounterpartyBinding({ payload, signature: { kid: "kid-B" } }, orig);
+
+  it("accepts the unchanged binding in both", () => {
+    const payload = { counterparty_binding: good };
+    expect(library(payload)).toMatchObject({ valid: true, label: "matches" });
+    expect(checkCounterpartyBinding(payload, orig)[0]).toBe("PASS");
+  });
+
+  const { terms: _terms, ...noTerms } = good;
+  const { terms_digest: _digest, ...noDigest } = good;
+  const arrayTerms = { terms: ["0.50"], terms_digest: digestOf('["0.50"]') };
+
+  it.each([
+    ["an unsupported version", { ...good, profile_version: "0.2" },
+      null, "profile_unsupported", "SKIPPED", "the signed profile version is unsupported"],
+    ["an unknown member", { ...good, unexpected: true },
+      false, "malformed", "FAIL", "a member this verifier does not implement"],
+    ["a digest without terms", noTerms, false, "malformed", "FAIL", "must travel together"],
+    ["terms without a digest", noDigest, false, "malformed", "FAIL", "must travel together"],
+    ["array terms", { ...good, ...arrayTerms }, false, "malformed", "FAIL", "must travel together"],
+    ["a negative zero term", { ...good, terms: { fee: -0 } },
+      false, "malformed", "FAIL", "not canonically encodable"],
+    ["a changed term", { ...good, terms: { fee: "0.51" } },
+      false, "malformed", "FAIL", "counterparty_terms_mismatch"],
+  ])("both refuse %s", (_name, binding, valid, label, state, note) => {
+    const payload = { counterparty_binding: binding };
+    expect(library(payload)).toMatchObject({ valid, label });
+    const [result, reason] = checkCounterpartyBinding(payload, orig);
+    expect(result, reason).toBe(state);
+    expect(reason).toContain(note);
+  });
+
+  /** The binding as wire text, so a float literal in the terms stays a float */
+  function parsed(termsText: string): Record<string, unknown> {
+    const binding = { ...good, terms: "TERMS", terms_digest: digestOf(termsText) };
+    const text = JSON.stringify({ counterparty_binding: binding }).replace('"TERMS"', termsText);
+    return parseJsonPreservingFloats(text) as Record<string, unknown>;
+  }
+
+  it("both refuse a float as the terms, even with its own digest", () => {
+    const payload = parsed("1.5");
+    expect(library(payload)).toMatchObject({ valid: false, label: "malformed" });
+    const [result, reason] = checkCounterpartyBinding(payload, orig);
+    expect(result, reason).toBe("FAIL");
+    expect(reason).toContain("must travel together");
+    expect(() => termsDigestOf(parseJsonPreservingFloats("1.5"))).toThrow(/must be an object/);
+  });
+
+  it("both refuse a float as the whole binding", () => {
+    const payload = parseJsonPreservingFloats('{"counterparty_binding":1.5}') as Record<string, unknown>;
+    expect(library(payload)).toMatchObject({ valid: false, label: "malformed" });
+    expect(checkCounterpartyBinding(payload, orig)).toEqual([
+      "FAIL", "counterparty_binding is float, not an object",
+    ]);
+  });
+
+  it("both accept terms that hold a float", () => {
+    const payload = parsed('{"fee":1.5}');
+    expect(library(payload)).toMatchObject({ valid: true, label: "matches" });
+    expect(checkCounterpartyBinding(payload, orig)[0]).toBe("PASS");
   });
 });
