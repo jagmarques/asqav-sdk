@@ -2842,6 +2842,8 @@ export async function verify(signatureId: string): Promise<{
   verificationUrl?: string;
   chainHash: string | null;
 }> {
+  // Checked before the join, which would turn "https://" into host "verify"
+  if (!isAllowedServiceUrl(config.baseUrl)) throw new AsqavError(new UnsafeUrlError(config.baseUrl).message);
   const url = `${config.baseUrl.replace(/\/+$/, "")}/verify/${pathSegment(signatureId)}`;
   let response: Response;
   try {

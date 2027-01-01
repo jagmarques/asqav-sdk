@@ -36,7 +36,7 @@ def _origin(url: str) -> tuple[str, str, int | None] | None:
         port = parts.port
     except ValueError:
         return None
-    if not parts.hostname:
+    if not parts.scheme or not parts.hostname:
         return None
     scheme = parts.scheme.lower()
     return scheme, parts.hostname.lower(), _DEFAULT_PORTS.get(scheme) if port is None else port

@@ -20,12 +20,15 @@ def write_private_file(path: str | os.PathLike[str], data: bytes) -> None:
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
     fd = os.open(target, flags, 0o600)
     try:
-        with os.fdopen(fd, "wb") as handle:
-            if POSIX_MODES:
-                os.fchmod(fd, 0o600)
-                if stat.S_IMODE(os.fstat(fd).st_mode) != 0o600:
-                    raise PermissionError(f"refusing {target}: file mode is not 0600")
-            handle.write(data)
+        try:
+            with os.fdopen(fd, "wb", closefd=False) as handle:
+                if POSIX_MODES:
+                    os.fchmod(fd, 0o600)
+                    if stat.S_IMODE(os.fstat(fd).st_mode) != 0o600:
+                        raise PermissionError(f"refusing {target}: file mode is not 0600")
+                handle.write(data)
+        finally:
+            os.close(fd)
     except BaseException:
         with contextlib.suppress(FileNotFoundError):
             os.unlink(target)

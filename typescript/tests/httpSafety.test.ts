@@ -152,6 +152,15 @@ describe("transport URL and redirect safety", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
+  it("verify refuses a base without a host before any fetch", async () => {
+    vi.stubEnv("ASQAV_API_URL", "https://");
+    _resetForTests();
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => jsonResponse({}));
+    const error = await verify("sig_1").catch((err: unknown) => err);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(String(error)).toMatch(/must use https/);
+  });
+
   it("refuses a real 302 without following it for request()", async () => {
     await withRedirectServer(async (base, hits) => {
       init({ apiKey: "sk_test", baseUrl: base });

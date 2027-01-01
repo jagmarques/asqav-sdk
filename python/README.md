@@ -221,9 +221,9 @@ Stated plainly, because an auditor will ask:
 - **Not that the policy was correct.** `policy_digest` proves which policy artefact existed,
   not that it was the right one.
 - **Not that the environment was intact.** No field here carries a remote attestation result.
-- **Not which agent signed an attestation document.** `verify_attestation` reports `valid` for any
-  document its signature covers. Rely on `agent_confirmed` for the agent's identity, it stays False
-  while the API hides the signer.
+- **Not which agent signed an attestation document.** `verify_attestation` reports `valid` when
+  the signature covers the document and the API names no other agent as signer. Rely on
+  `agent_confirmed` for the agent's identity, it stays False while the API hides the signer.
 - **Tamper-evident, not tamper-proof.** Modification is detectable, not prevented.
 
 The full list is in the IETF profile under "What a Compliance Receipt Does Not Prove".

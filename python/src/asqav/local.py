@@ -247,7 +247,8 @@ class LocalQueue:
         )
         self.queue_dir = _validated_queue_dir(resolved)
         self.queue_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        # Items carry agent context: the queue dir is owner-only.
+        # Items carry agent context: on POSIX the queue dir is owner-only,
+        # on Windows its access list is not checked
         with contextlib.suppress(OSError):
             self.queue_dir.chmod(0o700)
         mode = stat.S_IMODE(self.queue_dir.stat().st_mode)

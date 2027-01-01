@@ -71,6 +71,17 @@ def test_plain_http_is_refused_before_anything_is_sent(
     assert "https is required" in result.output
 
 
+def test_doctor_sends_the_key_only_to_the_base_it_names(monkeypatch, tmp_path: Path) -> None:
+    earlier = "https://earlier.example.test/api/v1"
+    monkeypatch.setattr(_transport, "_explicit_api_base", earlier)
+    opened = patch_opener(monkeypatch, lambda request: Resp())
+    _run(["doctor"], tmp_path, HTTP_BASE)
+    assert opened == []
+    _run(["doctor"], tmp_path, HTTPS_BASE)
+    assert f"{HTTPS_BASE}/agents" in opened
+    assert [url for url in opened if not url.startswith(HTTPS_BASE)] == []
+
+
 @pytest.mark.parametrize("key", ["sk_test", ""], ids=["with key", "without key"])
 def test_doctor_probes_the_configured_base_and_ends_its_list(
     monkeypatch, tmp_path: Path, key: str

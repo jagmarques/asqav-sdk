@@ -19,7 +19,7 @@ from ._errors import (
     _connection_error,
     require_list,
 )
-from ._models import SigningSessionResponse, VerificationResponse
+from ._models import ExecutionEvidence, SigningSessionResponse, VerificationResponse
 from ._sign_body import _digest_result_value
 from ._verify import verify_signature
 
@@ -267,10 +267,10 @@ def verify_attestation(attestation: dict[str, Any]) -> dict[str, Any]:
     signatures = listed if isinstance(listed, list) else []
     ids = [sig.get("signature_id") if isinstance(sig, dict) else None for sig in signatures]
     usable = [sig_id for sig_id in ids if _usable_id(sig_id)]
-    verified = [_is_verified(sig_id) for sig_id in usable]
+    verified = [_verified_answer(sig_id) is not None for sig_id in usable]
     return {
         "valid": answer is not None,
-        "agent_confirmed": answer is not None and answer.agent_id is not None,
+        "agent_confirmed": answer is not None and _names_agent(answer.agent_id),
         "signatures_checked": len(usable),
         "all_valid": bool(ids) and len(usable) == len(ids) and all(verified),
     }
@@ -289,11 +289,26 @@ def _usable_id(sig_id: Any) -> bool:
     return isinstance(sig_id, str)
 
 
-def _is_verified(sig_id: str) -> bool:
+def _names_agent(agent_id: Any) -> bool:
+    return isinstance(agent_id, str) and agent_id != ""
+
+
+def _verified_answer(sig_id: str) -> VerificationResponse | None:
+    """The /verify answer when it is verified and names the asked signature."""
     try:
-        return verify_signature(sig_id).verified is True
+        answer = verify_signature(sig_id)
     except AsqavError:
-        return False
+        return None
+    return answer if answer.verified is True and answer.signature_id == sig_id else None
+
+
+def _evidence_covers(evidence: ExecutionEvidence | None, digest: str) -> bool:
+    return (
+        evidence is not None
+        and evidence.present
+        and not evidence.none_by_design
+        and evidence.result_digest == digest
+    )
 
 
 def _wire_sig(signature: Any) -> str | None:
@@ -319,19 +334,18 @@ def _attestation_answer(attestation: dict[str, Any]) -> VerificationResponse | N
         return None
     try:
         document_digest = _digest_result_value(signed)
-        answer = verify_signature(embedded["signature_id"])
     except AsqavError:
         return None
-    evidence = answer.execution_evidence
+    answer = _verified_answer(embedded["signature_id"])
+    if answer is None:
+        return None
     wire_sig = _wire_sig(embedded.get("signature"))
     # The public answer hides the agent, a named one must be the document's
     covered = (
-        answer.verified is True
-        and answer.action_type == _ATTESTATION_ACTION_TYPE
+        answer.action_type == _ATTESTATION_ACTION_TYPE
         and answer.agent_id in (None, attestation.get("agent_id"))
         and wire_sig is not None
         and _wire_sig(answer.signature) == wire_sig
-        and evidence is not None
-        and evidence.result_digest == document_digest
+        and _evidence_covers(answer.execution_evidence, document_digest)
     )
     return answer if covered else None

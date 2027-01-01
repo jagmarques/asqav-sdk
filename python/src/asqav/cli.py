@@ -1562,6 +1562,7 @@ def init_cmd(
 def doctor() -> None:
     # Validate your governance setup.
     all_ok = True
+    api_base = resolve_api_base()
 
     # Check 1: API key
     api_key = resolve_api_key()
@@ -1578,7 +1579,7 @@ def doctor() -> None:
 
     typer.echo(
         typer.style("INFO", fg=typer.colors.BLUE, bold=True)
-        + f"  API base: {resolve_api_base()}"
+        + f"  API base: {api_base}"
     )
 
     # Check 2: API reachable
@@ -1587,7 +1588,7 @@ def doctor() -> None:
         import asqav
 
         try:
-            asqav.init(api_key=api_key)
+            asqav.init(api_key=api_key, base_url=api_base)
             ready = True
             from asqav.client import health_check
 
@@ -1653,7 +1654,7 @@ def doctor() -> None:
     from asqav._http import open_no_redirect, require_secure_url
     from asqav.client._transport import _join_url
 
-    edge_url = _join_url(resolve_api_base(), "/health")
+    edge_url = _join_url(api_base, "/health")
     try:
         require_secure_url(edge_url)
         edge_req = urllib.request.Request(

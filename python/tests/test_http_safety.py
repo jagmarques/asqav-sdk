@@ -1,4 +1,4 @@
-"""asqav._http: https only, no redirects, one origin per answer."""
+"""asqav._http: https (http only to loopback), no redirects, one origin."""
 
 from __future__ import annotations
 
@@ -31,6 +31,7 @@ def test_secure_url_rejects_plaintext_http_and_allows_loopback() -> None:
         ("https://a.example:99999/x", "https://b.example:99999/x"),
         ("https://[a/x", "https://[b/x"),
         ("/x", "/y"),
+        ("//a.example/x", "//a.example/y"),
         ("https://a.example/x", "https://b.example/x"),
         ("https://a.example/x", "http://a.example/x"),
         ("https://a.example/x", "https://a.example:444/x"),

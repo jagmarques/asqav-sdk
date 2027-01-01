@@ -17,18 +17,23 @@ Both language halves version together; tags are independent (`py-v*`, `ts-v*`).
 
 ### Changed
 
-- **`verify_attestation` compares the digest of the whole document with the digest the cloud
-  signed (Python).** A changed document with a new hash and an old signature id is not `valid`.
-  A document from before the SDK sent that digest is not `valid` either.
+- **`verify_attestation` compares the digest of the document with the digest the cloud signed
+  (Python).** The digest covers everything except `attestation_signature`. Of that block the
+  signature id and the signature are checked, its `verification_url` is not. A changed document
+  with a new hash and an old signature id is not `valid`, a document from before the SDK sent
+  that digest is not either, and an answer for another signature id counts as not verified.
 - **`all_valid` is False for an empty signature list (Python).**
 - **`sign_batch` raises `AsqavResponseError` when the answer has no `signatures` list or another
   number of results than the actions sent (Python).**
 - **`LocalQueue` refuses a folder that other users can open and that it cannot restrict (Python,
-  not on Windows).** The `queue` and `sync` commands print the reason and exit 1.
-- **`asqav keys generate --out` never overwrites a file (both CLIs).** It writes the key only after
-  the file is owner-only, and removes the file when any step fails.
-- **Both CLIs refuse plain http, redirects and ids that add a route** for the calls they send
-  themselves: `org`, `keys`, `migrate`, `compliance download` and the `doctor` probe.
+  on POSIX only).** The `queue` and `sync` commands print the reason and exit 1. On Windows
+  nothing checks who can open the folder.
+- **`asqav keys generate --out` never overwrites a file (both CLIs).** On POSIX it writes the key
+  only after the file is owner-only, on Windows no access is checked. When a step fails it removes
+  the file, and it reports an error when the file cannot be removed.
+- **Both CLIs refuse plain http (except to a loopback host), redirects and ids that add a route**
+  for the calls they send themselves: `org`, `keys` and `migrate`, and in Python also
+  `compliance download` and the `doctor` probe.
 - **`asqav doctor` probes the configured API base (Python)**, also when no key is set.
 - **The risk-acceptance action fails its audit for a receipt without a payload.** Type and
   supersession cannot be proven for a hash-only receipt. Mint mode now signs in full-payload mode,

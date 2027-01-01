@@ -10,6 +10,7 @@ import pytest
 
 from asqav import client
 from asqav.client import _transport, _verify
+from asqav.client._sign_body import _digest_result_value
 from tests._security_helpers import caught
 
 AGENT = "agt_att"
@@ -27,6 +28,7 @@ class Cloud:
         self.body: dict[str, Any] = {}
         self.attested: dict[str, Any] = {}
         self.listed = ["sig_member"]
+        self.changes: dict[str, dict[str, Any]] = {}
 
     def get(self, path: str) -> Any:
         if path == f"/agents/{AGENT}":
@@ -76,7 +78,8 @@ class Cloud:
 
     def verify(self, url: str) -> dict[str, Any]:
         sig_id = url.rsplit("/", 1)[1]
-        return self.attested if sig_id == "sig_att" else self.row(sig_id, "api:call")
+        row = self.attested if sig_id == "sig_att" else self.row(sig_id, "api:call")
+        return {**row, **self.changes.get(sig_id, {})}
 
 
 def _use(monkeypatch: pytest.MonkeyPatch, mode: str, stores_payload: bool) -> Cloud:
@@ -135,6 +138,46 @@ def test_agent_confirmed_needs_the_api_to_name_the_agent(
     cloud.attested["agent_id"] = signer
     result = client.verify_attestation(document)
     assert (result["valid"], result.get("agent_confirmed")) == (valid, confirmed)
+
+
+@pytest.mark.parametrize(
+    ("agent_id", "confirmed"), [("", False), (7, False), (AGENT, True)], ids=repr
+)
+def test_only_a_usable_agent_id_confirms_the_agent(
+    cloud: Cloud, agent_id: Any, confirmed: bool
+) -> None:
+    document = _generate()
+    document["agent_id"] = agent_id
+    _rehash(document)
+    signed = {key: value for key, value in document.items() if key != "attestation_signature"}
+    cloud.attested["execution_evidence"]["result_digest"] = _digest_result_value(signed)
+    cloud.attested["agent_id"] = agent_id
+    assert client.verify_attestation(document)["agent_confirmed"] is confirmed
+
+
+@pytest.mark.parametrize("named", ["sig_other", "", "sig_att"], ids=repr)
+def test_an_answer_for_another_signature_proves_no_document(cloud: Cloud, named: str) -> None:
+    document = _generate()
+    cloud.changes["sig_att"] = {"signature_id": named}
+    assert client.verify_attestation(document)["valid"] is (named == "sig_att")
+
+
+@pytest.mark.parametrize("named", ["sig_other", "", "sig_member"], ids=repr)
+def test_an_answer_for_another_signature_verifies_no_member(cloud: Cloud, named: str) -> None:
+    document = _generate()
+    cloud.changes["sig_member"] = {"signature_id": named}
+    result = client.verify_attestation(document)
+    assert (result["valid"], result["signatures_checked"]) == (True, 1)
+    assert result["all_valid"] is (named == "sig_member")
+
+
+@pytest.mark.parametrize("denial", [{"present": False}, {"none_by_design": True}], ids=str)
+def test_evidence_that_denies_a_result_covers_no_document(
+    cloud: Cloud, denial: dict[str, bool]
+) -> None:
+    document = _generate()
+    cloud.attested["execution_evidence"].update(denial)
+    assert client.verify_attestation(document)["valid"] is False
 
 
 @pytest.mark.parametrize(

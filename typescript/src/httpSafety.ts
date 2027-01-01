@@ -1,4 +1,4 @@
-// URL, path-id and redirect guards shared by every SDK request.
+// URL, path-id and redirect guards for Asqav API and JWKS requests.
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
 

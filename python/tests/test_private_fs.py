@@ -15,6 +15,7 @@ from asqav import _private_fs
 from asqav._private_fs import write_private_file
 from asqav.cli import app
 from asqav.local import LocalQueue
+from tests._security_helpers import caught
 
 posix_only = pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
 
@@ -76,6 +77,23 @@ def test_a_wider_mode_is_refused_before_the_data_is_written(monkeypatch, tmp_pat
         with pytest.raises(PermissionError, match="not 0600"):
             write_private_file(target, b"secret")
     assert sizes == [0] and not target.exists()
+
+
+def test_a_failed_fdopen_closes_the_descriptor_and_leaves_no_file(
+    monkeypatch, tmp_path: Path
+) -> None:
+    opened: list[int] = []
+
+    def refuse(fd: int, *_args: Any, **_kwargs: Any) -> None:
+        opened.append(fd)
+        raise OSError("no handle")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fdopen", refuse)
+        error = caught(lambda: write_private_file(tmp_path / "key.pem", b"secret"))
+    assert "no handle" in str(error)
+    assert isinstance(caught(lambda: os.fstat(opened[0])), OSError)
+    assert not (tmp_path / "key.pem").exists()
 
 
 def test_a_file_that_cannot_be_removed_is_reported(monkeypatch, tmp_path: Path) -> None:
