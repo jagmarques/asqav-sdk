@@ -2,6 +2,7 @@
 
 Points ASQAV_CREDENTIALS_PATH at a per-test nonexistent path so no test reads a
 real ~/.asqav/credentials file, which would otherwise flip the "no key" paths.
+Clears ASQAV_LOCAL_KEY_PATH so no test uses a key at an inherited path.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ def pytest_runtest_call(item):
 @pytest.fixture(autouse=True)
 def _isolate_asqav_credentials(tmp_path, monkeypatch):
     monkeypatch.setenv("ASQAV_CREDENTIALS_PATH", str(tmp_path / "credentials"))
+    monkeypatch.delenv("ASQAV_LOCAL_KEY_PATH", raising=False)
 
 
 @pytest.fixture

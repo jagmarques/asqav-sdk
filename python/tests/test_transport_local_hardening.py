@@ -19,6 +19,7 @@ from asqav import async_client
 from asqav.client import _transport
 from asqav.client._errors import RateLimitError
 from asqav.local import LocalQueue
+from tests._security_helpers import HTTPS_BASE, record_clients
 
 
 @pytest.fixture
@@ -26,7 +27,7 @@ def initialized(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     """A transport set up with a mock httpx client; module state is restored."""
     client = MagicMock()
     monkeypatch.setattr(_transport, "_api_key", "sk_test")
-    monkeypatch.setattr(_transport, "_api_base", "https://api.example.test/api/v1")
+    monkeypatch.setattr(_transport, "_api_base", HTTPS_BASE)
     monkeypatch.setattr(_transport, "_HTTPX_AVAILABLE", True)
     monkeypatch.setattr(_transport, "_client", client)
     monkeypatch.setattr("asqav.retry.time.sleep", lambda _s: None)
@@ -71,7 +72,7 @@ def test_get_carries_no_idempotency_key(initialized: MagicMock) -> None:
 
 def test_urllib_post_sends_idempotency_key(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_transport, "_api_key", "sk_test")
-    monkeypatch.setattr(_transport, "_api_base", "https://api.example.test/api/v1")
+    monkeypatch.setattr(_transport, "_api_base", HTTPS_BASE)
     monkeypatch.setattr(_transport, "_client", None)
     seen: list[urllib.request.Request] = []
 
@@ -94,16 +95,9 @@ def test_init_closes_the_client_it_replaces(monkeypatch: pytest.MonkeyPatch) -> 
         monkeypatch.setattr(_transport, name, getattr(_transport, name))
     monkeypatch.setattr(_transport, "_org_salt", _transport._org_salt)
     monkeypatch.setattr(_transport, "_timeout", _transport._timeout)
-    monkeypatch.setattr(_transport, "_HTTPX_AVAILABLE", True)
-    made: list[MagicMock] = []
-
-    def factory(**_kw: Any) -> MagicMock:
-        made.append(MagicMock())
-        return made[-1]
-
-    monkeypatch.setattr(_transport.httpx, "Client", factory)
-    _transport.init(api_key="sk_test", base_url="https://api.example.test/api/v1")
-    _transport.init(api_key="sk_test", base_url="https://api.example.test/api/v1")
+    made = record_clients(monkeypatch)
+    _transport.init(api_key="sk_test", base_url=HTTPS_BASE)
+    _transport.init(api_key="sk_test", base_url=HTTPS_BASE)
     assert len(made) == 2
     made[0].close.assert_called_once()
     made[1].close.assert_not_called()
@@ -111,7 +105,7 @@ def test_init_closes_the_client_it_replaces(monkeypatch: pytest.MonkeyPatch) -> 
 
 def test_async_post_retry_reuses_one_key(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_transport, "_api_key", "sk_test")
-    monkeypatch.setattr(_transport, "_api_base", "https://api.example.test/api/v1")
+    monkeypatch.setattr(_transport, "_api_base", HTTPS_BASE)
 
     async def no_sleep(_s: float) -> None:
         return None

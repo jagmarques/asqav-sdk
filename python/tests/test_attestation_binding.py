@@ -29,6 +29,7 @@ class Cloud:
         self.attested: dict[str, Any] = {}
         self.listed = ["sig_member"]
         self.changes: dict[str, dict[str, Any]] = {}
+        self.asked: list[str] = []
 
     def get(self, path: str) -> Any:
         if path == f"/agents/{AGENT}":
@@ -78,6 +79,7 @@ class Cloud:
 
     def verify(self, url: str) -> dict[str, Any]:
         sig_id = url.rsplit("/", 1)[1]
+        self.asked.append(sig_id)
         row = self.attested if sig_id == "sig_att" else self.row(sig_id, "api:call")
         return {**row, **self.changes.get(sig_id, {})}
 
@@ -109,6 +111,13 @@ def _rehash(document: dict[str, Any]) -> None:
     }
     text = json.dumps(content, sort_keys=True, separators=(",", ":"))
     document["attestation_hash"] = hashlib.sha256(text.encode()).hexdigest()
+
+
+def _sign_again(cloud: Cloud, document: dict[str, Any]) -> None:
+    """Let the cloud cover the changed document as if it had signed it."""
+    _rehash(document)
+    signed = {key: value for key, value in document.items() if key != "attestation_signature"}
+    cloud.attested["execution_evidence"]["result_digest"] = _digest_result_value(signed)
 
 
 @pytest.mark.parametrize(("mode", "stores_payload"), MODES, ids=MODE_IDS)
@@ -148,9 +157,7 @@ def test_only_a_usable_agent_id_confirms_the_agent(
 ) -> None:
     document = _generate()
     document["agent_id"] = agent_id
-    _rehash(document)
-    signed = {key: value for key, value in document.items() if key != "attestation_signature"}
-    cloud.attested["execution_evidence"]["result_digest"] = _digest_result_value(signed)
+    _sign_again(cloud, document)
     cloud.attested["agent_id"] = agent_id
     assert client.verify_attestation(document)["agent_confirmed"] is confirmed
 
@@ -169,6 +176,13 @@ def test_an_answer_for_another_signature_verifies_no_member(cloud: Cloud, named:
     result = client.verify_attestation(document)
     assert (result["valid"], result["signatures_checked"]) == (True, 1)
     assert result["all_valid"] is (named == "sig_member")
+
+
+def test_a_member_the_api_does_not_verify_is_not_all_valid(cloud: Cloud) -> None:
+    document = _generate()
+    cloud.changes["sig_member"] = {"verified": False}
+    result = client.verify_attestation(document)
+    assert (result["valid"], result["signatures_checked"], result["all_valid"]) == (True, 1, False)
 
 
 @pytest.mark.parametrize("denial", [{"present": False}, {"none_by_design": True}], ids=str)
@@ -211,19 +225,42 @@ def test_the_other_text_forms_of_the_signature_still_match(cloud: Cloud, embedde
     document = _generate()
     document["attestation_signature"]["signature"] = embedded
     assert client.verify_attestation(document)["valid"] is True
+    document["attestation_signature"]["signature"] = "d" + embedded[1:]
+    assert client.verify_attestation(document)["valid"] is False
 
 
-@pytest.mark.parametrize("sig_id", [".", "..", "", None, 7])
-def test_an_unusable_id_is_a_failed_check_not_an_error(cloud: Cloud, sig_id: Any) -> None:
+def test_the_embedded_verification_url_is_not_covered(cloud: Cloud) -> None:
+    document = _generate()
+    document["attestation_signature"]["verification_url"] = "https://other.test/sig_att"
+    assert client.verify_attestation(document)["valid"] is True
+    assert cloud.asked == ["sig_att", "sig_member"]
+
+
+UNUSABLE_IDS = [".", "..", "", None, 7]
+
+
+@pytest.mark.parametrize("sig_id", UNUSABLE_IDS)
+def test_an_unusable_document_id_is_invalid_and_never_fetched(cloud: Cloud, sig_id: Any) -> None:
     document = _generate()
     document["attestation_signature"]["signature_id"] = sig_id
-    document["signatures"].append({"signature_id": sig_id})
-    _rehash(document)
     results: list[dict[str, Any]] = []
     error = caught(lambda: results.append(client.verify_attestation(document)))
     assert error is None
-    assert (results[0]["valid"], results[0]["all_valid"]) == (False, False)
+    assert (results[0]["valid"], results[0]["signatures_checked"]) == (False, 1)
+    assert cloud.asked == ["sig_member"]
+
+
+@pytest.mark.parametrize("sig_id", UNUSABLE_IDS)
+def test_an_unusable_member_id_is_a_failed_check_not_an_error(cloud: Cloud, sig_id: Any) -> None:
+    document = _generate()
+    document["signatures"].append({"signature_id": sig_id})
+    _sign_again(cloud, document)
+    results: list[dict[str, Any]] = []
+    error = caught(lambda: results.append(client.verify_attestation(document)))
+    assert error is None
+    assert (results[0]["valid"], results[0]["all_valid"]) == (True, False)
     assert results[0]["signatures_checked"] == 1
+    assert cloud.asked == ["sig_att", "sig_member"]
 
 
 def test_text_that_cannot_be_signed_is_not_valid(cloud: Cloud) -> None:

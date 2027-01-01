@@ -23,6 +23,8 @@ TABLE = json.loads(
 )
 CASES = TABLE["cases"]
 UNRELATED_HASH = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc="
+#: Both spellings of negative zero and whether terms with them have a digest
+NEGATIVE_ZERO_TERMS = {'{"amount":-0}': True, '{"amount":-0.0}': False}
 
 
 def _payload_text(case: dict) -> str:
@@ -68,6 +70,19 @@ def test_binding_label_follows_the_hash(case: dict) -> None:
     claimed = case["envelope_hash"] or UNRELATED_HASH
     result = verify_counterparty_binding(_ack(claimed), _envelope(case))
     assert result.label == ("matches" if case["envelope_hash"] else "unresolved")
+
+
+def _wrong_negative_zero_rows(rows: list[dict]) -> list[str]:
+    hashed = {row["terms_text"]: row["terms_digest"] is not None for row in rows}
+    return [text for text, wanted in NEGATIVE_ZERO_TERMS.items() if hashed.get(text) is not wanted]
+
+
+def test_the_terms_table_holds_both_negative_zero_rows() -> None:
+    rows = TABLE["terms_cases"]
+    assert _wrong_negative_zero_rows(rows) == []
+    for text in NEGATIVE_ZERO_TERMS:
+        others = [row for row in rows if row["terms_text"] != text]
+        assert _wrong_negative_zero_rows(others) == [text]
 
 
 def test_terms_rows_are_python_output() -> None:

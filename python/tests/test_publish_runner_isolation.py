@@ -5,11 +5,18 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
 import yaml
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
 PUBLISH_LABEL = "hz-publish"
 SUFFIXES = (".yml", ".yaml")
+#: Every job that may write, all others keep the read-only default
+WRITE_GRANTS = {
+    ("build-verifier-binary.yml", "release"): {"contents", "id-token", "attestations"},
+    ("publish.yml", "publish-python"): {"id-token"},
+    ("publish.yml", "publish-typescript"): {"id-token"},
+}
 
 
 def _strings(node: object) -> list[str]:
@@ -187,3 +194,52 @@ def test_NEGCTL_workflow_pins_timeouts_and_concurrency() -> None:
     steps = ci["jobs"]["changes"]["steps"]
     filters = next(step["with"]["filters"] for step in steps if step.get("id") == "filter")
     assert ".github/workflows/**" in yaml.safe_load(filters)["python"]
+
+
+def _default_problems(doc: dict) -> list[str]:
+    granted = doc.get("permissions")
+    if not isinstance(granted, dict) or granted.get("contents") != "read":
+        return ["the default is not contents: read"]
+    return [f"the default grants {scope}" for scope, level in granted.items() if level != "read"]
+
+
+def _write_scopes(job: dict) -> set[str]:
+    granted = job.get("permissions") or {}
+    if isinstance(granted, str):
+        return set() if granted == "read-all" else {granted}
+    return {scope for scope, level in granted.items() if level == "write"}
+
+
+def test_every_workflow_reads_by_default_and_only_known_jobs_write() -> None:
+    docs = {path.name: yaml.safe_load(path.read_text()) for path in _workflow_files(WORKFLOWS)}
+    assert {name: found for name, doc in docs.items() if (found := _default_problems(doc))} == {}
+    assert {
+        (name, job_id): scopes
+        for name, doc in docs.items()
+        for job_id, job in doc["jobs"].items()
+        if (scopes := _write_scopes(job))
+    } == WRITE_GRANTS
+
+
+@pytest.mark.parametrize(
+    "default",
+    [
+        "",
+        "permissions:",
+        "permissions: {}",
+        "permissions: write-all",
+        "permissions: {contents: write}",
+        "permissions: {packages: read}",
+        "permissions: {contents: read, packages: write}",
+    ],
+)
+def test_NEGCTL_a_missing_or_writing_default_is_refused(default: str) -> None:
+    jobs = "jobs:\n  a:\n    runs-on: ubuntu-latest\n"
+    assert _default_problems(yaml.safe_load(f"{default}\n{jobs}")) != []
+    assert _default_problems(yaml.safe_load(f"permissions: {{contents: read}}\n{jobs}")) == []
+
+
+@pytest.mark.parametrize("granted", ["write-all", {"contents": "read", "packages": "write"}])
+def test_NEGCTL_a_write_grant_of_a_job_is_seen(granted: object) -> None:
+    assert len(_write_scopes({"permissions": granted})) == 1
+    assert _write_scopes({"permissions": {"contents": "read"}}) == set()

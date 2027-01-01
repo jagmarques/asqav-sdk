@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from cryptography.hazmat.primitives.serialization import load_pem_private_key
 from typer.testing import CliRunner
 
 from asqav import _private_fs
@@ -55,10 +56,13 @@ def test_a_refused_fchmod_leaves_no_file(monkeypatch, tmp_path: Path) -> None:
         raise OSError("operation not permitted")
 
     target = tmp_path / "key.pem"
-    monkeypatch.setattr(os, "fchmod", refuse)
-    with pytest.raises(OSError, match="not permitted"):
-        write_private_file(target, b"secret")
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fchmod", refuse)
+        with pytest.raises(OSError, match="not permitted"):
+            write_private_file(target, b"secret")
     assert not target.exists()
+    write_private_file(target, b"secret")
+    assert target.read_bytes() == b"secret"
 
 
 @posix_only
@@ -131,4 +135,5 @@ def test_without_posix_modes_the_cli_claims_no_mode(monkeypatch, tmp_path: Path)
     assert result.exit_code == 0, result.output
     assert f"Private key written to {target}." in result.output
     assert "0600" not in result.output
-    assert target.read_bytes().startswith(b"-----BEGIN PRIVATE KEY-----")
+    key: Any = load_pem_private_key(target.read_bytes(), password=None)
+    key.public_key().verify(key.sign(b"message"), b"message")

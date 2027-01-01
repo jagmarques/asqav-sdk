@@ -295,7 +295,7 @@ def test_main_audit_fails_a_valid_receipt_without_a_payload(monkeypatch, capsys,
     err = capsys.readouterr().err
     assert rc == 1
     assert "FAIL sig_a: cannot prove receipt_type or supersession" in err
-    assert "NOT EVALUABLE" in err
+    assert "NOT EVALUABLE" in err and "hash-mode" in err
     assert "1 suppression(s)" in err
 
 
@@ -307,9 +307,14 @@ def test_main_audit_passes_receipts_with_a_payload(monkeypatch, capsys, tmp_path
 
 def test_main_audit_counts_suppressions_not_reasons(monkeypatch, capsys, tmp_path):
     expired = _hash_mode_receipt("sig:a", verified=False, validation_label=mod.EXPIRED_LABEL)
-    rc = _run_audit(monkeypatch, tmp_path, {"sig:a": expired, "sig:b": None})
+    receipts = {"sig:ok": _ok_receipt("sig:ok"), "sig:a": expired, "sig:b": None}
+    rc = _run_audit(monkeypatch, tmp_path, receipts)
     err = capsys.readouterr().err
     assert rc == 1
+    assert "sig:ok" not in err
     assert err.count("FAIL sig:a: ") == 2
+    assert f"FAIL sig:a: expired (validation_label={mod.EXPIRED_LABEL})." in err
+    assert "FAIL sig:a: cannot prove receipt_type or supersession" in err
     assert err.count("FAIL sig:b: ") == 1
+    assert "FAIL sig:b: receipt not found." in err
     assert "2 suppression(s)" in err

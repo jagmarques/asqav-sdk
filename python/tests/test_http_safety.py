@@ -8,7 +8,7 @@ import pytest
 
 from asqav import _http
 from asqav.credentials import _DEFAULT_API_BASE as BASE
-from tests._security_helpers import Resp, patch_opener
+from tests._security_helpers import HTTP_BASE, HTTPS_BASE, LOOPBACK_BASE, Resp, patch_opener
 from tests.test_verifier_fetch_surface import _RedirectOnce
 
 
@@ -18,9 +18,9 @@ def _request() -> urllib.request.Request:
 
 def test_secure_url_rejects_plaintext_http_and_allows_loopback() -> None:
     with pytest.raises(ValueError, match="https"):
-        _http.require_secure_url("http://api.example.test/api/v1")
-    _http.require_secure_url("https://api.example.test/api/v1")
-    _http.require_secure_url("http://127.0.0.1:8000/api/v1")
+        _http.require_secure_url(HTTP_BASE)
+    _http.require_secure_url(HTTPS_BASE)
+    _http.require_secure_url(LOOPBACK_BASE)
 
 
 @pytest.mark.parametrize(
