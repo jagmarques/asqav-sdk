@@ -48,3 +48,13 @@ def test_a_hook_signs_at_the_base_of_its_own_call(monkeypatch) -> None:
             api_key="sk_two", agent_id="agt_1",
         )
     assert opened == [f"{HTTPS_BASE}/agents/agt_1"]
+
+
+def test_code_authorship_sends_its_key_to_the_base_of_its_own_call(monkeypatch) -> None:
+    asqav.init(api_key="sk_one", base_url=EARLIER)
+    opened = patch_opener(monkeypatch, lambda request: Resp())
+    words = ["hook", "code-authorship", "--repo", "o/r", "--commit-sha", "a" * 40]
+    env = {"ASQAV_API_KEY": "sk_two", "ASQAV_API_URL": HTTPS_BASE}
+    result = CliRunner().invoke(app, words, env=env)
+    assert opened == [f"{HTTPS_BASE}/code-authorship"]
+    assert result.exit_code == 0, result.output

@@ -79,22 +79,18 @@ function rejectNegativeZero(value: unknown, parent?: object): void {
   }
 }
 
-/** A parsed float is a wrapper object here, but a number to Python */
-function isTermsObject(value: unknown): value is Record<string, unknown> {
-  return isObject(value) && !isRawFloatLeaf(value);
-}
-
 /** SHA-256 over JCS bytes of the exact terms object (matches the cloud). */
 export function termsDigestOf(terms: unknown): string {
-  if (!isTermsObject(terms)) {
+  if (!isObject(terms)) {
     throw new Error("counterparty_binding_malformed: terms must be an object");
   }
   rejectNegativeZero(terms);
   return createHash("sha256").update(canonicalJson(terms)).digest("base64");
 }
 
+/** A parsed float is a wrapper object here, but a number to Python */
 function isObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
+  return value !== null && typeof value === "object" && !Array.isArray(value) && !isRawFloatLeaf(value);
 }
 
 /** Hash payload and signature only, keeping the encoded signature spelling. Raw
@@ -240,7 +236,7 @@ export function profileFault(binding: Record<string, unknown>): ProfileFault | n
 function termsFault(binding: Record<string, unknown>): ProfileFault | null {
   if (!Object.hasOwn(binding, "terms") && !Object.hasOwn(binding, "terms_digest")) return null;
   const { terms, terms_digest: declared } = binding;
-  if (typeof declared !== "string" || !isTermsObject(terms)) return "terms_unpaired";
+  if (typeof declared !== "string" || !isObject(terms)) return "terms_unpaired";
   let recomputed: string;
   try {
     recomputed = termsDigestOf(terms);

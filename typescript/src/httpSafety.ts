@@ -2,7 +2,7 @@
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
 // new URL() reads "https:///x" as host x, so the raw text must name the host
-const NAMES_A_HOST = /^[a-z]+:\/\/[^/\\?#\s]/i;
+const NAMES_A_HOST = /^\s*[a-z]+:\/\/[^/\\?#\s]/i;
 
 function isLoopbackHost(hostname: string): boolean {
   return LOOPBACK_HOSTS.has(hostname.replace(/^\[|\]$/g, "").toLowerCase());

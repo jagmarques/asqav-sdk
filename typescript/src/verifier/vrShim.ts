@@ -5,7 +5,7 @@
  */
 
 import SDK_CONSTANTS from "../../../python/src/asqav/sdk_constants.json";
-import { asqavJcs, exceedsDepth } from "./canonical.js";
+import { asqavJcs, exceedsDepth, isRawFloatLeaf } from "./canonical.js";
 import { sha256Hex, type VerifyState } from "./crypto.js";
 import { profileFault, type ProfileFault } from "../counterparty.js";
 
@@ -104,8 +104,9 @@ export function b64decode(value: string): Uint8Array {
   return new Uint8Array(Buffer.from(s, "base64"));
 }
 
+/** A parsed float is a wrapper object here, but a number to Python */
 function isRecord(v: unknown): v is Record<string, unknown> {
-  return v !== null && typeof v === "object" && !Array.isArray(v);
+  return v !== null && typeof v === "object" && !Array.isArray(v) && !isRawFloatLeaf(v);
 }
 
 /**
@@ -616,6 +617,7 @@ function pyTypeName(v: unknown): string {
   if (typeof v === "boolean") return "bool";
   if (typeof v === "number") return Number.isInteger(v) ? "int" : "float";
   if (typeof v === "string") return "str";
+  if (isRawFloatLeaf(v)) return "float";
   return "dict";
 }
 

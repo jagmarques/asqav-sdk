@@ -48,7 +48,12 @@ Both language halves version together; tags are independent (`py-v*`, `ts-v*`).
   is unknown.
 - **A command or hook sends the API key only to the API base in force for that call (both
   languages)**, not to the base an earlier call in the same process used.
-- **An id that cannot be one path segment ends each CLI command in one line with exit 1.**
+- **An id in a request path that cannot be one path segment ends the CLI command in one line with
+  exit 1.**
+- **`python -m asqav.verifier.verify_receipt --id` refuses an answer about another signature.** The
+  id is sent as one path segment.
+- **The TypeScript verifier reads a bare number as the counterparty binding or its terms as
+  malformed**, as the Python verifier does.
 - **`asqav doctor` probes the configured API base (Python)**, also when no key is set.
 - **The risk-acceptance action fails its audit for a receipt without a payload.** Type and
   supersession cannot be proven for a hash-only receipt. Mint mode now signs in full-payload mode,

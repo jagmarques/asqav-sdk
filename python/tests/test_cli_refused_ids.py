@@ -1,7 +1,8 @@
-"""A CLI id that cannot be one path segment ends in one line, with no request."""
+"""A CLI id that is no path segment ends in one line, with no request."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -92,7 +93,8 @@ def test_a_refused_id_ends_in_one_line_and_sends_nothing(
     result = CliRunner().invoke(app, words, env=env)
     assert isinstance(result.exception, SystemExit), repr(result.exception)
     assert result.exit_code == 1
-    assert "refusing path identifier '..'" in result.output
+    assert result.output.count("\n") == 1, result.output
+    assert re.match(r"Error.*refusing path identifier '\.\.'", result.output), result.output
     assert opened == []
     assert not out.exists()
 

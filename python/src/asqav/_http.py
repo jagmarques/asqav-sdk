@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import re
 import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 _DEFAULT_PORTS = {"http": 80, "https": 443}
+_NOT_IN_A_HOST = re.compile(r"[\s%<>^|\\]")
 
 
 def is_loopback_host(hostname: str | None) -> bool:
@@ -37,7 +39,7 @@ def _origin(url: str) -> tuple[str, str, int | None] | None:
         port = parts.port
     except ValueError:
         return None
-    if not parts.scheme or not parts.hostname:
+    if not parts.scheme or not parts.hostname or _NOT_IN_A_HOST.search(parts.hostname):
         return None
     scheme = parts.scheme.lower()
     return scheme, parts.hostname.lower(), _DEFAULT_PORTS.get(scheme) if port is None else port

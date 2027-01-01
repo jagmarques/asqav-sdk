@@ -308,6 +308,14 @@ describe("profile members read by the library and the offline verifier", () => {
     expect(() => termsDigestOf(parseJsonPreservingFloats("1.5"))).toThrow(/must be an object/);
   });
 
+  it("both refuse a float as the whole binding", () => {
+    const payload = parseJsonPreservingFloats('{"counterparty_binding":1.5}') as Record<string, unknown>;
+    expect(library(payload)).toMatchObject({ valid: false, label: "malformed" });
+    expect(checkCounterpartyBinding(payload, orig)).toEqual([
+      "FAIL", "counterparty_binding is float, not an object",
+    ]);
+  });
+
   it("both accept terms that hold a float", () => {
     const payload = parsed('{"fee":1.5}');
     expect(library(payload)).toMatchObject({ valid: true, label: "matches" });

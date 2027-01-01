@@ -37,6 +37,8 @@ def test_secure_url_rejects_plaintext_http_and_allows_loopback() -> None:
         "https://",
         "https:///api/v1",
         "https://:443/api/v1",
+        "https://api example.test/api/v1",
+        "https://api%2Eexample.test/api/v1",
         "https://api.example.test:bad/api/v1",
         "https://api.example.test:99999/api/v1",
         "http://127.0.0.1:99999/api/v1",

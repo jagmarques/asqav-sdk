@@ -629,6 +629,17 @@ def _get_json(url: str, *, timeout: int = 30) -> dict:
     return _parse_object(body, url)
 
 
+def _fetch_receipt(signature_id: str) -> dict:
+    """Fetch one receipt and refuse an answer about another signature."""
+    if signature_id in (".", ".."):
+        raise VerifierInputError(f"{signature_id!r} is not a signature id")
+    envelope = _get_json(f"{API_BASE}/verify/{urllib.parse.quote(signature_id, safe='')}")
+    answered = envelope.get("signature_id")
+    if answered != signature_id:
+        raise VerifierInputError(f"asked for signature {signature_id!r}, got {answered!r}")
+    return envelope
+
+
 def fetch_jwks(url: str = JWKS_URL, *, timeout: int = 30) -> dict:
     """Fetch the public Asqav JWKS directory as a dict. Snapshot it before
     going air-gapped; pass it to verify_receipt_offline or run()."""
@@ -4009,7 +4020,7 @@ def main() -> int:
         if args.receipt:
             envelope = _load(args.receipt)
         elif args.id and not args.offline:
-            envelope = _get_json(f"{API_BASE}/verify/{args.id}")
+            envelope = _fetch_receipt(args.id)
         else:
             p.error("supply --receipt FILE (or -), or --id ID without --offline")
             return 2

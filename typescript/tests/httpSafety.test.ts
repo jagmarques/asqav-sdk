@@ -185,6 +185,10 @@ describe("transport URL and redirect safety", () => {
     expect(() => init({ apiKey: "sk_test", baseUrl })).toThrow(/must use https/);
   });
 
+  it("init takes a base with a space before it, as the Python SDK does", () => {
+    expect(() => init({ apiKey: "sk_test", baseUrl: ` ${HTTPS_BASE}` })).not.toThrow();
+  });
+
   it("verify refuses an http API base before any fetch", async () => {
     vi.stubEnv("ASQAV_API_URL", "http://api.example.test/api/v1");
     _resetForTests();

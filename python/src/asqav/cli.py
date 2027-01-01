@@ -900,8 +900,9 @@ def sessions_end(
     _init_sdk()
     from asqav.client._transport import _patch
 
+    path = f"/sessions/{_seg(session_id)}"
     try:
-        _patch(f"/sessions/{_seg(session_id)}", {"status": status})
+        _patch(path, {"status": status})
     except Exception as exc:
         print(f"Error: {exc}")
         raise typer.Exit(code=1) from exc
@@ -973,8 +974,9 @@ def policies_delete(policy_id: str = typer.Argument(help="Policy ID to delete.")
     _init_sdk()
     from asqav.client._transport import _delete
 
+    path = f"/policies/{_seg(policy_id)}"
     try:
-        _delete(f"/policies/{_seg(policy_id)}")
+        _delete(path)
     except Exception as exc:
         print(f"Error: {exc}")
         raise typer.Exit(code=1) from exc
@@ -1054,8 +1056,9 @@ def webhooks_delete(webhook_id: str = typer.Argument(help="Webhook ID.")) -> Non
     _init_sdk()
     from asqav.client._transport import _delete
 
+    path = f"/alerts/webhooks/{_seg(webhook_id)}"
     try:
-        _delete(f"/alerts/webhooks/{_seg(webhook_id)}")
+        _delete(path)
     except Exception as exc:
         print(f"Error: {exc}")
         raise typer.Exit(code=1) from exc
@@ -2410,8 +2413,9 @@ def payloads_erase(
     _init_sdk()
     from asqav.client._transport import _delete
 
+    path = f"/signatures/payloads/{_seg(signature_id)}"
     try:
-        _delete(f"/signatures/payloads/{_seg(signature_id)}")
+        _delete(path)
     except Exception as exc:
         print(f"Error erasing payload: {exc}")
         raise typer.Exit(code=1) from exc
@@ -2556,9 +2560,10 @@ def org_set_compliance_strict(
     _init_sdk()
     from asqav.client._transport import _patch
 
+    path = f"/orgs/{_seg(org_id)}"
     body = {"compliance_mode_strict": bool(enable)}
     try:
-        out = _patch(f"/orgs/{_seg(org_id)}", body)
+        out = _patch(path, body)
     except Exception as exc:
         print(f"Error updating organization: {exc}")
         raise typer.Exit(code=1) from exc
