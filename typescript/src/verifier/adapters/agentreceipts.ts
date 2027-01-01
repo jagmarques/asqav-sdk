@@ -11,7 +11,7 @@ import {
   type KeyProvider,
   type SignatureMaterial,
 } from "../adapter.js";
-import { jcsRfc8785 } from "../canonical.js";
+import { jcsRfc8785, setMember } from "../canonical.js";
 import { sha256Hex } from "../crypto.js";
 import { resolveEd25519Key } from "../did.js";
 
@@ -21,7 +21,7 @@ const SHA256_PREFIX = "sha256:";
 function signable(doc: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(doc)) {
-    if (k !== "proof") out[k] = v;
+    if (k !== "proof") setMember(out, k, v);
   }
   return out;
 }

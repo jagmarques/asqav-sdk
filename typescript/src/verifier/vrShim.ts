@@ -663,6 +663,21 @@ export function envelopeMinusAnchorsJcs(env: Record<string, unknown>): Uint8Arra
 const ISO_STAMP =
   /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?))?(Z|[+-]\d{2}(?::?\d{2})?)?$/;
 
+const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
+/** True for a real proleptic Gregorian YYYY-MM-DD date (Date.parse rolls these) */
+export function isValidCalendarDate(date: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  if (m === null) return false;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  if (year < 1 || month < 1 || month > 12 || day < 1) return false;
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const limit = month === 2 && leap ? 29 : DAYS_IN_MONTH[month - 1];
+  return day <= limit;
+}
+
 // Python treats a stamp with no zone as UTC, where JS would read it as local
 // time. Ranges are checked here because Date.parse accepts hour 24 and Python
 // does not
@@ -671,6 +686,7 @@ export function parseIsoMs(issuedAt: unknown): number | null {
   const m = ISO_STAMP.exec(issuedAt);
   if (m === null) return null;
   const [, date, time, zone] = m;
+  if (!isValidCalendarDate(date)) return null;
   if (time !== undefined) {
     const [hh, mm, ss] = time.split(":");
     // Whole seconds only: Number("59.656") > 59 failed the 59th second closed,

@@ -13,7 +13,7 @@ names | tests: test files named after the module.
 ## github-action-risk-acceptance/
 
 - `risk_acceptance.py` - Mint or audit Asqav risk-acceptance receipts from a GitHub Actions run | symbols: ApprovalContext parse_expires compute_sarif_digest read_approval_context mint parse_manifest evaluate_audit audit main
-- `test_risk_acceptance.py` - Pure unit tests for the risk-acceptance action | symbols: test_parse_expires_durations test_parse_expires_iso_date_converts_to_seconds test_parse_expires_rejects_bad_values test_sarif_digest_is_sha256_wire_form test_approval_from_review_event test_approval_from_merged_pull_request_event test_approval_missing_approver_raises test_mint_passes_risk_acceptance_fields test_parse_manifest_plain_lines test_parse_manifest_json_array test_parse_manifest_json_object test_parse_manifest_empty_raises test_audit_passes_valid_receipts test_audit_fails_expired_receipt test_audit_fails_superseded_receipt (+6 more)
+- `test_risk_acceptance.py` - Pure unit tests for the risk-acceptance action | symbols: test_parse_expires_durations test_parse_expires_iso_date_converts_to_seconds test_parse_expires_rejects_bad_values test_sarif_digest_is_sha256_wire_form test_approval_from_review_event test_approval_from_merged_pull_request_event test_approval_missing_approver_raises test_approval_rejects_non_approved_review test_approval_rejects_unmerged_pull_request test_mint_passes_risk_acceptance_fields test_parse_manifest_plain_lines test_parse_manifest_json_array test_parse_manifest_json_object test_parse_manifest_empty_raises test_parse_manifest_rejects_traversal_and_scheme_ids (+11 more)
 
 ## python/scripts/
 
@@ -192,7 +192,7 @@ names | tests: test files named after the module.
 - `adapter.ts` - The format-adapter seam, a port of the Python oracle's `adapter.py` | tests: python/tests/test_adapter_base.py python/tests/test_adapter_refusal.py
 - `agreement.ts` - Agreement comparanda (488 C12, C29: ref carries bytes-derived envelope) | symbols: agreementOfTerms envelopeOf bindEnvelope normAgreementValue compareAssessments | tests: python/tests/test_agreement_compare.py typescript/tests/agreement-compare.test.ts
 - `assessmentStore.ts` - Retained assessment inputs with reassessment labelling (488 C10) | symbols: AssessmentStore
-- `canonical.ts` - Canonicalization shared across format adapters, a byte-for-byte port of the | symbols: RawFloat isRawFloatLeaf exceedsDepth UnsafeIntegerError ProfileIntegerError DuplicateMemberError pythonFloatRepr writesAsFloat isPreservedContainer parseJsonPreservingFloats unwrapPreservedFloats parseJsonStrict profileRangeNote parsedNegativeZeroPath assertProfileIntegers (+10 more)
+- `canonical.ts` - Canonicalization shared across format adapters, a byte-for-byte port of the | symbols: RawFloat isRawFloatLeaf exceedsDepth UnsafeIntegerError ProfileIntegerError setMember DuplicateMemberError pythonFloatRepr writesAsFloat isPreservedContainer parseJsonPreservingFloats unwrapPreservedFloats parseJsonStrict profileRangeNote parsedNegativeZeroPath (+11 more)
 - `core.ts` - Shared core: detection, dispatch and the verdict | symbols: axisFailureClass firstFailingEdge foldVerdict detect refuseInput verify
 - `crypto.ts` - Signature-verify dispatch shared across format adapters, a port of the Python | symbols: verifySignature sha256Hex
 - `did.ts` - Shared DID resolver mapping a verificationMethod DID URL to a raw Ed25519 | symbols: b58btcDecode resolveEd25519Key | tests: python/tests/test_did_resolver_bounds.py
@@ -205,7 +205,7 @@ names | tests: test files named after the module.
 - `retain.ts` - Retain live oracle assessments, TS half (488 C16) | symbols: contextDict axesDict recordVerifyResult reassessVerifyResult | tests: python/tests/test_retain_live.py typescript/tests/retain-live.test.ts
 - `runner.ts` - Conformance-vector runner driving the oracle over the corpus, a port of the | symbols: loadJson keyProviderFor runOne runCorpus tolerated
 - `semantic.ts` - Independent verdict semantics (oracle-independence slice) | symbols: classifyFailure foldIndependent | tests: python/tests/test_semantic_classify.py python/tests/test_semantic_oracle.py typescript/tests/semantic.test.ts
-- `vrShim.ts` - A focused port of the `verify_receipt.py` helpers the Asqav-native and ACTA | symbols: isRecognisedWireVersion isRecognisedMode b64decode normaliseEnvelope checkControlsEvaluated mayClaimNonce checkNonce checkStructure firstNonEmpty resolveSigningKey matchSigningKey keyIssuerOf keyOrgOf revokedAtOf resolveKey (+26 more)
+- `vrShim.ts` - A focused port of the `verify_receipt.py` helpers the Asqav-native and ACTA | symbols: isRecognisedWireVersion isRecognisedMode b64decode normaliseEnvelope checkControlsEvaluated mayClaimNonce checkNonce checkStructure firstNonEmpty resolveSigningKey matchSigningKey keyIssuerOf keyOrgOf revokedAtOf resolveKey (+27 more)
 
 ## typescript/src/verifier/adapters/
 

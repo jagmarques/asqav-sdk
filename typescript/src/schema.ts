@@ -124,7 +124,8 @@ export function normalizeContext(
   if (context == null) return undefined;
   const sorted: Record<string, unknown> = {};
   for (const key of Object.keys(context).sort()) {
-    sorted[key] = context[key];
+    // defineProperty keeps an own `__proto__` member instead of the prototype
+    Object.defineProperty(sorted, key, { value: context[key], enumerable: true, writable: true, configurable: true });
   }
   return sorted;
 }

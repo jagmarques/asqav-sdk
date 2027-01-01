@@ -4,6 +4,8 @@
  * rules the verdict alone misses
  */
 
+import { timingSafeEqual } from "node:crypto";
+
 import { ADAPTERS } from "./verifier/index.js";
 import {
   VERDICT_VERIFIED,
@@ -59,6 +61,29 @@ function parseStamp(raw: unknown): Date | null {
   return ms === null ? null : new Date(ms);
 }
 
+/** True when the signing key travels in the receipt, not the key provider */
+function usesInbandKey(receipt: Record<string, unknown>): boolean {
+  const inlineKey = receipt.signerPublicKey;
+  if (typeof inlineKey === "object" && inlineKey !== null && !Array.isArray(inlineKey)) {
+    return true;
+  }
+  const proof = receipt.proof;
+  const method =
+    typeof proof === "object" && proof !== null && !Array.isArray(proof)
+      ? (proof as Record<string, unknown>).verificationMethod
+      : undefined;
+  if (typeof method === "string" && method.startsWith("did:key:")) return true;
+  const issuer = receipt.issuer;
+  return typeof issuer === "string" && issuer.startsWith("did:key:");
+}
+
+function challengeMatches(answered: unknown, challenge: string): boolean {
+  if (typeof answered !== "string") return false;
+  const a = Buffer.from(answered, "utf-8");
+  const b = Buffer.from(challenge, "utf-8");
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 function payloadOf(receipt: Record<string, unknown>): Record<string, unknown> {
   const p = receipt.payload;
   return typeof p === "object" && p !== null ? (p as Record<string, unknown>) : receipt;
@@ -84,6 +109,17 @@ export function checkPeerReceipt(
       verdict: result.verdict,
       failureClass: result.failureClass,
       firstFailingEdge: edge,
+      rule: "verifier",
+    };
+  }
+
+  if (usesInbandKey(receipt)) {
+    return {
+      accepted: false,
+      reason: "peer receipt carries its own signing key, not one the acceptor trusts",
+      verdict: result.verdict,
+      failureClass: "unverifiable",
+      firstFailingEdge: "signing_key",
       rule: "verifier",
     };
   }
@@ -114,6 +150,20 @@ export function checkPeerReceipt(
         rule: "expiry",
       };
     }
+  }
+
+  // Non-native adapters report expiry on this axis and the verdict never
+  // folds it, so admission must refuse what the axis failed
+  const expiryAxis = result.axes.find((a) => a.axis === "expiry");
+  if (expiryAxis !== undefined && expiryAxis.result !== "PASS") {
+    return {
+      accepted: false,
+      reason: expiryAxis.note,
+      verdict: result.verdict,
+      failureClass: expiryAxis.failureClass ?? "invalid",
+      firstFailingEdge: "expiry",
+      rule: "expiry",
+    };
   }
 
   // A peer that carried a counter and stopped is the one case where absence is
@@ -148,7 +198,7 @@ export function checkPeerReceipt(
         rule: "challenge",
       };
     }
-    if (answered !== challenge) {
+    if (!challengeMatches(answered, challenge)) {
       return {
         accepted: false,
         reason: "receipt answers a different challenge than the one issued",

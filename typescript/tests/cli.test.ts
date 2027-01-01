@@ -542,4 +542,18 @@ describe("asqav CLI (TypeScript)", () => {
     expect(output()).toContain("strict mode FAILED");
     expect(exitSpy).toHaveBeenCalledWith(1);
   });
+
+  it("replay-verify rejects synthetic-shape steps even without --strict", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      jsonResponse({
+        steps: [{ signature_id: "sig_1" /* no signed_envelope */ }],
+      }),
+    );
+    try {
+      await runCli(["replay-verify", "agt_x", "sess_x"]);
+    } catch {
+      // exit
+    }
+    expect(exitSpy).toHaveBeenCalledWith(1);
+  });
 });

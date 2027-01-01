@@ -970,7 +970,7 @@ async function cmdReplayVerify(args: string[]): Promise<void> {
       .map((s) => ({ signedEnvelope: s.signed_envelope as Record<string, unknown> }));
     const result = verifyChain(records);
     const chainValid = result.chainIntegrity && syntheticSteps.length === 0;
-    const strictPass = strict ? chainValid : result.chainIntegrity;
+    const strictPass = chainValid;
     if (output === "json") {
       process.stdout.write(
         `${JSON.stringify(

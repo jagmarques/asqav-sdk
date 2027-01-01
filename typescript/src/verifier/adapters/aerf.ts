@@ -12,7 +12,7 @@ import {
   type KeyProvider,
   type SignatureMaterial,
 } from "../adapter.js";
-import { jcs } from "../canonical.js";
+import { jcs, setMember } from "../canonical.js";
 import { FAIL, PASS, SKIPPED, sha256Hex, verifySignature } from "../crypto.js";
 
 /**
@@ -41,7 +41,7 @@ function safeHex(value: unknown): Uint8Array {
 function signable(doc: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(doc)) {
-    if (!STRIP.has(k)) out[k] = v;
+    if (!STRIP.has(k)) setMember(out, k, v);
   }
   return out;
 }

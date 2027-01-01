@@ -46,6 +46,12 @@ NOT_EVALUABLE_MSG = (
 
 _DURATION_RE = re.compile(r"^(\d+)\s*([smhdw]?)$", re.IGNORECASE)
 _DURATION_UNITS = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
+#: Ten years: longer windows make an acceptance effectively permanent
+MAX_VALID_SECONDS = 10 * 365 * 86400
+#: One path-safe receipt id: no slash, dot segment, query or scheme
+_SIGNATURE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+#: Server labels that count as a verified pass for the audit gate
+_AUDIT_PASS_LABELS = frozenset({"valid", "fully_verified"})
 
 
 @dataclass
@@ -79,7 +85,7 @@ def parse_expires(value: str, *, now: datetime | None = None) -> int:
         seconds = int(m.group(1)) * _DURATION_UNITS[m.group(2).lower()]
         if seconds <= 0:
             raise ValueError(f"expires must be a positive duration (got: {value!r}).")
-        return seconds
+        return _bounded_expires(seconds, value)
     try:
         target = datetime.fromisoformat(value)
     except ValueError as exc:
@@ -92,6 +98,15 @@ def parse_expires(value: str, *, now: datetime | None = None) -> int:
     seconds = int((target - now).total_seconds())
     if seconds <= 0:
         raise ValueError(f"expires date must be in the future (got: {value!r}).")
+    return _bounded_expires(seconds, value)
+
+
+def _bounded_expires(seconds: int, value: str) -> int:
+    if seconds > MAX_VALID_SECONDS:
+        raise ValueError(
+            f"expires exceeds the {MAX_VALID_SECONDS // 86400}d maximum window "
+            f"(got: {value!r})."
+        )
     return seconds
 
 
@@ -131,8 +146,20 @@ def read_approval_context(event: dict[str, Any] | None = None) -> ApprovalContex
     review = event.get("review") or {}
     pr = event.get("pull_request") or {}
 
-    approver = (review.get("user") or {}).get("login")
-    if not approver:
+    approver = None
+    if review:
+        state = review.get("state")
+        if not isinstance(state, str) or state.lower() != "approved":
+            raise ValueError(
+                f"review state is {state!r}; a risk acceptance needs an approved review."
+            )
+        approver = (review.get("user") or {}).get("login")
+    elif pr.get("merged_by"):
+        if pr.get("merged") is not True:
+            raise ValueError(
+                "merged_by is present but pull_request.merged is not true; "
+                "the pull request is not merged."
+            )
         approver = (pr.get("merged_by") or {}).get("login")
     if not approver:
         raise ValueError(
@@ -239,6 +266,9 @@ def parse_manifest(text: str) -> list[str]:
                 ids.append(line)
     if not ids:
         raise ValueError("suppression manifest contains no receipt ids.")
+    bad = [i for i in ids if not _SIGNATURE_ID_RE.match(i)]
+    if bad:
+        raise ValueError(f"suppression manifest has unsafe receipt ids: {bad!r}.")
     return ids
 
 
@@ -297,7 +327,7 @@ def evaluate_audit(
         label = rec.get("validation_label")
         if label == EXPIRED_LABEL:
             failures.append(f"{sig_id}: expired (validation_label={label}).")
-        elif not rec.get("verified"):
+        elif rec.get("verified") is not True or label not in _AUDIT_PASS_LABELS:
             failures.append(f"{sig_id}: failed verification (validation_label={label}).")
         payload = rec.get("payload")
         if payload is None:
