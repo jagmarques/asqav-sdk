@@ -282,12 +282,19 @@ CLIENT_PREFIX = (checker.SOURCE_DIR / "client").as_posix() + "/"
 EXTRAS_PREFIX = (checker.SOURCE_DIR / "extras").as_posix() + "/"
 
 
-def client_findings(root):
-    return [f for f in checker.scan(root) if f.path.startswith(CLIENT_PREFIX)]
+@pytest.fixture(scope="module")
+def repo_findings():
+    return checker.scan(REPO)
 
 
-def core_findings(root):
-    return [f for f in checker.scan(root) if not f.path.startswith(EXTRAS_PREFIX)]
+def client_findings(root, findings=None):
+    rows = checker.scan(root) if findings is None else findings
+    return [f for f in rows if f.path.startswith(CLIENT_PREFIX)]
+
+
+def core_findings(root, findings=None):
+    rows = checker.scan(root) if findings is None else findings
+    return [f for f in rows if not f.path.startswith(EXTRAS_PREFIX)]
 
 
 # NEGCTL: a planted 7-line docstring in client/__init__.py is found.
@@ -302,8 +309,8 @@ def test_client_filter_finds_a_planted_docstring(tmp_path):
     assert client_findings(tmp_path) != []
 
 
-def test_client_py_is_concise():
-    assert client_findings(REPO) == []
+def test_client_py_is_concise(repo_findings):
+    assert client_findings(REPO, repo_findings) == []
 
 
 # NEGCTL: a planted finding in a core module is kept, one in extras/ is not.
@@ -314,11 +321,11 @@ def test_core_filter_keeps_core_and_drops_extras(tmp_path):
     assert core_findings(tmp_path) != []
 
 
-def test_core_modules_are_concise():
-    assert core_findings(REPO) == []
+def test_core_modules_are_concise(repo_findings):
+    assert core_findings(REPO, repo_findings) == []
 
 
 # NEGCTL: test_seven_line_docstring_in_client_fails runs the same main().
-def test_sdk_tree_is_concise(capsys):
-    assert checker.scan(REPO) == []
+def test_sdk_tree_is_concise(capsys, repo_findings):
+    assert repo_findings == []
     assert run(REPO, capsys) == (0, "", "")

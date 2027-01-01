@@ -113,51 +113,77 @@ def _comment_findings(text: str, path: str) -> list[Finding]:
     return found
 
 
-def _parse(file: Path, name: str) -> tuple[str, ast.Module]:
+def _parse(
+    file: Path, name: str, cache: dict[Path, tuple[str, ast.Module]] | None = None
+) -> tuple[str, ast.Module]:
+    if cache is not None and file in cache:
+        return cache[file]
     try:
         text = file.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as error:
         raise ScanError(f"{name}: cannot be read: {error}") from error
     try:
-        return text, ast.parse(text)
+        parsed = (text, ast.parse(text))
     except (SyntaxError, ValueError) as error:
         raise ScanError(f"{name}: cannot be parsed: {error}") from error
+    if cache is not None:
+        cache[file] = parsed
+    return parsed
 
 
-def _package_exports(root: Path, package: Path) -> dict[str, frozenset[str]]:
+def _package_exports(
+    root: Path,
+    package: Path,
+    parse_cache: dict[Path, tuple[str, ast.Module]] | None = None,
+) -> dict[str, frozenset[str]]:
     """Per module of a public package, the names its __init__ imports from it."""
     found: dict[str, set[str]] = {}
     for init in package.glob("__init__.py"):
         if not _module_is_public(init.relative_to(root / SOURCE_DIR)):
             continue
-        _, tree = _parse(init, init.relative_to(root).as_posix())
+        _, tree = _parse(init, init.relative_to(root).as_posix(), parse_cache)
         for node in tree.body:
             if isinstance(node, ast.ImportFrom) and node.level == 1 and node.module:
                 found.setdefault(node.module, set()).update(a.name for a in node.names)
     return {module: frozenset(names) for module, names in found.items()}
 
 
-def _reexports(root: Path, file: Path) -> frozenset[str]:
+def _reexports(
+    root: Path,
+    file: Path,
+    parse_cache: dict[Path, tuple[str, ast.Module]] | None = None,
+    exports_cache: dict[Path, dict[str, frozenset[str]]] | None = None,
+) -> frozenset[str]:
     """Names of a package module that the package exports, or bases of exported classes."""
     if file.name == "__init__.py":
         return frozenset()
-    exports = _package_exports(root, file.parent)
+    if exports_cache is not None and file.parent in exports_cache:
+        exports = exports_cache[file.parent]
+    else:
+        exports = _package_exports(root, file.parent, parse_cache)
+        if exports_cache is not None:
+            exports_cache[file.parent] = exports
     names = set(exports.get(file.stem, ()))
     for sibling in sorted(file.parent.glob("*.py")):
         if sibling.stem not in exports:
             continue
-        _, tree = _parse(sibling, sibling.relative_to(root).as_posix())
+        _, tree = _parse(sibling, sibling.relative_to(root).as_posix(), parse_cache)
         for node in tree.body:
             if isinstance(node, ast.ClassDef) and node.name in exports[sibling.stem]:
                 names.update(base.id for base in node.bases if isinstance(base, ast.Name))
     return frozenset(names)
 
 
-def scan_file(root: Path, file: Path) -> list[Finding]:
+def scan_file(
+    root: Path,
+    file: Path,
+    parse_cache: dict[Path, tuple[str, ast.Module]] | None = None,
+    exports_cache: dict[Path, dict[str, frozenset[str]]] | None = None,
+) -> list[Finding]:
     name = file.relative_to(root).as_posix()
-    text, tree = _parse(file, name)
+    text, tree = _parse(file, name, parse_cache)
     public = _module_is_public(file.relative_to(root / SOURCE_DIR))
-    exported = _reexports(root, file)
+    exported = _reexports(root, file, parse_cache, exports_cache)
     return _docstring_findings(tree, name, public, exported) + _comment_findings(text, name)
 
 
@@ -166,11 +192,13 @@ def scan(root: Path) -> list[Finding]:
     source = root / SOURCE_DIR
     if not source.is_dir():
         raise ScanError(f"{SOURCE_DIR.as_posix()}: no such directory under {root}")
+    parse_cache: dict[Path, tuple[str, ast.Module]] = {}
+    exports_cache: dict[Path, dict[str, frozenset[str]]] = {}
     found: list[Finding] = []
     for file in sorted(source.rglob("*.py")):
         if file.relative_to(source).parts[0] == EXCLUDED_DIR:
             continue
-        found.extend(scan_file(root, file))
+        found.extend(scan_file(root, file, parse_cache, exports_cache))
     return sorted(found)
 
 
