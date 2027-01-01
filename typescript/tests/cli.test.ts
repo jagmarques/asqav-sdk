@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NOT_PROVEN, runCli } from "../src/cli.js";
-import { _resetForTests } from "../src/index.js";
+import { _resetForTests, init } from "../src/index.js";
+import { FIRST_RECEIPT_SEED } from "../src/replay.js";
 import { jsonResponse } from "./helpers/jsonResponse.js";
 import { BAD_ID, ENCODED_ID } from "./helpers/pathIds.js";
 
@@ -12,6 +13,7 @@ interface KeyFileFaults {
   mode?: number;
   writeError?: string;
   closeError?: string;
+  unlinkError?: string;
   writes: number;
 }
 const keyFile = vi.hoisted((): KeyFileFaults => ({ writes: 0 }));
@@ -35,7 +37,11 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       },
     } as unknown as FileHandle;
   };
-  return { ...actual, open };
+  const unlink = async (path: string) => {
+    if (keyFile.unlinkError) throw new Error(keyFile.unlinkError);
+    await actual.unlink(path);
+  };
+  return { ...actual, open, unlink };
 });
 
 describe("asqav CLI (TypeScript)", () => {
@@ -587,11 +593,16 @@ describe("asqav CLI (TypeScript)", () => {
 
     const refused = (argv: string[]) => expect(runCli(argv)).rejects.toThrow(/^__EXIT__1$/);
 
-    it("does not read another error as the exit", async () => {
+    it("halt over plain http exits 1 before any fetch", async () => {
+      process.env.ASQAV_API_URL = "http://api.example.test";
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({}));
       exitSpy.mockImplementation((() => {
-        throw new Error("other");
+        throw new Error("planted");
       }) as never);
-      await expect(refused(["org", "halt", "org_1"])).rejects.toThrow();
+      await expect(runCli(["org", "halt", "org_1", "--yes"])).rejects.toThrow(/^planted$/);
+      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(output()).toContain("Error: URL must use https");
+      expect(fetchSpy).not.toHaveBeenCalled();
     });
 
     it.each([
@@ -615,14 +626,56 @@ describe("asqav CLI (TypeScript)", () => {
       },
     );
 
-    const ownRequests = [["org", "halt", "org_1", "--yes"], ["migrate", "run", "v3-22"]];
+    it.each([["agents", "list"], ["verify", "sig_1"]])(
+      "%s %s sends to the base in force, not to an earlier init()'s",
+      async (...argv) => {
+        init({ apiKey: "sk_test", baseUrl: "https://earlier.example.test" });
+        const fetchSpy = vi
+          .spyOn(globalThis, "fetch")
+          .mockImplementation(async () => jsonResponse({}, 404));
+        await refused(argv);
+        expect(fetchSpy.mock.calls.map((c) => new URL(String(c[0])).origin)).toEqual([HTTPS_BASE]);
+      },
+    );
 
-    it.each(ownRequests)("%s %s refuses plain http without fetching", async (...argv) => {
-      process.env.ASQAV_API_URL = "http://api.example.test";
+    it.each([
+      ["agents", "revoke", ".."],
+      ["sessions", "end", ".."],
+      ["replay", "..", "ses_1"],
+      ["replay", "agt_1", ".."],
+      ["replay-verify", "..", "ses_1"],
+      ["preflight", "..", "data:read"],
+      ["budget", "check", "--agent-id", "..", "--limit", "1", "--estimated-cost", "1"],
+      ["budget", "record", "--agent-id", "..", "--action", "a", "--limit", "1", "--actual-cost", "1"],
+      ["approve", "..", "ent_1"],
+      ["sign", "--agent-id", "..", "--action-type", "api:call"],
+      ["payloads", "erase", "..", "--yes"],
+      ["org", "set-compliance-strict", "..", "--enable"],
+      ["org", "halt", "..", "--yes"],
+      ["org", "resume", ".."],
+      ["verify", ".."],
+    ])("%s %s refuses the id .. in one line, without a request", async (...argv) => {
       const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({}));
       await refused(argv);
-      expect(output()).toContain("Error: URL must use https");
+      const line = /^Error[^\n]*: refusing path identifier "\.\.": not a valid id\n$/;
+      expect(stderrSpy.mock.calls.map((c: unknown[]) => c[0])).toEqual([expect.stringMatching(line)]);
       expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    const ownRequests = [
+      ["org", "halt", "org_1", "--yes"],
+      ["org", "resume", "org_1"],
+      ["migrate", "run", "v3-22"],
+    ];
+
+    describe.each(["http://api.example.test", "https://"])("with the base %s", (base) => {
+      it.each(ownRequests)("%s %s refuses it without fetching", async (...argv) => {
+        process.env.ASQAV_API_URL = base;
+        const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({}));
+        await refused(argv);
+        expect(output()).toContain("Error: URL must use https");
+        expect(fetchSpy).not.toHaveBeenCalled();
+      });
     });
 
     it.each(ownRequests)("%s %s refuses a redirect", async (...argv) => {
@@ -644,8 +697,10 @@ describe("asqav CLI (TypeScript)", () => {
       [["org", "resume", BAD_ID], `/orgs/${ENCODED_ID}/emergency-halt/deactivate`],
       [["replay-verify", BAD_ID, BAD_ID], `/agents/${ENCODED_ID}/sessions/${ENCODED_ID}/replay`],
     ])("%j keeps an id in one path segment", async (argv, path) => {
-      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({}));
-      await runCli(argv).catch((err: Error) => expect(err.message).toBe("__EXIT__1"));
+      // One step that links to the seed, so replay-verify succeeds too
+      const step = { signed_envelope: { previousReceiptHash: FIRST_RECEIPT_SEED } };
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ steps: [step] }));
+      await expect(runCli(argv)).resolves.toBeUndefined();
       expect(fetchSpy.mock.calls.map((c) => c[0])).toEqual([`${HTTPS_BASE}${path}`]);
     });
 
@@ -664,7 +719,8 @@ describe("asqav CLI (TypeScript)", () => {
       afterEach(() => {
         rmSync(dir, { recursive: true, force: true });
         Object.defineProperty(process, "platform", { value: platform });
-        Object.assign(keyFile, { mode: undefined, writeError: "", closeError: "", writes: 0 });
+        const cleared = { mode: undefined, writeError: "", closeError: "", unlinkError: "" };
+        Object.assign(keyFile, cleared, { writes: 0 });
       });
 
       it("never overwrites a file", async () => {
@@ -709,6 +765,15 @@ describe("asqav CLI (TypeScript)", () => {
         expect(output()).not.toContain("written to");
         expect(keyFile.writes).toBe(1);
         expect(existsSync(out)).toBe(false);
+      });
+
+      it("reports a partial file it could not remove", async () => {
+        Object.assign(keyFile, { writeError: "disk full", unlinkError: "unlink refused" });
+        await refused(generate());
+        expect(output()).toContain("disk full");
+        expect(output()).toContain("unlink refused");
+        expect(output()).not.toContain("written to");
+        expect(readFileSync(out).length).toBe(8);
       });
     });
   });

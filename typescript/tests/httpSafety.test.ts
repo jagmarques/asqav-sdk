@@ -52,7 +52,7 @@ const ID_CASES: Array<[string, () => Promise<unknown>, string[]]> = [
   }), [`POST /signatures/${ENCODED_ID}/applied-attestation`]],
 ];
 
-function responseFrom(finalUrl: string, body: unknown = { ok: true }): Response {
+function responseFrom(finalUrl: string | undefined, body: unknown = { ok: true }): Response {
   const response = jsonResponse(body);
   Object.defineProperty(response, "url", { value: finalUrl });
   return response;
@@ -144,8 +144,11 @@ describe("transport URL and redirect safety", () => {
   });
 
   it.each(ID_CASES)("%s sends the id as one path segment", async (_name, call, requests) => {
+    // A verify answer names the signature it was asked for
+    const answerTo = (url: string): unknown =>
+      url.includes("/verify/") ? { ...ANSWER, signature_id: BAD_ID } : ANSWER;
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(
-      async (url) => jsonResponse(String(url).endsWith("/policies") ? [] : ANSWER),
+      async (url) => jsonResponse(String(url).endsWith("/policies") ? [] : answerTo(String(url))),
     );
     init({ apiKey: "sk_test", baseUrl: HTTPS_BASE });
     await call();
@@ -155,9 +158,12 @@ describe("transport URL and redirect safety", () => {
   });
 
   it("returns the agent that was asked for", async () => {
-    vi.spyOn(globalThis, "fetch").mockImplementation(async () => jsonResponse(ANSWER));
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => jsonResponse({ ...ANSWER, agent_id: BAD_ID }));
     init({ apiKey: "sk_test", baseUrl: HTTPS_BASE });
-    expect((await Agent.get("agt_1")).agentId).toBe("agt_1");
+    expect((await Agent.get(BAD_ID)).agentId).toBe(BAD_ID);
+    expect(fetchSpy.mock.calls.map(([url]) => url)).toEqual([`${HTTPS_BASE}/agents/${ENCODED_ID}`]);
   });
 
   it.each(["..", ".", ""])("refuses the path identifier %j without a fetch", async (bad) => {
@@ -165,6 +171,18 @@ describe("transport URL and redirect safety", () => {
     init({ apiKey: "sk_test", baseUrl: HTTPS_BASE });
     await expect(Agent.get(bad)).rejects.toThrow(/refusing path identifier/);
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "https://",
+    "https:///api/v1",
+    "https:/api.example.test",
+    "https://\t/api/v1",
+    "https://:443/api/v1",
+    "https://api.example.test:bad/api/v1",
+    "https://api.example.test:99999/api/v1",
+  ])("init refuses the base %j", (baseUrl) => {
+    expect(() => init({ apiKey: "sk_test", baseUrl })).toThrow(/must use https/);
   });
 
   it("verify refuses an http API base before any fetch", async () => {
@@ -276,6 +294,24 @@ describe("safeFetch helper", () => {
     await expect(safeFetch("https://api.example.test/x")).rejects.toBeInstanceOf(
       RedirectRefusedError,
     );
+  });
+
+  it.each([undefined, ""])("refuses an answer whose URL is %j", async (finalUrl) => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => responseFrom(finalUrl));
+    await expect(safeFetch("https://api.example.test/x")).rejects.toBeInstanceOf(
+      RedirectRefusedError,
+    );
+  });
+
+  it("accepts a real answer, whose URL fetch fills in", async () => {
+    const server = createServer((_req, res) => res.end("{}"));
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/x`;
+    try {
+      expect((await safeFetch(url)).url).toBe(url);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 
   it("returns a same-origin 2xx response", async () => {

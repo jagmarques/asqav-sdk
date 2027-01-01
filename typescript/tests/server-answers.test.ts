@@ -142,6 +142,16 @@ describe("answers of the server that are not what the client expects", () => {
     }
   });
 
+  it.each([
+    ["verifySignature", () => verifySignature("sig_1")],
+    ["verify", () => verify("sig_1")],
+  ])("NEGCTL %s refuses an answer about another signature", async (_name, run) => {
+    answer(JSON.stringify({ ...verifyBody, signature_id: "sig_2" }));
+    const error = await outcome(run);
+    expect(error).toBeInstanceOf(AsqavResponseError);
+    expect(String(error)).toContain('asked for signature "sig_1", got "sig_2"');
+  });
+
   it.each(["agents list", "whoami"])("NEGCTL %s reads no agents only from a list", async (line) => {
     vi.stubEnv("ASQAV_API_KEY", "sk_stub");
     vi.spyOn(process, "exit").mockImplementation((code) => {
@@ -330,9 +340,10 @@ describe("session responses", () => {
   const malformed = [null, undefined, {}, true, 1, "sessions", [null], [sessionBody, {}]];
   it.each(malformed.map((body) => ({ body })))(
     "listSessions refuses the malformed list %j", async ({ body }) => {
-      vi.spyOn(globalThis, "fetch").mockResolvedValue({
-        status: 200, json: async () => body,
-      } as Response);
+      // The body is handed over as it is, undefined included
+      vi.spyOn(globalThis, "fetch").mockResolvedValue(
+        Object.assign(new Response(), { json: async () => body }),
+      );
       await expect(listSessions()).rejects.toBeInstanceOf(AsqavResponseError);
     },
   );

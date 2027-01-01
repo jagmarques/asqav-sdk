@@ -43,6 +43,12 @@ Both language halves version together; tags are independent (`py-v*`, `ts-v*`).
 - **Both CLIs refuse plain http (except to a loopback host), redirects and ids that add a route**
   for the calls they send themselves: `org`, `keys` and `migrate`, and in Python also
   `compliance download` and the `doctor` probe.
+- **Both clients refuse three more things before they use an answer:** a verify answer that names
+  another signature id, an API base without a valid host and port, and a response whose final URL
+  is unknown.
+- **A command or hook sends the API key only to the API base in force for that call (both
+  languages)**, not to the base an earlier call in the same process used.
+- **An id that cannot be one path segment ends each CLI command in one line with exit 1.**
 - **`asqav doctor` probes the configured API base (Python)**, also when no key is set.
 - **The risk-acceptance action fails its audit for a receipt without a payload.** Type and
   supersession cannot be proven for a hash-only receipt. Mint mode now signs in full-payload mode,

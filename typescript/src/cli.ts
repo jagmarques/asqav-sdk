@@ -35,7 +35,7 @@ import {
   saveCredentials,
 } from "./credentials.js";
 import { SDK_VERSION, userAgentHeaders } from "./userAgent.js";
-import { isRefusedFetch, pathSegment, safeFetch } from "./httpSafety.js";
+import { isRefusedFetch, pathSegment, RefusedIdError, safeFetch, serviceUrl } from "./httpSafety.js";
 import { writePrivateFile } from "./privateFile.js";
 import SDK_CONSTANTS from "../../python/src/asqav/sdk_constants.json";
 import { SELF_CONSISTENT_LABEL, verifyAuditPackOffline, type PackReport } from "./auditPackOffline.js";
@@ -53,7 +53,8 @@ function ensureApiKey(): void {
   if (!apiKey) {
     die("Error: API key required. Run `asqav login` or set ASQAV_API_KEY.");
   }
-  init({ apiKey });
+  // A base from an earlier init() in this process must not get this key
+  init({ apiKey, baseUrl: resolveApiBase() });
 }
 
 function parseFlag(args: string[], name: string): string | undefined {
@@ -114,7 +115,7 @@ async function cmdVerify(args: string[]): Promise<void> {
   if (!sigId) die("Usage: asqav verify <signature_id> [--output text|json]");
   const output = parseFlag(args, "output") ?? "text";
   // Verify is public, but `request` short-circuits on missing config; init with any key.
-  init({ apiKey: resolveApiKey() ?? "anon" });
+  init({ apiKey: resolveApiKey() ?? "anon", baseUrl: resolveApiBase() });
   let r: Awaited<ReturnType<typeof verifySignature>>;
   try {
     r = await verifySignature(sigId);
@@ -861,10 +862,9 @@ async function sessionRequest(
     );
   }
   const baseUrl = resolveApiBase();
-  const url = `${baseUrl.replace(/\/+$/, "")}${path}`;
   let response: Response;
   try {
-    response = await safeFetch(url, {
+    response = await safeFetch(serviceUrl(baseUrl, path), {
       method,
       headers: {
         Authorization: `Bearer ${token}`,
@@ -1032,9 +1032,9 @@ async function cmdMigrateRun(args: string[]): Promise<void> {
     die("Error: API key required. Run `asqav login` or set ASQAV_API_KEY.");
   }
   const baseUrl = resolveApiBase();
-  const url = `${baseUrl.replace(/\/+$/, "")}/maintenance/run-migration-${migration}`;
+  const path = `/maintenance/run-migration-${migration}`;
   try {
-    const response = await safeFetch(url, {
+    const response = await safeFetch(serviceUrl(baseUrl, path), {
       method: "POST",
       headers: {
         "X-API-Key": apiKey,
@@ -1046,7 +1046,7 @@ async function cmdMigrateRun(args: string[]): Promise<void> {
     });
     const text = await response.text();
     if (response.status >= 400) {
-      die(`HTTP ${response.status} from /maintenance/run-migration-${migration}: ${text}`);
+      die(`HTTP ${response.status} from ${path}: ${text}`);
     }
     try {
       const parsed = JSON.parse(text);
@@ -1633,7 +1633,13 @@ export async function runCli(argv: string[]): Promise<void> {
   }
   const handler = CLI_COMMANDS[first];
   if (!handler) die(`Unknown command: ${first}\nRun 'asqav --help' for usage.`);
-  return handler(rest);
+  try {
+    await handler(rest);
+  } catch (err) {
+    // Commands with no catch of their own end in one line too
+    if (!(err instanceof RefusedIdError)) throw err;
+    die(`Error: ${err.message}`);
+  }
 }
 
 // Entry point when invoked via the bin shim. The compiled bin file is

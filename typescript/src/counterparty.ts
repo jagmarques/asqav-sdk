@@ -53,7 +53,7 @@ export const BINDING_SCOPE = "envelope_minus_anchors";
 /** Interaction profile version this SDK can speak (must-understand). */
 export const PROFILE_VERSION = "0.1";
 
-export const BINDING_MEMBERS = new Set([
+const BINDING_MEMBERS = new Set([
   "envelope_hash",
   "receipt_ref",
   "expect_ack_from",
@@ -79,9 +79,14 @@ function rejectNegativeZero(value: unknown, parent?: object): void {
   }
 }
 
+/** A parsed float is a wrapper object here, but a number to Python */
+function isTermsObject(value: unknown): value is Record<string, unknown> {
+  return isObject(value) && !isRawFloatLeaf(value);
+}
+
 /** SHA-256 over JCS bytes of the exact terms object (matches the cloud). */
 export function termsDigestOf(terms: unknown): string {
-  if (!isObject(terms)) {
+  if (!isTermsObject(terms)) {
     throw new Error("counterparty_binding_malformed: terms must be an object");
   }
   rejectNegativeZero(terms);
@@ -214,6 +219,37 @@ export function computeCounterpartyBinding(
   return binding;
 }
 
+/** Why the profile members of a signed binding are refused */
+export type ProfileFault =
+  | "profile_unsupported"
+  | "unknown_member"
+  | "terms_unpaired"
+  | "terms_unencodable"
+  | "terms_mismatch";
+
+/** Check the profile version, member names and terms of a signed binding */
+export function profileFault(binding: Record<string, unknown>): ProfileFault | null {
+  const version = binding.profile_version;
+  if (version !== undefined && version !== null) {
+    if (version !== PROFILE_VERSION) return "profile_unsupported";
+    if (Object.keys(binding).some(key => !BINDING_MEMBERS.has(key))) return "unknown_member";
+  }
+  return termsFault(binding);
+}
+
+function termsFault(binding: Record<string, unknown>): ProfileFault | null {
+  if (!Object.hasOwn(binding, "terms") && !Object.hasOwn(binding, "terms_digest")) return null;
+  const { terms, terms_digest: declared } = binding;
+  if (typeof declared !== "string" || !isTermsObject(terms)) return "terms_unpaired";
+  let recomputed: string;
+  try {
+    recomputed = termsDigestOf(terms);
+  } catch {
+    return "terms_unencodable";
+  }
+  return recomputed === declared ? null : "terms_mismatch";
+}
+
 /**
  * Re-derive and compare the binding's `envelope_hash`, returning a label that
  * separates a tampered handoff from a missing originator. `kidMatches` is null
@@ -236,25 +272,9 @@ export function verifyCounterpartyBinding(
   if (!isObject(b)) return result(false, "malformed");
   if (!Object.hasOwn(b, "scope")) return result(null, "legacy_scope");
   if (b.scope !== BINDING_SCOPE) return result(null, "unrecognised_scope");
-  const profileVersion = b.profile_version;
-  if (profileVersion !== undefined && profileVersion !== null) {
-    if (profileVersion !== PROFILE_VERSION) return result(null, "profile_unsupported");
-    if (Object.keys(b).some(key => !BINDING_MEMBERS.has(key))) return result(false, "malformed");
-  }
-  const terms = b.terms;
-  const declaredTermsDigest = b.terms_digest;
-  if (terms !== undefined || declaredTermsDigest !== undefined) {
-    if (typeof declaredTermsDigest !== "string" || !isObject(terms)) {
-      return result(false, "malformed");
-    }
-    let recomputed: string;
-    try {
-      recomputed = termsDigestOf(terms);
-    } catch {
-      return result(false, "malformed");
-    }
-    if (recomputed !== declaredTermsDigest) return result(false, "malformed");
-  }
+  const fault = profileFault(b);
+  if (fault === "profile_unsupported") return result(null, "profile_unsupported");
+  if (fault !== null) return result(false, "malformed");
   const expectedHash = bindingDigest(b);
   if (expectedHash === null) return result(false, "malformed");
   let actualHash: Buffer;

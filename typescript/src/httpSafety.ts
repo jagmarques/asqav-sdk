@@ -1,6 +1,8 @@
 // URL, path-id and redirect guards for Asqav API and JWKS requests.
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
+// new URL() reads "https:///x" as host x, so the raw text must name the host
+const NAMES_A_HOST = /^[a-z]+:\/\/[^/\\?#\s]/i;
 
 function isLoopbackHost(hostname: string): boolean {
   return LOOPBACK_HOSTS.has(hostname.replace(/^\[|\]$/g, "").toLowerCase());
@@ -11,6 +13,7 @@ export function isAllowedServiceUrl(
   raw: string,
   options: { allowLoopback?: boolean } = {},
 ): boolean {
+  if (!NAMES_A_HOST.test(raw)) return false;
   let parsed: URL;
   try {
     parsed = new URL(raw);
@@ -22,18 +25,20 @@ export function isAllowedServiceUrl(
   return allowLoopback && parsed.protocol === "http:" && isLoopbackHost(parsed.hostname);
 }
 
+/** An id that cannot be one path segment */
+export class RefusedIdError extends Error {}
+
 /** Percent-encode one path identifier so a slash cannot add a route segment. */
 export function pathSegment(value: string): string {
   // %2E%2E decodes back to .., so refuse dot segments outright
   if (value === "" || value === "." || value === "..") {
-    throw new Error(`refusing path identifier ${JSON.stringify(value)}: not a valid id`);
+    throw new RefusedIdError(`refusing path identifier ${JSON.stringify(value)}: not a valid id`);
   }
   return encodeURIComponent(value);
 }
 
 /** Compare scheme, host and port when a fetch response reports its final URL. */
-export function isSameOrigin(requested: string, actual: string | null | undefined): boolean {
-  if (!actual) return true;
+function isSameOrigin(requested: string, actual: string): boolean {
   try {
     const a = new URL(requested);
     const b = new URL(actual);
@@ -55,6 +60,11 @@ export class RedirectRefusedError extends Error {
     super(message);
     this.name = "RedirectRefusedError";
   }
+}
+
+/** Join a path to the base; safeFetch refuses the result if no host is named */
+export function serviceUrl(base: string, path: string): string {
+  return `${base.replace(/\/+$/, "")}${path}`;
 }
 
 /** True when safeFetch itself refused, as opposed to a network failure. */

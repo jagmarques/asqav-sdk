@@ -28,7 +28,14 @@ import { globMatches } from "./ruleMatch.js";
 import { userAgentHeaders } from "./userAgent.js";
 import { deriveChainHash } from "./replay.js";
 import { resolveApiBase, resolveApiKey } from "./credentials.js";
-import { isAllowedServiceUrl, isRefusedFetch, pathSegment, safeFetch, UnsafeUrlError } from "./httpSafety.js";
+import {
+  isAllowedServiceUrl,
+  isRefusedFetch,
+  pathSegment,
+  safeFetch,
+  serviceUrl,
+  UnsafeUrlError,
+} from "./httpSafety.js";
 
 export { SDK_VERSION, USER_AGENT, userAgentHeaders } from "./userAgent.js";
 
@@ -537,6 +544,15 @@ function requireField<T = unknown>(obj: object, key: string): T {
     throw wrongShape(`response missing required field '${key}'`);
   }
   return rec[key] as T;
+}
+
+/** The answer's signature_id, refused when it names another signature */
+function requireAskedId(data: object, asked: string): string {
+  const answered = requireField<string>(data, "signature_id");
+  if (answered !== asked) {
+    throw wrongShape(`asked for signature ${JSON.stringify(asked)}, got ${JSON.stringify(answered)}`);
+  }
+  return answered;
 }
 
 function sessionString(data: object, key: string): string {
@@ -2772,7 +2788,7 @@ export async function verifySignature(signatureId: string): Promise<Verification
   }>("GET", `/verify/${pathSegment(signatureId)}`);
 
   return {
-    signatureId: requireField<string>(data, "signature_id"),
+    signatureId: requireAskedId(data, signatureId),
     agentId: requireField<string>(data, "agent_id"),
     agentName: data.agent_name,
     actionId: data.action_id,
@@ -2842,9 +2858,7 @@ export async function verify(signatureId: string): Promise<{
   verificationUrl?: string;
   chainHash: string | null;
 }> {
-  // Checked before the join, which would turn "https://" into host "verify"
-  if (!isAllowedServiceUrl(config.baseUrl)) throw new AsqavError(new UnsafeUrlError(config.baseUrl).message);
-  const url = `${config.baseUrl.replace(/\/+$/, "")}/verify/${pathSegment(signatureId)}`;
+  const url = serviceUrl(config.baseUrl, `/verify/${pathSegment(signatureId)}`);
   let response: Response;
   try {
     response = await safeFetch(url, {
@@ -2899,7 +2913,7 @@ export async function verify(signatureId: string): Promise<{
     anchor: _anchorState(detail),
     agentId: requireField<string>(data, "agent_id"),
     agentName: data.agent_name,
-    signatureId: requireField<string>(data, "signature_id"),
+    signatureId: requireAskedId(data, signatureId),
     algorithm: requireField<string>(data, "algorithm"),
     verificationUrl: data.verification_url,
     chainHash,

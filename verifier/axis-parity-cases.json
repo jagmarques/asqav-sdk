@@ -2927,10 +2927,10 @@
           "envelope_hash": "yPbSdOVGwzzsNGZmIArWY/PviQOyWU/BDxSra4TvK94=",
           "profile_version": "0.1",
           "terms": {
-            "fee": "0.50",
+            "fee": "0.51",
             "jurisdiction": "EU"
           },
-          "terms_digest": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+          "terms_digest": "wFTYqz30+QyyD/F1J+/wA3KTCWb8uK2kdilms/D3EZA="
         }
       },
       "originating_envelope": {

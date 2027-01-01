@@ -34,6 +34,11 @@ function configure(tenant: Tenant, extra: Partial<InitOptions> = {}) {
   init({ ...tenants[tenant], mode: "full-payload", ...extra });
 }
 
+/** Tenant requests overlap, so each answer names its own URL */
+function answerAt(url: URL, body: unknown): Response {
+  return Object.defineProperty(Response.json(body), "url", { value: url.href });
+}
+
 beforeEach(() => {
   vi.stubEnv("ASQAV_MODE", "");
   _resetForTests();
@@ -49,9 +54,9 @@ beforeEach(() => {
     const call: Call = { tenant, path: url.pathname, body: JSON.parse(String(options?.body ?? "{}")) };
     calls.push(call);
     await intercept?.(call);
-    if (url.pathname.endsWith("/policies")) return Response.json([]);
-    if (url.pathname.endsWith("/status")) return Response.json({ revoked: false, suspended: false });
-    return Response.json({ ...payload(tenant), ...signResponse,
+    if (url.pathname.endsWith("/policies")) return answerAt(url, []);
+    if (url.pathname.endsWith("/status")) return answerAt(url, { revoked: false, suspended: false });
+    return answerAt(url, { ...payload(tenant), ...signResponse,
       session_id: `ses_${tenant}`, status: "active", started_at: "2026-09-08" });
   });
 });
