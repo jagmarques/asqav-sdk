@@ -6,15 +6,28 @@ import {
 } from "../src/index.js";
 import { RedirectRefusedError, safeFetch, UnsafeUrlError } from "../src/httpSafety.js";
 import { jsonResponse } from "./helpers/jsonResponse.js";
+import { BAD_ID, ENCODED_ID } from "./helpers/pathIds.js";
 
-const BAD_ID = "../x?y=1";
-const ENCODED_ID = "..%2Fx%3Fy%3D1";
+const HTTPS_BASE = "https://api.example.test/api/v1";
+const AGENT = {
+  agent_id: "agt_1", name: "n", public_key: "pk", key_id: "kid",
+  algorithm: "ml-dsa-65", capabilities: [], created_at: "2026-01-01",
+};
+// Every field the calls below read, so each of them has to succeed
+const ANSWER = {
+  ...AGENT,
+  signature: "c2ln", signature_id: "sig_1", action_id: "act_1",
+  timestamp: "2026-01-01T00:00:00Z", signed_at: "2026-01-01T00:00:00Z",
+  verification_url: "https://verify.test/sig_1", verified: true,
+  revoked: false, suspended: false, status: "completed", started_at: "2026-01-01T00:00:00Z",
+  applied_attestation: {
+    applied_at: "2026-01-01T00:00:00Z", outcome: "success", error_code: null,
+    executor_pubkey_b64: "cGs=", executor_algorithm: "ed25519", signature_b64: "c2ln",
+  },
+};
 
 function agentWithId(agentId: string): Agent {
-  return Agent.attach({
-    agent_id: agentId, name: "n", public_key: "pk", key_id: "kid",
-    algorithm: "ml-dsa-65", capabilities: [], created_at: "2026-01-01",
-  });
+  return Agent.attach({ ...AGENT, agent_id: agentId });
 }
 
 async function endBadSession(): Promise<unknown> {
@@ -23,20 +36,20 @@ async function endBadSession(): Promise<unknown> {
   return agent.endSession();
 }
 
-const ID_CASES: Array<[string, () => Promise<unknown>, string]> = [
-  ["get agent", () => Agent.get(BAD_ID), `/agents/${ENCODED_ID}`],
-  ["sign", () => agentWithId(BAD_ID).sign({ actionType: "t" }), `/agents/${ENCODED_ID}/sign`],
-  ["countersign agent", () => agentWithId(BAD_ID).countersign("sig_1"), `/agents/${ENCODED_ID}/countersign/sig_1`],
-  ["countersign signature", () => agentWithId("agt_1").countersign(BAD_ID), `/agents/agt_1/countersign/${ENCODED_ID}`],
-  ["revoke", () => agentWithId(BAD_ID).revoke(), `/agents/${ENCODED_ID}/revoke`],
-  ["preflight", () => agentWithId(BAD_ID).preflight("t"), `/agents/${ENCODED_ID}/status`],
-  ["end session", endBadSession, `/sessions/${ENCODED_ID}`],
-  ["verifySignature", () => verifySignature(BAD_ID), `/verify/${ENCODED_ID}`],
-  ["verify", () => verify(BAD_ID), `/verify/${ENCODED_ID}`],
+const ID_CASES: Array<[string, () => Promise<unknown>, string[]]> = [
+  ["get agent", () => Agent.get(BAD_ID), [`GET /agents/${ENCODED_ID}`]],
+  ["sign", () => agentWithId(BAD_ID).sign({ actionType: "t" }), [`POST /agents/${ENCODED_ID}/sign`]],
+  ["countersign agent", () => agentWithId(BAD_ID).countersign("sig_1"), [`POST /agents/${ENCODED_ID}/countersign/sig_1`]],
+  ["countersign signature", () => agentWithId("agt_1").countersign(BAD_ID), [`POST /agents/agt_1/countersign/${ENCODED_ID}`]],
+  ["revoke", () => agentWithId(BAD_ID).revoke(), [`POST /agents/${ENCODED_ID}/revoke`]],
+  ["preflight", () => agentWithId(BAD_ID).preflight("t"), [`GET /agents/${ENCODED_ID}/status`, "GET /policies"]],
+  ["end session", endBadSession, [`PATCH /sessions/${ENCODED_ID}`]],
+  ["verifySignature", () => verifySignature(BAD_ID), [`GET /verify/${ENCODED_ID}`]],
+  ["verify", () => verify(BAD_ID), [`GET /verify/${ENCODED_ID}`]],
   ["applied attestation", () => postAppliedAttestation({
     signatureId: BAD_ID, appliedAt: "2026-01-01T00:00:00Z", outcome: "success",
     executorPubkeyB64: "cGs=", executorAlgorithm: "ed25519", signatureB64: "c2ln",
-  }), `/signatures/${ENCODED_ID}/applied-attestation`],
+  }), [`POST /signatures/${ENCODED_ID}/applied-attestation`]],
 ];
 
 function responseFrom(finalUrl: string, body: unknown = { ok: true }): Response {
@@ -94,7 +107,7 @@ describe("transport URL and redirect safety", () => {
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
       .mockImplementation(async () => jsonResponse({ ok: true }));
-    init({ apiKey: "sk_test", baseUrl: "https://api.example.test/api/v1" });
+    init({ apiKey: "sk_test", baseUrl: HTTPS_BASE });
     await request("GET", "/agents");
     const initArg = fetchSpy.mock.calls[0][1] as RequestInit;
     expect(initArg.redirect).toBe("manual");
@@ -130,16 +143,26 @@ describe("transport URL and redirect safety", () => {
     ).rejects.toThrow(/redirect/i);
   });
 
-  it.each(ID_CASES)("%s sends the id as one path segment", async (_name, call, route) => {
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => jsonResponse({}));
-    init({ apiKey: "sk_test", baseUrl: "https://api.example.test/api/v1" });
-    await call().catch(() => undefined);
-    expect(fetchSpy.mock.calls[0][0]).toBe(`https://api.example.test/api/v1${route}`);
+  it.each(ID_CASES)("%s sends the id as one path segment", async (_name, call, requests) => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(
+      async (url) => jsonResponse(String(url).endsWith("/policies") ? [] : ANSWER),
+    );
+    init({ apiKey: "sk_test", baseUrl: HTTPS_BASE });
+    await call();
+    expect(
+      fetchSpy.mock.calls.map(([url, options]) => `${options?.method ?? "GET"} ${String(url).replace(HTTPS_BASE, "")}`),
+    ).toEqual(requests);
+  });
+
+  it("returns the agent that was asked for", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => jsonResponse(ANSWER));
+    init({ apiKey: "sk_test", baseUrl: HTTPS_BASE });
+    expect((await Agent.get("agt_1")).agentId).toBe("agt_1");
   });
 
   it.each(["..", ".", ""])("refuses the path identifier %j without a fetch", async (bad) => {
     const fetchSpy = vi.spyOn(globalThis, "fetch");
-    init({ apiKey: "sk_test", baseUrl: "https://api.example.test/api/v1" });
+    init({ apiKey: "sk_test", baseUrl: HTTPS_BASE });
     await expect(Agent.get(bad)).rejects.toThrow(/refusing path identifier/);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
@@ -185,7 +208,7 @@ describe("transport URL and redirect safety", () => {
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
       .mockImplementation(async () => responseFrom(finalUrl));
-    init({ apiKey: "sk_test", baseUrl: "https://api.example.test/api/v1" });
+    init({ apiKey: "sk_test", baseUrl: HTTPS_BASE });
     await expect(request("GET", "/agents")).rejects.toThrow(/redirect/i);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
@@ -198,7 +221,7 @@ describe("transport URL and redirect safety", () => {
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
       .mockImplementation(async () => responseFrom(finalUrl));
-    init({ apiKey: "sk_test", baseUrl: "https://api.example.test/api/v1" });
+    init({ apiKey: "sk_test", baseUrl: HTTPS_BASE });
     await expect(verify("sig_1")).rejects.toThrow(/redirect/i);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
