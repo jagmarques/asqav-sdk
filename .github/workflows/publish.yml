@@ -102,7 +102,7 @@ jobs:
         with:
           subject-path: ${{ steps.pack.outputs.tarball }}
           sbom-path: ${{ runner.temp }}/sbom.cdx.json
-      # The token can only stage: a maintainer approves the version with 2FA
+      # The token can not publish: a maintainer approves the version with 2FA
       - name: Stage the attested tarball
         env:
           TARBALL: ${{ steps.pack.outputs.tarball }}
