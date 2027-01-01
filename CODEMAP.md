@@ -147,6 +147,7 @@ names | tests: test files named after the module.
 ## tools/
 
 - `check_action_pins.py` - Run check_action_pins.py [--tags] [root]. Use --tags to verify release tags | symbols: judge uses_entries scan action_files tag_commit moved main
+- `check_build_pins.py` - Run check_build_pins.py [root]: every pip install names exact versions | symbols: unpinned problems main
 - `check_python_conciseness.py` - Count over-long Python docstrings, comment lines and comment blocks | symbols: Counts python_files comment_blocks license_header_lines scan_file scan_tree main
 - `check_registry_versions.py` - Fail when a released SDK version is missing from, or behind on, its registry | symbols: parse fmt newest_tags repo_versions drift fetch registry_state git_tags main
 - `conformance_run_all.py` - Show which receipt kinds each offline verifier accepts, and try changes | symbols: Kind registered_types mint from_corpus load_kinds change changed_records python_standalone python_oracle typescript missing_tools is_accepted run summary report (+1 more) | tests: python/tests/test_conformance_run_all.py
