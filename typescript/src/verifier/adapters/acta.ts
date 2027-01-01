@@ -88,6 +88,11 @@ export class ActaAdapter extends FormatAdapter {
     return [...top, ...Object.keys(asRecord(doc.signature)).filter((k) => !checked.includes(k)).map((k) => `signature.${k}`)];
   }
 
+  signedParts(doc: Record<string, unknown>, chained = false): unknown[] {
+    // Signature covers payload only; chain hash covers the full receipt.
+    return chained ? [doc] : [asRecord(doc.payload)];
+  }
+
   signingInput(doc: Record<string, unknown>): Uint8Array {
     // Baseline: Ed25519 signs the JCS bytes of the payload directly, no
     // pre-hash

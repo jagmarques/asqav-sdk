@@ -50,21 +50,52 @@ def test_adapter_schema_rejects_unknown_control_key() -> None:
 
 
 def test_oversized_nonce_is_refused_out_of_the_index() -> None:
-    from asqav.verifier.verify_receipt import MAX_NONCE_LENGTH, check_nonce
+    from asqav.verifier.verify_receipt import check_nonce
+
+    # Independent boundary fixture (do not import MAX_NONCE_LENGTH so base fails
+    # the refusal assertion instead of ImportError).
+    seen: set[str] = set()
+    ok_res, _ = check_nonce({"nonce": "n" * 256, "issuer_id": "iss"}, seen)
+    assert ok_res == "PASS"
+    before = set(seen)
+    for bad in (
+        {"nonce": "n" * 257, "issuer_id": "iss"},
+        {"nonce": "ok", "issuer_id": "i" * 257},
+        {"nonce": 123, "issuer_id": "iss"},
+        {"nonce": "ok", "issuer_id": None},
+    ):
+        result, _note = check_nonce(bad, seen)
+        assert result == "FAIL", bad
+        assert seen == before
+
+
+def test_nonce_index_stays_bounded_and_evicts_whole_records() -> None:
+    import hashlib
+    import json
+
+    from asqav.verifier.verify_receipt import check_nonce
+
+    def pair_marker(issuer: str, nonce: str) -> str:
+        digest = hashlib.sha256(
+            json.dumps([issuer, nonce], separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        ).hexdigest()
+        return f"p:{digest}"
 
     seen: set[str] = set()
-    result, _note = check_nonce(
-        {"nonce": "n" * (MAX_NONCE_LENGTH + 1), "issuer_id": "iss"}, seen
-    )
-    assert result == "FAIL"
-    assert seen == set()
-
-
-def test_nonce_index_stays_bounded_under_fresh_nonces() -> None:
-    from asqav.verifier.verify_receipt import MAX_NONCE_INDEX_ENTRIES, check_nonce
-
-    seen = set()
-    for i in range(MAX_NONCE_INDEX_ENTRIES + 50):
+    total = 10_050
+    for i in range(total):
         result, _note = check_nonce({"nonce": f"n{i}", "issuer_id": "iss"}, seen)
         assert result == "PASS"
-    assert len(seen) <= MAX_NONCE_INDEX_ENTRIES
+    assert 0 < len(seen) <= 10_000
+    assert len(seen) % 2 == 0
+
+    retained = [i for i in range(total) if pair_marker("iss", f"n{i}") in seen]
+    assert len(retained) == len(seen) // 2
+    assert retained
+    for i in retained:
+        same = check_nonce({"nonce": f"n{i}", "issuer_id": "iss"}, seen)
+        assert same[0] == "PASS", (i, same)
+        changed = check_nonce(
+            {"nonce": f"n{i}", "issuer_id": "iss", "action_ref": OTHER_ACTION}, seen
+        )
+        assert changed[0] == "FAIL", (i, changed)

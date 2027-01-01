@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from . import strict_json
-from .verifier.oracle import ADAPTERS, verify
+from .verifier.oracle import ADAPTERS, VerificationContext, verify
 from .verifier.oracle.core import VERDICT_VERIFIED, VERDICT_VERIFIED_KEYED
 from .verifier.verify_receipt import _parse_stamp
 
@@ -43,16 +43,15 @@ class AcceptorDecision:
 
 # _parse_stamp is the verifier's canonical stamp parser (imported above): one
 # grammar for every time axis, so expiry refuses exactly what skew refuses
-def _uses_inband_key(receipt: dict) -> bool:
-    """True when the signing key travels in the receipt, not the key provider."""
-    if isinstance(receipt.get("signerPublicKey"), dict):
+def _uses_inband_key(fmt: str, receipt: dict) -> bool:
+    """True when the selected adapter took its signing key from the receipt."""
+    if fmt == "authproof":
         return True
-    proof = receipt.get("proof")
-    method = proof.get("verificationMethod") if isinstance(proof, dict) else None
-    if isinstance(method, str) and method.startswith("did:key:"):
-        return True
-    issuer = receipt.get("issuer")
-    return isinstance(issuer, str) and issuer.startswith("did:key:")
+    if fmt in ("w3c-vc", "agentreceipts"):
+        proof = receipt.get("proof")
+        method = proof.get("verificationMethod") if isinstance(proof, dict) else None
+        return isinstance(method, str) and method.split("#", 1)[0].startswith("did:key:")
+    return False
 
 
 def _payload_of(receipt: dict) -> dict:
@@ -70,7 +69,10 @@ def check_peer_receipt(
 ) -> AcceptorDecision:
     """Decide whether an inbound action carrying ``receipt`` may be admitted.
     Refuses on the first failing rule, in a fixed order."""
-    result = verify(receipt, ADAPTERS, key_provider=key_provider, predecessor=predecessor)
+    context = VerificationContext(evaluation_time=now)
+    result = verify(
+        receipt, ADAPTERS, key_provider=key_provider, predecessor=predecessor, context=context
+    )
 
     if result.verdict not in _ADMISSIBLE_VERDICTS:
         edge = result.first_failing_edge
@@ -83,7 +85,7 @@ def check_peer_receipt(
             rule="verifier",
         )
 
-    if _uses_inband_key(receipt):
+    if _uses_inband_key(result.fmt, receipt):
         return AcceptorDecision(
             accepted=False,
             reason="peer receipt carries its own signing key, not one the acceptor trusts",
@@ -167,8 +169,12 @@ def check_peer_receipt(
                 first_failing_edge="challenge_nonce",
                 rule="challenge",
             )
-        if not isinstance(answered, str) or not hmac.compare_digest(
-            answered.encode("utf-8"), str(challenge).encode("utf-8")
+        if (
+            not isinstance(answered, str)
+            or not isinstance(challenge, str)
+            or not hmac.compare_digest(
+                answered.encode("utf-8"), challenge.encode("utf-8")
+            )
         ):
             return AcceptorDecision(
                 accepted=False,

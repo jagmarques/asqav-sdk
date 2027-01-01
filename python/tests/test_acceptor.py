@@ -520,6 +520,13 @@ class TestInbandSigningKeysAreRefused:
         assert not got.accepted
         assert got.first_failing_edge == "signing_key"
 
+    def test_jwks_verified_native_receipt_with_unrelated_key_metadata_is_admitted(self) -> None:
+        doc, jwks, pred = _chained({"seq": 7}, {"seq": 8})
+        doc["signerPublicKey"] = {"kty": "EC", "crv": "P-256", "x": "unused", "y": "unused"}
+        doc["issuer"] = "did:key:z6MkmUnrelated"
+        got = check_peer_receipt(doc, key_provider=jwks, predecessor=pred)
+        assert got.accepted, got.reason
+
 
 class TestNonNativeExpiryAxisRefusal:
     """Non-native expiry rides its own axis, which the verdict never folds."""
@@ -535,20 +542,72 @@ class TestNonNativeExpiryAxisRefusal:
         assert got.rule == "expiry"
         assert got.first_failing_edge == "expiry"
 
+    def test_native_receipt_expired_by_wall_time_but_valid_at_now_is_admitted(self) -> None:
+        past = datetime.now(timezone.utc) - timedelta(days=1)
+        stamp = past.isoformat().replace("+00:00", "Z")
+        doc, jwks, pred = _chained({"seq": 7}, {"seq": 8, "expires_at": stamp})
+        assert not check_peer_receipt(doc, key_provider=jwks, predecessor=pred).accepted
+        got = check_peer_receipt(
+            doc, key_provider=jwks, predecessor=pred, now=past - timedelta(hours=1)
+        )
+        assert got.accepted, got.reason
+
+    def test_w3c_receipt_honors_now_on_both_sides_of_validity_window(self) -> None:
+        receipt, did_map = _raw_vec("w3c-vc-01-didweb-happy-path")
+        before = check_peer_receipt(
+            receipt,
+            key_provider=did_map,
+            now=datetime(2026, 7, 31, 23, 59, 59, tzinfo=timezone.utc),
+        )
+        assert not before.accepted and before.rule == "expiry"
+        inside = check_peer_receipt(
+            receipt,
+            key_provider=did_map,
+            now=datetime(2026, 9, 1, 0, 0, 0, tzinfo=timezone.utc),
+        )
+        assert inside.accepted, inside.reason
+        after = check_peer_receipt(
+            receipt,
+            key_provider=did_map,
+            now=datetime(2027, 8, 1, 0, 0, 1, tzinfo=timezone.utc),
+        )
+        assert not after.accepted and after.rule == "expiry"
+
 
 class TestChallengeAnswerType:
     def test_non_string_challenge_answer_is_refused(self) -> None:
         doc, jwks, pred = _chained({"seq": 7}, {"seq": 8, "challenge_nonce": 12345})
         got = check_peer_receipt(
-            doc, key_provider=jwks, predecessor=pred, challenge="12345"
+            doc, key_provider=jwks, predecessor=pred, challenge=12345  # type: ignore[arg-type]
         )
         assert not got.accepted
         assert got.rule == "challenge"
         assert got.failure_class == "invalid"
 
-    def test_matching_string_challenge_is_admitted(self) -> None:
+    def test_numeric_issued_challenge_refuses_string_representation(self) -> None:
         doc, jwks, pred = _chained({"seq": 7}, {"seq": 8, "challenge_nonce": "12345"})
         got = check_peer_receipt(
-            doc, key_provider=jwks, predecessor=pred, challenge="12345"
+            doc, key_provider=jwks, predecessor=pred, challenge=12345  # type: ignore[arg-type]
+        )
+        assert not got.accepted
+        assert got.rule == "challenge"
+        assert got.failure_class == "invalid"
+
+    def test_non_ascii_challenge_uses_utf8_compare_digest(self, monkeypatch) -> None:
+        import hmac
+
+        calls: list[tuple[object, object]] = []
+        real = hmac.compare_digest
+
+        def spy(a, b):
+            calls.append((a, b))
+            return real(a, b)
+
+        monkeypatch.setattr(hmac, "compare_digest", spy)
+        challenge = "défi-héllo"
+        doc, jwks, pred = _chained({"seq": 7}, {"seq": 8, "challenge_nonce": challenge})
+        got = check_peer_receipt(
+            doc, key_provider=jwks, predecessor=pred, challenge=challenge
         )
         assert got.accepted, got.reason
+        assert calls == [(challenge.encode("utf-8"), challenge.encode("utf-8"))]

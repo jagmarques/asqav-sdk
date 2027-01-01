@@ -211,6 +211,10 @@ export function mayClaimNonce(
   return proven && results.get("key_binding") !== "FAIL";
 }
 
+/** Bound the process-global seen-nonce index against peer-driven growth */
+export const MAX_NONCE_LENGTH = 256;
+export const MAX_NONCE_INDEX_ENTRIES = 10_000;
+
 /**
  * Replay check (draft 5.7): a DIFFERENT receipt with a seen (issuer_id, nonce)
  * fails, the identical one passes; `claim: false` compares but records nothing
@@ -224,7 +228,21 @@ export function checkNonce(
   if (nonce === undefined || nonce === null || nonce === "") {
     return ["PASS", "receipt declares no nonce; nothing to flag"];
   }
-  const issuer = payload.issuer_id ?? "";
+  const issuer = Object.prototype.hasOwnProperty.call(payload, "issuer_id")
+    ? payload.issuer_id
+    : "";
+  if (
+    typeof nonce !== "string" ||
+    nonce.length > MAX_NONCE_LENGTH ||
+    typeof issuer !== "string" ||
+    issuer.length > MAX_NONCE_LENGTH
+  ) {
+    // Bound the index key: untrusted nonce/issuer text must not be stored raw
+    return [
+      "FAIL",
+      `nonce or issuer_id is not a string or exceeds ${MAX_NONCE_LENGTH} chars; refused rather than indexed`,
+    ];
+  }
   if (seenNonces === undefined) {
     return [
       "PASS",
@@ -238,8 +256,9 @@ export function checkNonce(
     const stable = JSON.stringify(payload, Object.keys(payload).sort());
     identity = sha256Hex(new TextEncoder().encode(stable));
   }
-  const pair = `${String(issuer)}\u0000${String(nonce)}`;
-  const entry = `${pair}\u0000${identity}`;
+  const pairDigest = sha256Hex(new TextEncoder().encode(JSON.stringify([issuer, nonce])));
+  const pair = `p:${pairDigest}`;
+  const entry = `e:${pairDigest}:${identity}`;
   if (seenNonces.has(entry)) {
     return ["PASS", "identical receipt re-verified; not a duplicate emission"];
   }
@@ -254,6 +273,24 @@ export function checkNonce(
       "PASS",
       "no duplicate observed; nonce not recorded, because the receipt is not proven to come from its issuer",
     ];
+  }
+  while (seenNonces.size + 2 > MAX_NONCE_INDEX_ENTRIES) {
+    let evicted = false;
+    for (const item of seenNonces) {
+      if (item.startsWith("e:")) {
+        // Evict the complete (pair, entry) record together (FIFO in JS Set).
+        const digest = item.split(":", 2)[1];
+        seenNonces.delete(item);
+        seenNonces.delete(`p:${digest}`);
+        evicted = true;
+        break;
+      }
+    }
+    if (!evicted) {
+      const first = seenNonces.values().next();
+      if (first.done) break;
+      seenNonces.delete(first.value);
+    }
   }
   seenNonces.add(pair);
   seenNonces.add(entry);

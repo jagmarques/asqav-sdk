@@ -13,6 +13,7 @@ import {
   type ExtraAxis,
   type KeyProvider,
   type SignatureMaterial,
+  type VerificationContext,
 } from "../adapter.js";
 import { jcsRfc8785, setMember } from "../canonical.js";
 import { isValidCalendarDate } from "../vrShim.js";
@@ -157,6 +158,11 @@ export class W3cVcAdapter extends FormatAdapter {
     return resolveEd25519Key(typeof vm === "string" ? vm : "", keyProvider);
   }
 
+  signedParts(doc: Record<string, unknown>): unknown[] {
+    // Signature covers proofOptions and unsecured (with proof.@context replacing doc.@context).
+    return [proofOptions(doc), unsecured(doc)];
+  }
+
   signingInput(doc: Record<string, unknown>): Uint8Array {
     // hashData = SHA-256(JCS(proofOptions)) || SHA-256(JCS(unsecured)) (TR
     // vc-di-eddsa)
@@ -228,12 +234,32 @@ export class W3cVcAdapter extends FormatAdapter {
     return ["PASS", "required VC 2.0 fields present; DataIntegrityProof eddsa-jcs-2022"];
   }
 
+  extraAxesWithContext(
+    doc: Record<string, unknown>,
+    keyProvider: KeyProvider,
+    context: VerificationContext,
+  ): ExtraAxis[] {
+    return this.extraAxes(doc, keyProvider, context);
+  }
+
   /**
    * validFrom/validUntil bound validity; the expiry axis never folds the
    * verdict (426)
    */
-  extraAxes(doc: Record<string, unknown>, _keyProvider: KeyProvider): ExtraAxis[] {
-    const now = Date.now();
+  extraAxes(
+    doc: Record<string, unknown>,
+    _keyProvider: KeyProvider,
+    context: VerificationContext = {},
+  ): ExtraAxis[] {
+    const evalTime = context.evaluationTime;
+    const now =
+      evalTime instanceof Date && Number.isFinite(evalTime.getTime())
+        ? evalTime.getTime()
+        : typeof evalTime === "number" && Number.isFinite(evalTime)
+          ? evalTime
+          : typeof evalTime === "string" && !Number.isNaN(Date.parse(evalTime))
+            ? Date.parse(evalTime)
+            : Date.now();
     const validFrom = doc.validFrom;
     if (validFrom !== undefined) {
       const parsed = parseDatetime(validFrom);

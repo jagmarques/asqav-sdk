@@ -152,6 +152,11 @@ export abstract class FormatAdapter {
     return [doc];
   }
 
+  /** Context values whose numbers enter a digest or signature for `doc`. */
+  committedContextParts(_doc: Record<string, unknown>, _context: VerificationContext): unknown[] {
+    return [];
+  }
+
   /** Refusal note or null; default no-op, the core reports a note early. */
   profilePrecheck(
     _doc: Record<string, unknown>,

@@ -61,24 +61,22 @@ function parseStamp(raw: unknown): Date | null {
   return ms === null ? null : new Date(ms);
 }
 
-/** True when the signing key travels in the receipt, not the key provider */
-function usesInbandKey(receipt: Record<string, unknown>): boolean {
-  const inlineKey = receipt.signerPublicKey;
-  if (typeof inlineKey === "object" && inlineKey !== null && !Array.isArray(inlineKey)) {
-    return true;
+/** True when the selected adapter took its signing key from the receipt */
+function usesInbandKey(fmt: string, receipt: Record<string, unknown>): boolean {
+  if (fmt === "authproof") return true;
+  if (fmt === "w3c-vc" || fmt === "agentreceipts") {
+    const proof = receipt.proof;
+    const method =
+      typeof proof === "object" && proof !== null && !Array.isArray(proof)
+        ? (proof as Record<string, unknown>).verificationMethod
+        : undefined;
+    return typeof method === "string" && method.split("#", 1)[0].startsWith("did:key:");
   }
-  const proof = receipt.proof;
-  const method =
-    typeof proof === "object" && proof !== null && !Array.isArray(proof)
-      ? (proof as Record<string, unknown>).verificationMethod
-      : undefined;
-  if (typeof method === "string" && method.startsWith("did:key:")) return true;
-  const issuer = receipt.issuer;
-  return typeof issuer === "string" && issuer.startsWith("did:key:");
+  return false;
 }
 
-function challengeMatches(answered: unknown, challenge: string): boolean {
-  if (typeof answered !== "string") return false;
+function challengeMatches(answered: unknown, challenge: unknown): boolean {
+  if (typeof answered !== "string" || typeof challenge !== "string") return false;
   const a = Buffer.from(answered, "utf-8");
   const b = Buffer.from(challenge, "utf-8");
   return a.length === b.length && timingSafeEqual(a, b);
@@ -99,7 +97,8 @@ export function checkPeerReceipt(
   options: CheckPeerReceiptOptions = {},
 ): AcceptorDecision {
   const { keyProvider = null, predecessor = null, challenge = null, now } = options;
-  const result = verify(receipt, ADAPTERS, keyProvider, predecessor);
+  const context = now !== undefined ? Object.freeze({ evaluationTime: now.toISOString() }) : {};
+  const result = verify(receipt, ADAPTERS, keyProvider, predecessor, context);
 
   if (!ADMISSIBLE.has(result.verdict)) {
     const edge = result.firstFailingEdge;
@@ -113,7 +112,7 @@ export function checkPeerReceipt(
     };
   }
 
-  if (usesInbandKey(receipt)) {
+  if (usesInbandKey(result.fmt, receipt)) {
     return {
       accepted: false,
       reason: "peer receipt carries its own signing key, not one the acceptor trusts",

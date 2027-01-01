@@ -257,7 +257,7 @@ const TOO_DEEP_NOTE = `receipt nesting exceeds the supported depth (> ${MAX_NEST
 const LONE_SURROGATE_NOTE = "receipt has a lone surrogate, so it has no canonical bytes";
 const NON_FINITE_NOTE = "receipt has a NaN or infinite number, so it has no canonical bytes";
 const UNSAFE_INTEGER_NOTE =
-  "an integer outside +/-2**53 has no exact double; raw-text ingest refuses it";
+  "an integer outside +/-2**53 is excluded from the canonical integer range; raw-text ingest refuses it";
 
 /** Same refusal strict raw-text ingest gives, for an already parsed object */
 function holdsUnsafeInteger(value: unknown): boolean {
@@ -285,12 +285,16 @@ function signedInputHoldsUnsafeInteger(
   predecessor: Record<string, unknown> | null,
   adapters: FormatAdapter[],
   keyProvider: KeyProvider,
+  context: VerificationContext,
 ): boolean {
   if (ad.signedParts(doc).some(holdsUnsafeInteger)) return true;
-  if (predecessor !== null) {
-    const predAd = detect(predecessor, adapters) ?? ad;
-    if (predAd.signedParts(predecessor, true).some(holdsUnsafeInteger)) return true;
+  if (predecessor !== null && !ad.chainStep(doc).isGenesis) {
+    const predAd = detect(predecessor, adapters);
+    if (predAd !== null && predAd.name === ad.name) {
+      if (predAd.signedParts(predecessor, true).some(holdsUnsafeInteger)) return true;
+    }
   }
+  if (ad.committedContextParts(doc, context).some(holdsUnsafeInteger)) return true;
   return holdsUnsafeInteger(keyProvider);
 }
 
@@ -347,7 +351,7 @@ export function verify(
     earlyNote = LONE_SURROGATE_NOTE;
   } else if (hasNonFinite(doc) || hasNonFinite(predecessor)) {
     earlyNote = NON_FINITE_NOTE;
-  } else if (signedInputHoldsUnsafeInteger(ad, doc, predecessor, adapters, keyProvider)) {
+  } else if (signedInputHoldsUnsafeInteger(ad, doc, predecessor, adapters, keyProvider, resolved)) {
     earlyNote = UNSAFE_INTEGER_NOTE;
   } else {
     const predAd = predecessor === null ? null : detect(predecessor, adapters);

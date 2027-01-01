@@ -458,16 +458,22 @@ describe("Asqav profile safe-integer precheck (current v=1 refuses before crypto
   it("genesis skips predecessor numbers", () => {
     const doc = load("asqav-01-genesis-permit");
     const pred = load("asqav-03-chain-link", "predecessor.json");
-    (pred.payload as Record<string, unknown>).score = 2 ** 53;
+    (pred.payload as Record<string, unknown>).score = 2 ** 53 + 2;
     const res = verify(doc, ADAPTERS, null, pred);
-    expect(notes(res).some((n) => n.includes("profile range"))).toBe(false);
+    expect(notes(res).some((n) => n.includes("profile range") || n.includes("canonical integer range"))).toBe(false);
+
+    const linked = load("asqav-03-chain-link");
+    const linkedRes = verify(linked, ADAPTERS, null, pred);
+    expect(linkedRes.verdict).toBe("unverified");
+    expect(linkedRes.axes[0].note).toContain("canonical integer range");
   });
 
   it("a foreign predecessor keeps the chain result", () => {
     const doc = load("asqav-03-chain-link");
     const pred = loadJson(join(CORPUS_ROOT, "aerf-01-genesis", "receipt.json"));
+    pred.extra = 2 ** 53 + 2;
     const res = verify(doc, ADAPTERS, null, pred);
-    expect(notes(res).some((n) => n.includes("profile range"))).toBe(false);
+    expect(notes(res).some((n) => n.includes("profile range") || n.includes("canonical integer range"))).toBe(false);
     expect(res.axes.find((a) => a.axis === "chain")!.result).toBe("FAIL");
     expect(res.failureClass).toBe("invalid");
   });
@@ -541,7 +547,7 @@ describe("profile selection reads own members only (no prototype activation)", (
 
   it("a dual-detect predecessor follows the registry, foreign first", () => {
     const doc = load("asqav-03-chain-link");
-    for (const value of [1, 2 ** 53]) {
+    for (const value of [1, 2 ** 53, 2 ** 53 + 2]) {
       const pred = {
         type: "notarised_evidence",
         evidence_hash_sha512: "0".repeat(128),
@@ -551,7 +557,7 @@ describe("profile selection reads own members only (no prototype activation)", (
       };
       expect(new AsqavNativeAdapter().detect(pred)).toBe(true);
       const res = verify(doc, [new AerfAdapter(), new AsqavNativeAdapter()], null, pred);
-      expect(notes(res).some((n) => n.includes("profile range"))).toBe(false);
+      expect(notes(res).some((n) => n.includes("profile range") || n.includes("canonical integer range"))).toBe(false);
       expect(res.axes.find((a) => a.axis === "chain")!.note).toBe(
         "predecessor is a different receipt format",
       );

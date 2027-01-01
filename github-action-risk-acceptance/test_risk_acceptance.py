@@ -245,9 +245,28 @@ def test_parse_expires_rejects_over_max_window():
         mod.parse_expires("10000d")
 
 
+def test_parse_expires_iso_datetime_enforces_max_window():
+    from datetime import timedelta
+
+    now = datetime(2026, 6, 1, 0, 0, 0, tzinfo=timezone.utc)
+    at_limit = (now + timedelta(seconds=mod.MAX_VALID_SECONDS)).isoformat()
+    over_limit = (now + timedelta(seconds=mod.MAX_VALID_SECONDS + 1)).isoformat()
+    assert mod.parse_expires(at_limit, now=now) == mod.MAX_VALID_SECONDS
+    with pytest.raises(ValueError):
+        mod.parse_expires(over_limit, now=now)
+
+
 def test_audit_rejects_verified_true_with_nonpass_label():
     rec = _ok_receipt("sig_a")
     rec["validation_label"] = "signature_invalid"
+    failures, _ = mod.evaluate_audit({"sig_a": rec})
+    assert len(failures) == 1
+    assert "failed verification" in failures[0]
+
+
+def test_audit_rejects_truthy_non_boolean_verified_with_pass_label():
+    rec = _ok_receipt("sig_a")
+    rec["verified"] = 1
     failures, _ = mod.evaluate_audit({"sig_a": rec})
     assert len(failures) == 1
     assert "failed verification" in failures[0]

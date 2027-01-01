@@ -549,11 +549,33 @@ describe("asqav CLI (TypeScript)", () => {
         steps: [{ signature_id: "sig_1" /* no signed_envelope */ }],
       }),
     );
-    try {
-      await runCli(["replay-verify", "agt_x", "sess_x"]);
-    } catch {
-      // exit
-    }
+    await expect(runCli(["replay-verify", "agt_x", "sess_x"])).rejects.toThrow("__EXIT__1");
+    expect(output()).toContain("compliance_chain_valid: false");
+    expect(output()).toContain("strict: false");
+    expect(output()).toContain("steps: 1 (synthetic: 1)");
     expect(exitSpy).toHaveBeenCalledWith(1);
+  });
+
+  it("replay-verify passes a valid signed step control", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      jsonResponse({
+        steps: [
+          {
+            signature_id: "sig_1",
+            signed_envelope: {
+              payload: {
+                action_id: "a1",
+                previousReceiptHash: "0".repeat(64),
+              },
+              signature: { alg: "Ed25519", kid: "k", sig: "AAAA" },
+            },
+          },
+        ],
+      }),
+    );
+    await runCli(["replay-verify", "agt_x", "sess_x"]);
+    expect(output()).toContain("compliance_chain_valid: true");
+    expect(output()).toContain("steps: 1 (synthetic: 0)");
+    expect(exitSpy).not.toHaveBeenCalled();
   });
 });

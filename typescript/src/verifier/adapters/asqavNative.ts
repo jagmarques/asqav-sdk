@@ -298,6 +298,18 @@ export class AsqavNativeAdapter extends FormatAdapter {
     return anchored ? [payloadOf(doc), env.signature] : [payloadOf(doc)];
   }
 
+  // When a counterparty binding commits to an originating envelope's hash, its
+  // payload and signature enter the digest even outside v1 profile prechecks.
+  committedContextParts(doc: Record<string, unknown>, context: VerificationContext): unknown[] {
+    if (isHashMode(doc)) return [];
+    const origin = context.originatingEnvelope;
+    if (!counterpartyCommitmentReached(payloadOf(doc), origin) || !isRecord(origin)) return [];
+    const parts: unknown[] = [];
+    if ("payload" in origin) parts.push(origin.payload);
+    if ("signature" in origin) parts.push(origin.signature);
+    return parts;
+  }
+
   signingInput(doc: Record<string, unknown>): Uint8Array {
     if (isHashMode(doc)) {
       return this.hashModeSigningInput(doc);

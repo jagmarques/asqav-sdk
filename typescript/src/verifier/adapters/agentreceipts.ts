@@ -88,6 +88,11 @@ export class AgentReceiptsAdapter extends FormatAdapter {
     return Object.keys(asRecord(doc.proof)).filter((k) => !checked.includes(k)).map((k) => `proof.${k}`);
   }
 
+  signedParts(doc: Record<string, unknown>): unknown[] {
+    // Both signingInput and chainStep exclude proof.
+    return [signable(doc)];
+  }
+
   signingInput(doc: Record<string, unknown>): Uint8Array {
     // Strict-JCS bytes of the receipt minus proof, signed directly (no
     // pre-hash)

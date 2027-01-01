@@ -3055,7 +3055,7 @@ def check_nonce(payload: dict, seen_nonces: set | None = None, *, claim: bool = 
     ):
         # Bound the index key: untrusted nonce/issuer text must not be stored raw
         return "FAIL", (
-            f"nonce or issuer_id exceeds {MAX_NONCE_LENGTH} chars; "
+            f"nonce or issuer_id is not a string or exceeds {MAX_NONCE_LENGTH} chars; "
             "refused rather than indexed"
         )
     if seen_nonces is None:
@@ -3071,8 +3071,11 @@ def check_nonce(payload: dict, seen_nonces: set | None = None, *, claim: bool = 
         identity = hashlib.sha256(
             json.dumps(payload, sort_keys=True, default=str).encode("utf-8")
         ).hexdigest()
-    pair = f"{issuer}\x00{nonce}"
-    entry = f"{pair}\x00{identity}"
+    pair_digest = hashlib.sha256(
+        json.dumps([issuer, nonce], separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
+    pair = f"p:{pair_digest}"
+    entry = f"e:{pair_digest}:{identity}"
     if entry in seen_nonces:
         return "PASS", "identical receipt re-verified; not a duplicate emission"
     if pair in seen_nonces:
@@ -3086,7 +3089,14 @@ def check_nonce(payload: dict, seen_nonces: set | None = None, *, claim: bool = 
             "not proven to come from its issuer"
         )
     while len(seen_nonces) + 2 > MAX_NONCE_INDEX_ENTRIES:
-        seen_nonces.pop()  # arbitrary eviction keeps the index bounded
+        victim = next((item for item in seen_nonces if item.startswith("e:")), None)
+        if victim is not None:
+            # Evict the complete (pair, entry) record together so retained pairs
+            # keep both identical re-verification and duplicate detection.
+            seen_nonces.discard(victim)
+            seen_nonces.discard(f"p:{victim.split(':', 2)[1]}")
+        else:
+            seen_nonces.pop()
     seen_nonces.update((pair, entry))
     return "PASS", "nonce recorded in the seen-nonce index; no duplicate observed"
 
