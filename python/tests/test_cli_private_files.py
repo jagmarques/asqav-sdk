@@ -26,6 +26,23 @@ def test_keys_generate_writes_an_owner_only_file(tmp_path: Path) -> None:
     assert stat.S_IMODE(target.stat().st_mode) == 0o600
 
 
+@posix_only
+def test_keys_generate_keeps_no_file_whose_mode_cannot_be_set(
+    monkeypatch, tmp_path: Path
+) -> None:
+    def refuse(_fd: int, _mode: int) -> None:
+        raise PermissionError("operation not permitted")
+
+    target = tmp_path / "key.pem"
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fchmod", refuse)
+        result = CliRunner().invoke(app, ["keys", "generate", "--out", str(target)])
+    assert result.exit_code == 1
+    assert "Error writing key file" in result.output
+    assert "Private key written" not in result.output
+    assert not target.exists()
+
+
 def test_keys_generate_never_overwrites_a_file(tmp_path: Path) -> None:
     target = tmp_path / "key.pem"
     target.write_bytes(b"the key in use")

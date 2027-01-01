@@ -9,6 +9,7 @@ from dataclasses import fields, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from typing import Any
+from unittest.mock import MagicMock
 
 from asqav.async_client import AsyncAgent
 from asqav.client import Agent, _transport
@@ -18,6 +19,10 @@ from tests.test_client_hash_mode import _make_agent
 #: One id that would add a route and a query, and the segment it must become
 BAD_ID = "../x?y=1"
 ENCODED_ID = "..%2Fx%3Fy%3D1"
+
+HTTPS_BASE = "https://api.example.test/api/v1"
+HTTP_BASE = "http://api.example.test/api/v1"
+LOOPBACK_BASE = "http://127.0.0.1:8000/api/v1"
 
 
 class Resp:
@@ -64,12 +69,25 @@ def caught(call: Callable[[], Any]) -> Exception | None:
 
 def isolate_transport(monkeypatch) -> None:
     """Let a test run init(): settings return, the saved client stays open."""
-    for name in ("_api_base", "_explicit_api_base", "_mode", "_org_salt", "_timeout"):
+    for name in ("_api_base", "_mode", "_org_salt", "_timeout"):
         monkeypatch.setattr(_transport, name, getattr(_transport, name))
-    monkeypatch.setattr(_transport, "_client", None)
-    monkeypatch.setattr(_transport, "_api_key", None)
+    for name in ("_client", "_api_key", "_explicit_api_base"):
+        monkeypatch.setattr(_transport, name, None)
     monkeypatch.delenv("ASQAV_API_URL", raising=False)
     monkeypatch.delenv("ASQAV_API_BASE", raising=False)
+
+
+def record_clients(monkeypatch) -> list[MagicMock]:
+    """Let init() build mock httpx clients and return them in build order."""
+    made: list[MagicMock] = []
+
+    def build(**_options: object) -> MagicMock:
+        made.append(MagicMock())
+        return made[-1]
+
+    monkeypatch.setattr(_transport, "_HTTPX_AVAILABLE", True)
+    monkeypatch.setattr(_transport.httpx, "Client", build)
+    return made
 
 
 def patch_opener(monkeypatch, answer: Callable[[urllib.request.Request], Resp]) -> list[str]:

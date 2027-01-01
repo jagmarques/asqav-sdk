@@ -1,4 +1,4 @@
-"""A CLI command sends its credential only over https and to one route."""
+"""A CLI call sends its key over https, or http to loopback, to one route."""
 
 from __future__ import annotations
 
@@ -13,14 +13,14 @@ from asqav.client import _transport
 from tests._security_helpers import (
     BAD_ID,
     ENCODED_ID,
+    HTTP_BASE,
+    HTTPS_BASE,
     Resp,
     isolate_transport,
     patch_opener,
     redirecting_server,
 )
 
-HTTPS_BASE = "https://api.example.test/api/v1"
-HTTP_BASE = "http://api.example.test/api/v1"
 OUT = "{out}"
 
 #: One command for each place where the CLI builds its own request
@@ -71,6 +71,16 @@ def test_plain_http_is_refused_before_anything_is_sent(
     assert "https is required" in result.output
 
 
+def test_isolation_drops_the_base_of_an_earlier_init(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(_transport, "_explicit_api_base", "https://earlier.example.test/api/v1")
+    isolate_transport(monkeypatch)
+    opened = patch_opener(monkeypatch, lambda request: Resp())
+    _run(["sessions", "end", "sess_1"], tmp_path, HTTP_BASE)
+    assert opened == []
+    _run(["sessions", "end", "sess_1"], tmp_path, HTTPS_BASE)
+    assert opened == [f"{HTTPS_BASE}/sessions/sess_1"]
+
+
 def test_doctor_sends_the_key_only_to_the_base_it_names(monkeypatch, tmp_path: Path) -> None:
     earlier = "https://earlier.example.test/api/v1"
     monkeypatch.setattr(_transport, "_explicit_api_base", earlier)
@@ -90,6 +100,7 @@ def test_doctor_probes_the_configured_base_and_ends_its_list(
     opened = patch_opener(monkeypatch, lambda request: Resp())
     result = _run(["doctor"], tmp_path, HTTP_BASE)
     assert opened == []
+    assert result.exit_code == 1
     assert "API edge probe refused" in result.output
     assert "SDK version" in result.output
     assert "All checks passed" not in result.output

@@ -3,19 +3,22 @@
 from __future__ import annotations
 
 import re
-import shlex
-from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 import yaml
 
+from tests.test_publish_environments import PUBLISH_WORKFLOW
 from tests.test_publish_runner_isolation import WORKFLOWS, _triggers, _workflow_files
 
 HOSTED_LABELS = frozenset({"ubuntu-latest"})
 PR_TRIGGERS = frozenset({"pull_request", "pull_request_target"})
-NPM_COMMANDS = frozenset({"npm ci", "npm run build", "npm publish --access public"})
-PINNED_NPM = re.compile(r"npm install -g npm@\d+\.\d+\.\d+")
+NAMES_NPM = re.compile("np[mx]")
+PINNED_NPM = re.compile("npm install -g npm@[0-9]+[.][0-9]+[.][0-9]+")
+NPM_LINES = frozenset({"npm ci", "npm run build", "npm publish --access public"})
+RUN_STEP_KEYS = frozenset({"name", "run", "working-directory", "env"})
+PIN = "npm install -g npm@11.5.1"
+PUBLISH = "npm publish --access public"
 
 
 def _is_hosted(runs_on: object) -> bool:
@@ -67,40 +70,48 @@ def test_a_hosted_label_is_accepted(runs_on: str) -> None:
     assert _runner_problems(f"on: pull_request\njobs:\n  a:\n    runs-on: {runs_on}\n") == []
 
 
-def _commands(script: str) -> Iterator[str]:
-    """The commands of a run step, without comments and quotes."""
-    for line in script.replace("\\\n", " ").splitlines():
-        lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
-        lexer.whitespace_split = True
-        words: list[str] = []
-        for word in [*lexer, ";"]:
-            if not set(word) <= set("();<>|&"):
-                words.append(word)
-            elif words:
-                yield " ".join(words)
-                words = []
+def _npm_job_problems(job: dict) -> list[str]:
+    """Whole lines are compared, so no shell syntax has to be understood."""
+    steps = [step for step in job["steps"] if "run" in step]
+    lines = [line.strip() for step in steps for line in step["run"].splitlines()]
+    lines = [line for line in lines if line and not line.startswith("#")]
+    pins = [line for line in lines if PINNED_NPM.fullmatch(line)]
+    problems = [line for line in lines if line not in pins and line not in NPM_LINES]
+    problems += [key for step in steps for key in step if key not in RUN_STEP_KEYS]
+    if len(pins) != 1 or lines[0] != pins[0]:
+        problems.append("the first line is not the only exact npm install")
+    return problems
 
 
 def _npm_problems(text: str) -> list[str]:
-    """Each npm or npx call of a publish workflow that is not a known one."""
-    steps = [step for job in yaml.safe_load(text)["jobs"].values() for step in job["steps"]]
-    calls = [
-        command
-        for step in steps
-        for command in _commands(step.get("run", ""))
-        if re.search(r"\bnp[mx]\b", command)
-    ]
-    pinned = [command for command in calls if PINNED_NPM.fullmatch(command)]
-    problems = [] if pinned else ["no exact npm version is installed"]
-    return problems + [c for c in calls if c not in NPM_COMMANDS and c not in pinned]
+    """What is wrong in the jobs of a publish workflow that name npm or npx."""
+    jobs = [job for job in yaml.safe_load(text)["jobs"].values() if _names_npm(job)]
+    if not jobs:
+        return ["no job names npm"]
+    return [problem for job in jobs for problem in _npm_job_problems(job)]
 
 
-def _publish_workflow(script: str) -> str:
-    return yaml.safe_dump({"jobs": {"publish": {"steps": [{"uses": "a/b@c"}, {"run": script}]}}})
+def _names_npm(job: dict) -> bool:
+    return NAMES_NPM.search(yaml.safe_dump(job)) is not None
+
+
+def _publish_workflow(*scripts: str, **step: object) -> str:
+    """One job for each script, its run step carries the given extra keys."""
+    jobs = {
+        f"publish-{number}": {"steps": [{"uses": "a/b@c"}, {"run": script, **step}]}
+        for number, script in enumerate(scripts)
+    }
+    return yaml.safe_dump({"jobs": jobs})
 
 
 def test_the_publish_workflow_installs_one_exact_npm() -> None:
-    assert _npm_problems((WORKFLOWS / "publish.yml").read_text()) == []
+    assert _npm_problems(PUBLISH_WORKFLOW.read_text()) == []
+
+
+def test_a_pin_before_the_known_lines_is_accepted() -> None:
+    script = f"# installs the publisher\n{PIN}\n\nnpm ci\nnpm run build\n{PUBLISH}\n"
+    assert _npm_problems(_publish_workflow(script, name="publish")) == []
+    assert _npm_problems(_publish_workflow(script, "python -m build")) == []
 
 
 @pytest.mark.parametrize(
@@ -116,10 +127,42 @@ def test_the_publish_workflow_installs_one_exact_npm() -> None:
     ],
 )
 def test_a_loose_npm_is_refused_beside_a_pinned_one(loose: str) -> None:
-    pinned = "npm install -g npm@11.5.1"
-    assert _npm_problems(_publish_workflow(f"{pinned} && {loose}")) == [loose]
-    assert _npm_problems(_publish_workflow(f"# {pinned}\n{loose}")) == [
-        "no exact npm version is installed",
+    for line in (loose, f"{PIN} && {loose}", f"echo build#1 && {loose}", f"npm ci  # {loose}"):
+        assert _npm_problems(_publish_workflow(f"{PIN}\n{line}")) == [line]
+    assert _npm_problems(_publish_workflow(f"# {PIN}\n{loose}")) == [
         loose,
+        "the first line is not the only exact npm install",
     ]
-    assert _npm_problems(_publish_workflow(f"{pinned}\nnpm ci  # {loose}")) == []
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        f"printf '%s' ';' '{PIN}'",
+        f"printf '%s' '|' '{PIN}'",
+        f"printf '%s' '&' '{PIN}'",
+        f"cat <<END\n{PIN}\nEND",
+        f"if false; then\n{PIN}\nfi",
+        f"{PUBLISH}\n{PIN}",
+        f"{PIN}\nnpm install -g npm@11.5.2",
+        f"{PIN}\n{PIN}",
+        PUBLISH,
+    ],
+    ids=[
+        "quoted semicolon", "quoted pipe", "quoted ampersand", "here document", "dead branch",
+        "pin after publish", "two versions", "same pin twice", "no pin",
+    ],
+)
+def test_a_pin_that_does_not_run_first_and_alone_is_refused(script: str) -> None:
+    missing = "the first line is not the only exact npm install"
+    assert missing in _npm_problems(_publish_workflow(script))
+
+
+def test_a_pin_of_another_job_or_of_a_skipped_step_does_not_count() -> None:
+    assert _npm_problems(_publish_workflow(f"{PIN}\nnpm ci", PUBLISH)) != []
+    for key, value in {"if": "false", "continue-on-error": True, "shell": "cat {0}"}.items():
+        assert _npm_problems(_publish_workflow(f"{PIN}\n{PUBLISH}", **{key: value})) == [key]
+
+
+def test_a_workflow_without_an_npm_job_is_refused() -> None:
+    assert _npm_problems(_publish_workflow("python -m build")) == ["no job names npm"]

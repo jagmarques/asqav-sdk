@@ -1,28 +1,41 @@
-"""Both clients keep the API key on https and away from a redirect target."""
+"""Clients send the key over https, or http to loopback, to one origin."""
 
 from __future__ import annotations
 
 import asyncio
 import urllib.error
 import urllib.request
-from unittest.mock import MagicMock
+from collections.abc import Callable
+from typing import Any
 
 import httpx
 import pytest
 
 from asqav import async_client
-from asqav.client import APIError, AsqavConnectionError, _transport, export_audit_csv
+from asqav.client import (
+    APIError,
+    AsqavConnectionError,
+    AsqavResponseError,
+    _transport,
+    export_audit_csv,
+)
 from tests._security_helpers import (
+    HTTP_BASE,
+    HTTPS_BASE,
+    LOOPBACK_BASE,
     Resp,
     caught,
     isolate_transport,
     patch_opener,
+    record_clients,
     redirecting_server,
 )
 
-HTTPS_BASE = "https://api.example.test/api/v1"
-HTTP_BASE = "http://api.example.test/api/v1"
-LOOPBACK_BASE = "http://127.0.0.1:8000/api/v1"
+OK_BODY = b'{"ok": true}'
+CALLS: dict[str, Callable[[], Any]] = {
+    "sync": lambda: _transport._get("/agents"),
+    "async": lambda: asyncio.run(async_client._async_get("/agents")),
+}
 
 
 @pytest.fixture(autouse=True)
@@ -39,44 +52,74 @@ def test_urllib_transport_refuses_http_before_sending_the_key(monkeypatch) -> No
     assert opened == []
 
 
-def _answering(seen: list[str]) -> httpx.MockTransport:
-    def answer(request: httpx.Request) -> httpx.Response:
-        seen.append(str(request.url))
-        return httpx.Response(200, json={"ok": True})
+class Wire:
+    """The httpx clients the SDK builds and the requests they send."""
 
-    return httpx.MockTransport(answer)
+    def __init__(self) -> None:
+        self.built: list[str] = []
+        self.sent: list[tuple[str, str | None]] = []
+        self.body = OK_BODY
+
+    def answer(self, request: httpx.Request) -> httpx.Response:
+        self.sent.append((str(request.url), request.headers.get("X-API-Key")))
+        return httpx.Response(200, content=self.body)
+
+    def patch(self, monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
+        real = getattr(httpx, kind)
+
+        def build(**options: Any) -> Any:
+            self.built.append(kind)
+            return real(transport=httpx.MockTransport(self.answer), **options)
+
+        monkeypatch.setattr(httpx, kind, build)
 
 
-@pytest.mark.parametrize(("base", "sent"), [(HTTP_BASE, 0), (LOOPBACK_BASE, 1)])
-def test_httpx_transport_sends_the_key_over_http_only_to_loopback(
-    monkeypatch, base: str, sent: int
+@pytest.fixture
+def wire(monkeypatch: pytest.MonkeyPatch) -> Wire:
+    wire = Wire()
+    wire.patch(monkeypatch, "Client")
+    wire.patch(monkeypatch, "AsyncClient")
+    monkeypatch.setattr(_transport, "_HTTPX_AVAILABLE", True)
+    _transport.init(api_key="sk_test", base_url=LOOPBACK_BASE)
+    assert wire.built == ["Client"]
+    wire.built.clear()
+    return wire
+
+
+@pytest.mark.parametrize("call", CALLS.values(), ids=CALLS)
+def test_an_httpx_client_sends_the_key_over_http_to_loopback(
+    wire: Wire, call: Callable[[], Any]
 ) -> None:
-    seen: list[str] = []
-    client = httpx.Client(transport=_answering(seen), base_url=base)
-    monkeypatch.setattr(_transport, "_client", client)
-    monkeypatch.setattr(_transport, "_api_base", base)
-    error = caught(lambda: _transport._get("/agents"))
-    assert len(seen) == sent
-    assert isinstance(error, ValueError) is (sent == 0)
+    assert call() == {"ok": True}
+    assert wire.sent == [(f"{LOOPBACK_BASE}/agents", "sk_test")]
 
 
-@pytest.mark.parametrize(("base", "sent"), [(HTTP_BASE, 0), (LOOPBACK_BASE, 1)])
-def test_async_client_sends_the_key_over_http_only_to_loopback(
-    monkeypatch, base: str, sent: int
+@pytest.mark.parametrize("call", CALLS.values(), ids=CALLS)
+def test_an_httpx_client_sends_nothing_over_http_to_another_host(
+    monkeypatch, wire: Wire, call: Callable[[], Any]
 ) -> None:
-    seen: list[str] = []
-    built: list[str] = []
-    real = httpx.AsyncClient
+    monkeypatch.setattr(_transport, "_api_base", HTTP_BASE)
+    error = caught(call)
+    assert isinstance(error, ValueError) and "https" in str(error)
+    assert (wire.built, wire.sent) == ([], [])
 
-    def build(**options: object) -> httpx.AsyncClient:
-        built.append(str(options["base_url"]))
-        return real(transport=_answering(seen), **options)
 
-    monkeypatch.setattr(async_client.httpx, "AsyncClient", build)
-    monkeypatch.setattr(_transport, "_api_base", base)
-    error = caught(lambda: asyncio.run(async_client._async_get("/agents")))
-    assert (len(built), len(seen)) == (sent, sent)
-    assert isinstance(error, ValueError) is (sent == 0)
+@pytest.mark.parametrize("call", CALLS.values(), ids=CALLS)
+def test_NEGCTL_an_answer_that_is_no_json_is_an_error(
+    wire: Wire, call: Callable[[], Any]
+) -> None:
+    wire.body = b"<html>"
+    assert isinstance(caught(call), AsqavResponseError)
+    assert len(wire.sent) == 1
+
+
+def test_urllib_transport_takes_an_answer_only_from_its_own_origin(monkeypatch) -> None:
+    monkeypatch.setattr(_transport, "_api_base", HTTPS_BASE)
+    patch_opener(monkeypatch, lambda request: Resp(OK_BODY, request.full_url))
+    assert _transport._urllib_request("GET", "/agents") == {"ok": True}
+    patch_opener(monkeypatch, lambda request: Resp(OK_BODY, "https://other.example/agents"))
+    error = caught(lambda: _transport._urllib_request("GET", "/agents"))
+    assert isinstance(error, AsqavConnectionError) and "refusing redirect" in str(error)
 
 
 def test_urllib_transport_never_replays_the_key_to_a_redirect_target(monkeypatch) -> None:
@@ -93,14 +136,7 @@ def test_urllib_transport_never_replays_the_key_to_a_redirect_target(monkeypatch
     ids=["http-base", "bad-timeout"],
 )
 def test_a_refused_init_keeps_the_settings_in_use(monkeypatch, bad, error_type) -> None:
-    made: list[MagicMock] = []
-
-    def factory(**_options: object) -> MagicMock:
-        made.append(MagicMock())
-        return made[-1]
-
-    monkeypatch.setattr(_transport, "_HTTPX_AVAILABLE", True)
-    monkeypatch.setattr(_transport.httpx, "Client", factory)
+    made = record_clients(monkeypatch)
     _transport.init(api_key="sk_good", base_url=HTTPS_BASE)
     error = caught(lambda: _transport.init(api_key="sk_other", **bad))
     assert isinstance(error, error_type)

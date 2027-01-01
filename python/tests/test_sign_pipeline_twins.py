@@ -43,17 +43,20 @@ def _empty_registries(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 
 class Door:
-    """One way to sign, and the action bodies it sent."""
+    """One way to sign, the requests it sent and the action bodies in them."""
 
     def __init__(self, name: str, monkeypatch: pytest.MonkeyPatch) -> None:
         self.name = name
         self.sent: list[dict[str, Any]] = []
+        self.requests: list[dict[str, Any]] = []
 
         def post(path: str, body: dict[str, Any]) -> dict[str, Any]:
+            self.requests.append(body)
             self.sent += body["actions"]
             return {"signatures": [_answer(n) for n, _ in enumerate(body["actions"], 1)]}
 
         async def async_post(path: str, body: dict[str, Any]) -> dict[str, Any]:
+            self.requests.append(body)
             self.sent.append(body)
             return _answer()
 
@@ -103,7 +106,8 @@ def test_a_before_hook_redacts_what_is_sent(door: Door) -> None:
     hooks.register_before("*", lambda action, ctx: {**ctx, "prompt": "[redacted]"})
     door.sign({"prompt": "secret-token"})
     assert door.sent[0]["context"]["prompt"] == "[redacted]"
-    assert "secret-token" not in json.dumps(door.sent)
+    assert len(door.requests) == 1
+    assert "secret-token" not in json.dumps(door.requests)
 
 
 def test_a_context_schema_is_enforced_before_anything_is_sent(door: Door) -> None:
@@ -123,11 +127,24 @@ def test_the_after_hook_gets_the_complete_receipt_once(door: Door) -> None:
     assert (receipt.payload, receipt.anchors) == (_answer()["payload"], _answer()["anchors"])
 
 
+def test_each_hook_runs_once_before_and_after_the_call(door: Door) -> None:
+    calls: list[tuple[str, str]] = []
+    hooks.register_before("*", lambda action, ctx: calls.append(("before", action)) or ctx)
+    hooks.register_after("*", lambda receipt: calls.append(("after", receipt.signature_id)))
+    door.sign({"x": 1})
+    assert calls == [("before", "api:call"), ("after", "sig_1")]
+
+
+#: Each batch of two runs both before hooks, in input order
+BEFORE = [("before", "one"), ("before", "two")]
+
+
 def _batch_with_hooks(monkeypatch, answer: dict[str, Any]) -> tuple[Any, list[tuple[str, str]]]:
     """Sign actions one and two and return the error and the hook calls."""
     monkeypatch.setattr(_transport, "_post", lambda path, body: answer)
     seen: list[tuple[str, str]] = []
     for action in ("one", "two"):
+        hooks.register_before(action, lambda a, ctx: seen.append(("before", a)) or ctx)
         hooks.register_after(action, lambda r, a=action: seen.append((a, r.signature_id)))
     actions = [{"action_type": "one"}, {"action_type": "two"}]
     return caught(lambda: make_agent().sign_batch(actions)), seen
@@ -135,20 +152,20 @@ def _batch_with_hooks(monkeypatch, answer: dict[str, Any]) -> tuple[Any, list[tu
 
 def test_each_batch_hook_gets_the_receipt_of_its_own_action(monkeypatch) -> None:
     error, seen = _batch_with_hooks(monkeypatch, {"signatures": [None, _answer(2)]})
-    assert error is None and seen == [("two", "sig_2")]
+    assert error is None and seen == [*BEFORE, ("two", "sig_2")]
 
 
 @pytest.mark.parametrize("numbers", [[], [2], [1, 2, 3]], ids=["empty", "short", "long"])
 def test_a_batch_answer_of_another_length_reaches_no_hook(monkeypatch, numbers) -> None:
     error, seen = _batch_with_hooks(monkeypatch, {"signatures": [_answer(n) for n in numbers]})
-    assert isinstance(error, AsqavResponseError) and seen == []
+    assert isinstance(error, AsqavResponseError) and seen == BEFORE
 
 
 def test_a_batch_answer_without_signatures_reaches_no_hook(monkeypatch) -> None:
     error, seen = _batch_with_hooks(monkeypatch, {})
-    assert isinstance(error, AsqavResponseError) and seen == []
+    assert isinstance(error, AsqavResponseError) and seen == BEFORE
 
 
 def test_negctl_a_batch_where_every_sign_failed_is_no_error(monkeypatch) -> None:
     error, seen = _batch_with_hooks(monkeypatch, {"signatures": [None, None]})
-    assert error is None and seen == []
+    assert error is None and seen == BEFORE
