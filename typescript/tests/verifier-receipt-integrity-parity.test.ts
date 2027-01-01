@@ -230,6 +230,7 @@ describe("receipt-internal integrity parity", () => {
       { mode: "payload", counterparty_binding: binding },
     );
     const result = verifyReceiptOffline(doc, provider, null, originator);
+    expect(result.axes.find((a) => a.axis === "signature")?.result).toBe("PASS");
     return { result, axis: result.axes.find((a) => a.axis === "counterparty")! };
   }
 

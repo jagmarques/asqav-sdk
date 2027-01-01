@@ -5,6 +5,8 @@ import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NOT_PROVEN, runCli } from "../src/cli.js";
 import { _resetForTests } from "../src/index.js";
+import { jsonResponse } from "./helpers/jsonResponse.js";
+import { BAD_ID, ENCODED_ID } from "./helpers/pathIds.js";
 
 interface KeyFileFaults {
   mode?: number;
@@ -35,13 +37,6 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   };
   return { ...actual, open };
 });
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
 
 describe("asqav CLI (TypeScript)", () => {
   let exitSpy: ReturnType<typeof vi.spyOn>;
@@ -639,17 +634,15 @@ describe("asqav CLI (TypeScript)", () => {
       expect(fetchSpy.mock.calls.map((c) => c[1]?.redirect)).toEqual(["manual"]);
     });
 
-    const BAD_ID = "../x?y=1";
-    const ID = "..%2Fx%3Fy%3D1";
     it.each([
-      [["sessions", "end", BAD_ID], `/sessions/${ID}`],
-      [["replay", BAD_ID, BAD_ID], `/agents/${ID}/sessions/${ID}/replay`],
-      [["approve", BAD_ID, "ent_1"], `/sessions/${ID}/approve`],
-      [["payloads", "erase", BAD_ID, "--yes"], `/signatures/payloads/${ID}`],
-      [["org", "set-compliance-strict", BAD_ID, "--enable"], `/orgs/${ID}`],
-      [["org", "halt", BAD_ID, "--yes"], `/orgs/${ID}/emergency-halt`],
-      [["org", "resume", BAD_ID], `/orgs/${ID}/emergency-halt/deactivate`],
-      [["replay-verify", BAD_ID, BAD_ID], `/agents/${ID}/sessions/${ID}/replay`],
+      [["sessions", "end", BAD_ID], `/sessions/${ENCODED_ID}`],
+      [["replay", BAD_ID, BAD_ID], `/agents/${ENCODED_ID}/sessions/${ENCODED_ID}/replay`],
+      [["approve", BAD_ID, "ent_1"], `/sessions/${ENCODED_ID}/approve`],
+      [["payloads", "erase", BAD_ID, "--yes"], `/signatures/payloads/${ENCODED_ID}`],
+      [["org", "set-compliance-strict", BAD_ID, "--enable"], `/orgs/${ENCODED_ID}`],
+      [["org", "halt", BAD_ID, "--yes"], `/orgs/${ENCODED_ID}/emergency-halt`],
+      [["org", "resume", BAD_ID], `/orgs/${ENCODED_ID}/emergency-halt/deactivate`],
+      [["replay-verify", BAD_ID, BAD_ID], `/agents/${ENCODED_ID}/sessions/${ENCODED_ID}/replay`],
     ])("%j keeps an id in one path segment", async (argv, path) => {
       const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({}));
       await runCli(argv).catch((err: Error) => expect(err.message).toBe("__EXIT__1"));
@@ -692,6 +685,7 @@ describe("asqav CLI (TypeScript)", () => {
         Object.defineProperty(process, "platform", { value: "win32" });
         keyFile.mode = 0o100666;
         await runCli(generate());
+        expect(readFileSync(out).length).toBeGreaterThan(0);
         expect(output()).toContain(`written to ${out}.`);
         expect(output()).not.toContain("0600");
       });
@@ -704,11 +698,15 @@ describe("asqav CLI (TypeScript)", () => {
         expect(existsSync(out)).toBe(false);
       });
 
-      it("removes a partial file and reports the write and the close error", async () => {
-        keyFile.writeError = "disk full";
-        keyFile.closeError = "close failed";
+      it.each([
+        ["write", { writeError: "disk full" }, "disk full"],
+        ["close", { closeError: "close failed" }, "close failed"],
+        ["write and close", { writeError: "disk full", closeError: "close failed" }, "disk full; close failed"],
+      ])("removes the file and reports a failed %s", async (_step, faults, reported) => {
+        Object.assign(keyFile, faults);
         await refused(generate());
-        expect(output()).toContain("disk full; close failed");
+        expect(output()).toContain(reported);
+        expect(output()).not.toContain("written to");
         expect(keyFile.writes).toBe(1);
         expect(existsSync(out)).toBe(false);
       });
