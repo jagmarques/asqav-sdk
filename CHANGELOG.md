@@ -24,7 +24,15 @@ Both language halves version together; tags are independent (`py-v*`, `ts-v*`).
 - **`sign_batch` raises `AsqavResponseError` when the answer has another number of results than
   the actions sent (Python).**
 - **`LocalQueue` refuses a folder that other users can open and that it cannot restrict (Python,
-  not on Windows).**
+  not on Windows).** The `queue` and `sync` commands print the reason and exit 1.
+- **`asqav keys generate --out` never overwrites a file (both CLIs).** It writes the key only after
+  the file is owner-only, and removes the file when any step fails.
+- **Both CLIs refuse plain http, redirects and ids that add a route** for the calls they send
+  themselves: `org`, `keys`, `migrate`, `compliance download` and the `doctor` probe.
+- **`asqav doctor` probes the configured API base (Python)**, also when no key is set.
+- **The risk-acceptance action fails its audit for a receipt without a payload.** Type and
+  supersession cannot be proven for a hash-only receipt. Mint mode now signs in full-payload mode,
+  a receipt minted earlier in hash-only mode has to be minted again.
 
 ## [0.10.16] - 2026-12-31
 

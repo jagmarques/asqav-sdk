@@ -9,9 +9,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from typer.testing import CliRunner
 
 from asqav import _private_fs
 from asqav._private_fs import write_private_file
+from asqav.cli import app
 from asqav.local import LocalQueue
 
 posix_only = pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
@@ -102,3 +104,13 @@ def test_without_posix_modes_neither_file_nor_queue_checks_them(
         item_id = LocalQueue(queue_dir=str(folder)).enqueue("agt_1", "api:call", {})
     assert (tmp_path / "key.pem").read_bytes() == b"secret"
     assert (folder / f"{item_id}.json").exists()
+
+
+def test_without_posix_modes_the_cli_claims_no_mode(monkeypatch, tmp_path: Path) -> None:
+    target = tmp_path / "key.pem"
+    monkeypatch.setattr(_private_fs, "POSIX_MODES", False)
+    result = CliRunner().invoke(app, ["keys", "generate", "--out", str(target)])
+    assert result.exit_code == 0, result.output
+    assert f"Private key written to {target}." in result.output
+    assert "0600" not in result.output
+    assert target.read_bytes().startswith(b"-----BEGIN PRIVATE KEY-----")

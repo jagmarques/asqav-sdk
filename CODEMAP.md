@@ -174,6 +174,7 @@ names | tests: test files named after the module.
 - `index.ts` - asqav - AI agent governance. Thin TypeScript SDK for asqav.com; all ML-DSA | symbols: mapPolicyDecisionToDecision signatureEnvelope receiptOf anchors AsqavError AuthenticationError RateLimitError APIError AsqavConnectionError UnsignableTextError AsqavResponseError init govern request computeToolFingerprint (+14 more)
 - `jcs.ts` - JCS bytes the cloud signs and the chain hashes over; canonicalize.ts | symbols: canonicalJson safeString toJsonSafeResult safeStringify | tests: python/tests/test_jcs.py typescript/tests/jcs.test.ts
 - `mode.ts` - Mode resolver for hash-only vs full-payload signing, mirroring | symbols: isAsqavCloudHost resolveMode | tests: python/tests/test_mode_resolver.py typescript/tests/mode.test.ts
+- `privateFile.ts` - Owner-only file creation for private keys, as _private_fs.py does | symbols: writePrivateFile
 - `replay.ts` - Offline replay / chain verification for the IETF Compliance Receipts profile: | symbols: verifyChain deriveChainHash | tests: python/tests/test_replay.py python/tests/test_replay_ietf_chain.py typescript/tests/replay.test.ts
 - `ruleMatch.ts` - Policy rule globs, matched like Python's fnmatch | symbols: globMatches
 - `schema.ts` - Opt-in context-schema validator for agent.sign() | symbols: validateContextSchema normalizeContext ValidationError

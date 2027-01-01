@@ -12,7 +12,13 @@ import pytest
 
 from asqav import async_client
 from asqav.client import APIError, AsqavConnectionError, _transport, export_audit_csv
-from tests._security_helpers import Resp, caught, patch_opener, redirecting_server
+from tests._security_helpers import (
+    Resp,
+    caught,
+    isolate_transport,
+    patch_opener,
+    redirecting_server,
+)
 
 HTTPS_BASE = "https://api.example.test/api/v1"
 HTTP_BASE = "http://api.example.test/api/v1"
@@ -21,13 +27,8 @@ LOOPBACK_BASE = "http://127.0.0.1:8000/api/v1"
 
 @pytest.fixture(autouse=True)
 def _api(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in (
-        "_api_base", "_explicit_api_base", "_client", "_mode", "_org_salt", "_timeout",
-    ):
-        monkeypatch.setattr(_transport, name, getattr(_transport, name))
+    isolate_transport(monkeypatch)
     monkeypatch.setattr(_transport, "_api_key", "sk_test")
-    monkeypatch.delenv("ASQAV_API_URL", raising=False)
-    monkeypatch.delenv("ASQAV_API_BASE", raising=False)
 
 
 def test_urllib_transport_refuses_http_before_sending_the_key(monkeypatch) -> None:

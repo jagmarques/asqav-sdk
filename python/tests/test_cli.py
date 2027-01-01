@@ -552,7 +552,7 @@ def test_quickstart_without_api_key() -> None:
 
 
     # doctor reports failure when API key is missing.
-@patch("urllib.request.urlopen")
+@patch("urllib.request.OpenerDirector.open")
 def test_doctor_no_api_key(mock_urlopen: MagicMock) -> None:
     result = runner.invoke(app, ["doctor"], env={"ASQAV_API_KEY": ""})
     assert result.exit_code == 1
@@ -563,7 +563,7 @@ def test_doctor_no_api_key(mock_urlopen: MagicMock) -> None:
 
     # doctor passes all checks when API key is set and API is reachable.
 @patch("asqav.client._transport._urllib_request")
-@patch("urllib.request.urlopen")
+@patch("urllib.request.OpenerDirector.open")
 @patch("asqav.client.health_check")
 @patch("asqav.init")
 def test_doctor_all_pass(
@@ -586,7 +586,7 @@ def test_doctor_all_pass(
 
 
 @patch("asqav.client._transport._urllib_request")
-@patch("urllib.request.urlopen")
+@patch("urllib.request.OpenerDirector.open")
 @patch("asqav.client.health_check")
 @patch("asqav.init")
 def test_doctor_url_join_broken_fails(
@@ -612,7 +612,7 @@ def test_doctor_url_join_broken_fails(
 
     # doctor reports failure when API is unreachable.
 @patch("asqav.client._transport._urllib_request", return_value=[])
-@patch("urllib.request.urlopen")
+@patch("urllib.request.OpenerDirector.open")
 @patch("asqav.client.health_check")
 @patch("asqav.init")
 def test_doctor_api_unreachable(
@@ -629,7 +629,7 @@ def test_doctor_api_unreachable(
 
 
 @patch("asqav.client._transport._urllib_request", return_value=[])
-@patch("urllib.request.urlopen")
+@patch("urllib.request.OpenerDirector.open")
 @patch("asqav.client.health_check")
 @patch("asqav.init")
 def test_doctor_edge_blocked_403(
@@ -659,7 +659,7 @@ def test_doctor_edge_blocked_403(
 
     # doctor reports a clear failure when the edge probe cannot connect.
 @patch("asqav.client._transport._urllib_request", return_value=[])
-@patch("urllib.request.urlopen")
+@patch("urllib.request.OpenerDirector.open")
 @patch("asqav.client.health_check")
 @patch("asqav.init")
 def test_doctor_edge_unreachable(
@@ -679,7 +679,7 @@ def test_doctor_edge_unreachable(
 
 
     # The edge probe identifies itself with the SDK User-Agent.
-@patch("urllib.request.urlopen")
+@patch("urllib.request.OpenerDirector.open")
 def test_doctor_edge_probe_sends_user_agent(mock_urlopen: MagicMock) -> None:
     from asqav._useragent import USER_AGENT
 
@@ -1675,7 +1675,7 @@ def test_migrate_run_rejects_unknown(monkeypatch) -> None:
 
 
     # migrate run v3-22 POSTs to the correct path with X-Maintenance-Key.
-@patch("urllib.request.urlopen")
+@patch("urllib.request.OpenerDirector.open")
 @patch("asqav.init")
 def test_migrate_run_v3_22_calls_endpoint(
     mock_init: MagicMock, mock_urlopen: MagicMock, monkeypatch

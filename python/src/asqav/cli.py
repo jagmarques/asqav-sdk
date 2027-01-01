@@ -60,6 +60,36 @@ app.add_typer(compliance_app, name="compliance")
 app.add_typer(hook_app, name="hook")
 
 
+def _seg(value: object) -> str:
+    from asqav.client._transport import _segment
+
+    try:
+        return _segment(value)
+    except ValueError as exc:
+        print(f"Error: {exc}")
+        raise typer.Exit(code=1) from exc
+
+
+def _local_queue() -> Any:
+    from asqav.local import LocalQueue
+
+    try:
+        return LocalQueue()
+    except PermissionError as exc:
+        print(f"Error: {exc}")
+        raise typer.Exit(code=1) from exc
+
+
+def _require_secure(url: str) -> None:
+    from asqav._http import require_secure_url
+
+    try:
+        require_secure_url(url)
+    except ValueError as exc:
+        print(f"Error: {exc}")
+        raise typer.Exit(code=1) from exc
+
+
 def _version_callback(value: bool) -> None:
     if value:
         print(f"asqav {__version__}")
@@ -761,14 +791,7 @@ def _rows(data: Any) -> list[Any]:
 @agents_app.command("list")
 def agents_list() -> None:
     # List all agents for your organization.
-    api_key = resolve_api_key()
-    if not api_key:
-        print("Error: API key required. Run `asqav login` or set ASQAV_API_KEY.")
-        raise typer.Exit(code=1)
-
-    import asqav
-
-    asqav.init(api_key=api_key)
+    _init_sdk()
 
     from asqav.client._transport import _get
 
@@ -793,14 +816,9 @@ def agents_list() -> None:
 @agents_app.command("create")
 def agents_create(name: str = typer.Argument(help="Name for the new agent.")) -> None:
     # Create a new agent.
-    api_key = resolve_api_key()
-    if not api_key:
-        print("Error: API key required. Run `asqav login` or set ASQAV_API_KEY.")
-        raise typer.Exit(code=1)
+    _init_sdk()
 
     import asqav
-
-    asqav.init(api_key=api_key)
 
     try:
         agent = asqav.Agent.create(name)
@@ -883,7 +901,7 @@ def sessions_end(
     from asqav.client._transport import _patch
 
     try:
-        _patch(f"/sessions/{session_id}", {"status": status})
+        _patch(f"/sessions/{_seg(session_id)}", {"status": status})
     except Exception as exc:
         print(f"Error: {exc}")
         raise typer.Exit(code=1) from exc
@@ -956,7 +974,7 @@ def policies_delete(policy_id: str = typer.Argument(help="Policy ID to delete.")
     from asqav.client._transport import _delete
 
     try:
-        _delete(f"/policies/{policy_id}")
+        _delete(f"/policies/{_seg(policy_id)}")
     except Exception as exc:
         print(f"Error: {exc}")
         raise typer.Exit(code=1) from exc
@@ -1037,7 +1055,7 @@ def webhooks_delete(webhook_id: str = typer.Argument(help="Webhook ID.")) -> Non
     from asqav.client._transport import _delete
 
     try:
-        _delete(f"/alerts/webhooks/{webhook_id}")
+        _delete(f"/alerts/webhooks/{_seg(webhook_id)}")
     except Exception as exc:
         print(f"Error: {exc}")
         raise typer.Exit(code=1) from exc
@@ -1055,7 +1073,11 @@ def _init_sdk() -> None:
     if not api_key:
         print("Error: API key required. Run `asqav login` or set ASQAV_API_KEY.")
         raise typer.Exit(code=1)
-    asqav.init(api_key=api_key)
+    try:
+        asqav.init(api_key=api_key)
+    except ValueError as exc:
+        print(f"Error: {exc}")
+        raise typer.Exit(code=1) from exc
 
 
 @app.command()
@@ -1063,9 +1085,7 @@ def sync() -> None:
     # Sync local queue to the Asqav API.
     _init_sdk()
 
-    from asqav.local import LocalQueue
-
-    queue = LocalQueue()
+    queue = _local_queue()
     pending = queue.count()
 
     if pending == 0:
@@ -1098,9 +1118,7 @@ def sync() -> None:
 @queue_app.command("list")
 def queue_list() -> None:
     # List pending items in the local queue.
-    from asqav.local import LocalQueue
-
-    queue = LocalQueue()
+    queue = _local_queue()
     items = queue.list_pending()
 
     if not items:
@@ -1118,9 +1136,7 @@ def queue_list() -> None:
 @queue_app.command("count")
 def queue_count() -> None:
     # Show number of pending items in the local queue.
-    from asqav.local import LocalQueue
-
-    queue = LocalQueue()
+    queue = _local_queue()
     n = queue.count()
     print(f"{n} pending items.")
 
@@ -1569,8 +1585,8 @@ def doctor() -> None:
     if api_key:
         import asqav
 
-        asqav.init(api_key=api_key)
         try:
+            asqav.init(api_key=api_key)
             from asqav.client import health_check
 
             health_check()
@@ -1632,19 +1648,26 @@ def doctor() -> None:
     import urllib.error
     import urllib.request
 
-    from asqav import client as _client_mod
+    from asqav._http import open_no_redirect, require_secure_url
+    from asqav.client._transport import _join_url
 
-    edge_url = _client_mod._transport._join_url(_client_mod._transport._api_base, "/health")
-    edge_req = urllib.request.Request(
-        edge_url, headers={"User-Agent": USER_AGENT}, method="GET"
-    )
+    edge_url = _join_url(resolve_api_base(), "/health")
     try:
-        with urllib.request.urlopen(edge_req, timeout=10):
-            pass
+        require_secure_url(edge_url)
+        edge_req = urllib.request.Request(
+            edge_url, headers={"User-Agent": USER_AGENT}, method="GET"
+        )
+        open_no_redirect(edge_req, timeout=10)
         typer.echo(
             typer.style("PASS", fg=typer.colors.GREEN, bold=True)
             + "  API edge accepts this client (sign path reachable)"
         )
+    except ValueError as exc:
+        typer.echo(
+            typer.style("FAIL", fg=typer.colors.RED, bold=True)
+            + f"  API edge probe refused: {exc}"
+        )
+        all_ok = False
     except urllib.error.HTTPError as exc:
         if exc.code == 403:
             typer.echo(
@@ -1690,9 +1713,7 @@ def queue_clear(
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation."),
 ) -> None:
     # Clear all pending items from the local queue.
-    from asqav.local import LocalQueue
-
-    queue = LocalQueue()
+    queue = _local_queue()
     n = queue.count()
 
     if n == 0:
@@ -2135,16 +2156,16 @@ def audit_pack_policy(
     import json as json_mod
 
     _init_sdk()
+    from asqav.client._sign_checks import _SHA256_HEX_RE
     from asqav.client._transport import _get
 
     if not digest.startswith("sha256:"):
-        if len(digest) == 64 and all(c in "0123456789abcdefABCDEF" for c in digest):
-            digest = "sha256:" + digest.lower()
-        else:
-            print(
-                "Error: digest must be `sha256:<64-hex>` or a bare 64-hex string."
-            )
-            raise typer.Exit(code=1)
+        digest = "sha256:" + digest.lower()
+    if not _SHA256_HEX_RE.fullmatch(digest):
+        print(
+            "Error: digest must be `sha256:<64-hex>` or a bare 64-hex string."
+        )
+        raise typer.Exit(code=1)
 
     try:
         data = _get(f"/audit-pack/policy/{digest}")
@@ -2398,7 +2419,7 @@ def payloads_erase(
     from asqav.client._transport import _delete
 
     try:
-        _delete(f"/signatures/payloads/{signature_id}")
+        _delete(f"/signatures/payloads/{_seg(signature_id)}")
     except Exception as exc:
         print(f"Error erasing payload: {exc}")
         raise typer.Exit(code=1) from exc
@@ -2431,10 +2452,12 @@ def _session_request(
         )
         raise typer.Exit(code=1)
 
+    from asqav._http import open_no_redirect
     from asqav.client._transport import _join_url
 
     base = resolve_api_base()
     url = _join_url(base, path)
+    _require_secure(url)
     body = json_mod.dumps(data).encode("utf-8") if data is not None else b"{}"
     req = urllib.request.Request(
         url,
@@ -2447,8 +2470,7 @@ def _session_request(
         data=body if method in {"POST", "PATCH", "PUT", "DELETE"} else None,
     )
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            raw = resp.read().decode("utf-8")
+        raw = open_no_redirect(req, timeout=30).decode("utf-8")
     except urllib.error.HTTPError as exc:
         try:
             detail = exc.read().decode("utf-8")
@@ -2501,7 +2523,7 @@ def org_halt(
     body: dict = {}
     if reason:
         body["reason"] = reason
-    out = _session_request("POST", f"/orgs/{org_id}/emergency-halt", body)
+    out = _session_request("POST", f"/orgs/{_seg(org_id)}/emergency-halt", body)
 
     print(f"Emergency halt RAISED for org {org_id}.")
     if isinstance(out, dict):
@@ -2521,7 +2543,7 @@ def org_resume(
     never gated by the halt flag, so an org can always lift its own halt
     (no self-lockout). Admin/owner-scoped via `ASQAV_SESSION_TOKEN`.
     """
-    out = _session_request("POST", f"/orgs/{org_id}/emergency-halt/deactivate", {})
+    out = _session_request("POST", f"/orgs/{_seg(org_id)}/emergency-halt/deactivate", {})
     print(f"Emergency halt LIFTED for org {org_id}. Signing resumes.")
     if isinstance(out, dict) and out.get("emergency_halt") is False:
         print("server confirms: emergency_halt=False")
@@ -2544,7 +2566,7 @@ def org_set_compliance_strict(
 
     body = {"compliance_mode_strict": bool(enable)}
     try:
-        out = _patch(f"/orgs/{org_id}", body)
+        out = _patch(f"/orgs/{_seg(org_id)}", body)
     except Exception as exc:
         print(f"Error updating organization: {exc}")
         raise typer.Exit(code=1) from exc
@@ -2594,18 +2616,15 @@ def keys_generate(
         raise typer.Exit(code=1) from exc
 
     if out:
+        from asqav import _private_fs
+
         try:
-            with open(out, "wb") as f:
-                f.write(kp.private_key_pem)
+            _private_fs.write_private_file(out, kp.private_key_pem)
         except OSError as exc:
             print(f"Error writing key file: {exc}")
             raise typer.Exit(code=1) from exc
-        try:
-            os_module = __import__("os")
-            os_module.chmod(out, 0o600)
-        except Exception:
-            pass
-        print(f"Private key written to {out} (mode 0600).")
+        mode = " (mode 0600)" if _private_fs.POSIX_MODES else ""
+        print(f"Private key written to {out}{mode}.")
 
     print("--- public key ---")
     sys.stdout.write(kp.public_key_pem.decode("utf-8", errors="replace"))
@@ -2677,7 +2696,7 @@ def keys_revoke(
         if not ok:
             print("Cancelled.")
             raise typer.Exit()
-    out = _session_request("DELETE", f"/keys/{key_id}")
+    out = _session_request("DELETE", f"/keys/{_seg(key_id)}")
     print(f"Revoked API key {key_id}.")
     if isinstance(out, dict) and out.get("message"):
         print(out["message"])
@@ -2799,17 +2818,18 @@ def migrate_run(
 
     # `_post` cannot inject headers, so use urllib with X-Maintenance-Key.
     from asqav import init as _init
+    from asqav._http import open_no_redirect
+    from asqav.client._transport import _join_url
 
     api_key = resolve_api_key()
     if not api_key:
         print("Error: API key required. Run `asqav login` or set ASQAV_API_KEY.")
         raise typer.Exit(code=1)
-    _init(api_key=api_key)
-
-    from asqav.client._transport import _join_url
 
     base = resolve_api_base()
     url = _join_url(base, f"/maintenance/run-migration-{migration}")
+    _require_secure(url)
+    _init(api_key=api_key)
 
     import urllib.error
     import urllib.request
@@ -2826,8 +2846,7 @@ def migrate_run(
         data=b"{}",
     )
     try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            body = resp.read().decode("utf-8")
+        body = open_no_redirect(req, timeout=60).decode("utf-8")
     except urllib.error.HTTPError as exc:
         try:
             detail = exc.read().decode("utf-8")
@@ -3023,19 +3042,20 @@ def compliance_download(
 
     _init_sdk()
     from asqav import client as _client_mod
+    from asqav._http import open_no_redirect
 
     url = _client_mod._transport._join_url(
         _client_mod._transport._api_base,
-        f"/compliance-reports/{report_id}/download",
+        f"/compliance-reports/{_seg(report_id)}/download",
     )
+    _require_secure(url)
     req = urllib.request.Request(
         url,
         method="GET",
         headers={"X-API-Key": _client_mod._transport._api_key or "", "User-Agent": USER_AGENT},
     )
     try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            data = resp.read()
+        data = open_no_redirect(req, timeout=60)
     except urllib.error.HTTPError as exc:
         try:
             detail = exc.read().decode("utf-8")

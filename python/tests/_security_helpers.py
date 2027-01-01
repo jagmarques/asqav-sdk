@@ -11,7 +11,7 @@ from threading import Thread
 from typing import Any
 
 from asqav.async_client import AsyncAgent
-from asqav.client import Agent
+from asqav.client import Agent, _transport
 
 from tests.test_client_hash_mode import _make_agent
 
@@ -60,6 +60,16 @@ def caught(call: Callable[[], Any]) -> Exception | None:
     except Exception as exc:
         return exc
     return None
+
+
+def isolate_transport(monkeypatch) -> None:
+    """Let a test run init(): settings return, the saved client stays open."""
+    for name in ("_api_base", "_explicit_api_base", "_mode", "_org_salt", "_timeout"):
+        monkeypatch.setattr(_transport, name, getattr(_transport, name))
+    monkeypatch.setattr(_transport, "_client", None)
+    monkeypatch.setattr(_transport, "_api_key", None)
+    monkeypatch.delenv("ASQAV_API_URL", raising=False)
+    monkeypatch.delenv("ASQAV_API_BASE", raising=False)
 
 
 def patch_opener(monkeypatch, answer: Callable[[urllib.request.Request], Resp]) -> list[str]:
