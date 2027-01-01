@@ -11,8 +11,15 @@ from . import _transport
 from ._actions import _parse_signing_session
 from ._agent import Agent
 from ._agent_session import get_session_signatures
-from ._errors import APIError, AsqavError, AuthenticationError, RateLimitError, require_list
-from ._models import SigningSessionResponse
+from ._errors import (
+    APIError,
+    AsqavError,
+    AuthenticationError,
+    RateLimitError,
+    _connection_error,
+    require_list,
+)
+from ._models import SigningSessionResponse, VerificationResponse
 from ._sign_body import _digest_result_value
 from ._verify import verify_signature
 
@@ -132,6 +139,8 @@ def export_audit_csv(
                 raise RateLimitError("Rate limit exceeded") from e
             else:
                 raise APIError(str(e), e.code) from e
+        except (urllib.error.URLError, OSError) as e:
+            raise _connection_error(url, e) from e
 
 
 # --- Trust Signal Export ---
@@ -226,15 +235,22 @@ def generate_attestation(
 def verify_attestation(attestation: dict[str, Any]) -> dict[str, Any]:
     """Verify a generated attestation document.
 
-    Checks the attestation signature and verifies each signature in
-    the document's signature list.
+    Checks that the signature in the document covers the whole document, and
+    verifies each signature in the document's signature list.
+
+    ``valid`` alone does not prove which agent signed. The document names an
+    agent, but the public verify answer hides the signer, so anyone can sign a
+    document that names your agent. ``agent_confirmed`` is True only when the
+    API names the signer and it is the agent in the document.
 
     Args:
         attestation: The attestation dict returned by generate_attestation().
 
     Returns:
         Dict with verification results:
-            - valid: Whether the attestation signature itself is valid.
+            - valid: Whether the signature is valid and covers this document.
+            - agent_confirmed: Whether the API names the document's agent as
+              the signer. False when the API hides the signer.
             - signatures_checked: Number of signatures verified.
             - all_valid: Whether the non-empty signature list passed verification.
 
@@ -242,54 +258,21 @@ def verify_attestation(attestation: dict[str, Any]) -> dict[str, Any]:
         attestation = asqav.generate_attestation("agt_abc123", session_id="sess_xyz")
         result = asqav.verify_attestation(attestation)
         if result["valid"] and result["all_valid"]:
-            print("Attestation fully verified")
+            print("Signed and unchanged")
+        if not result["agent_confirmed"]:
+            print("The signer's identity is not proven")
     """
-    stored_hash = attestation.get("attestation_hash")
-    doc_content = _attestation_content(attestation)
-    computed_hash = _attestation_hash_of(doc_content)
-    hash_valid = isinstance(stored_hash, str) and computed_hash == stored_hash
-
-    attestation_sig = attestation.get("attestation_signature")
-    attestation_valid = False
-    if hash_valid and isinstance(attestation_sig, dict):
-        sig_id = attestation_sig.get("signature_id")
-        if isinstance(sig_id, str) and sig_id:
-            attestation_valid = _verify_attestation_signature(
-                sig_id, attestation, stored_hash
-            )
-
-    signatures = attestation.get("signatures")
-    signatures_checked = 0
-    all_valid = isinstance(signatures, list) and bool(signatures)
-    for sig in signatures if isinstance(signatures, list) else []:
-        if not isinstance(sig, dict):
-            all_valid = False
-            continue
-        sig_id = sig.get("signature_id", "")
-        if not isinstance(sig_id, str) or not sig_id:
-            all_valid = False
-            continue
-        try:
-            result = verify_signature(sig_id)
-            signatures_checked += 1
-            if not result.verified:
-                all_valid = False
-        except (APIError, AsqavError):
-            signatures_checked += 1
-            all_valid = False
-
+    answer = _attestation_answer(attestation)
+    listed = attestation.get("signatures")
+    signatures = listed if isinstance(listed, list) else []
+    ids = [sig.get("signature_id") if isinstance(sig, dict) else None for sig in signatures]
+    usable = [sig_id for sig_id in ids if _usable_id(sig_id)]
+    verified = [_is_verified(sig_id) for sig_id in usable]
     return {
-        "valid": hash_valid and attestation_valid,
-        "signatures_checked": signatures_checked,
-        "all_valid": all_valid,
-    }
-
-
-def _attestation_content(attestation: dict[str, Any]) -> dict[str, Any]:
-    return {
-        k: v
-        for k, v in attestation.items()
-        if k not in ("attestation_hash", "attestation_signature")
+        "valid": answer is not None,
+        "agent_confirmed": answer is not None and answer.agent_id is not None,
+        "signatures_checked": len(usable),
+        "all_valid": bool(ids) and len(usable) == len(ids) and all(verified),
     }
 
 
@@ -298,61 +281,57 @@ def _attestation_hash_of(content: dict[str, Any]) -> str:
     return hashlib.sha256(content_bytes).hexdigest()
 
 
-def _verify_attestation_signature(
-    sig_id: str, attestation: dict[str, Any], stored_hash: str
-) -> bool:
+def _usable_id(sig_id: Any) -> bool:
     try:
-        result = verify_signature(sig_id)
-    except (APIError, AsqavError):
+        _transport._segment(sig_id)
+    except ValueError:
         return False
-    return (
-        result.verified is True
-        and result.action_type == _ATTESTATION_ACTION_TYPE
-        and result.agent_id == attestation.get("agent_id")
-        and _attestation_payload_matches(result.payload, attestation, stored_hash)
+    return isinstance(sig_id, str)
+
+
+def _is_verified(sig_id: str) -> bool:
+    try:
+        return verify_signature(sig_id).verified is True
+    except AsqavError:
+        return False
+
+
+def _wire_sig(signature: Any) -> str | None:
+    """One text form of a signature, None when there is none.
+
+    Compliance mode answers an object, /verify a string, and receipts older
+    than September 2026 may be padded.
+    """
+    text = signature.get("sig") if isinstance(signature, dict) else signature
+    if not isinstance(text, str) or not text:
+        return None
+    return text.replace("+", "-").replace("/", "_").rstrip("=")
+
+
+def _attestation_answer(attestation: dict[str, Any]) -> VerificationResponse | None:
+    """The /verify answer when its signature covers this document, else None."""
+    embedded = attestation.get("attestation_signature")
+    if not isinstance(embedded, dict) or not _usable_id(embedded.get("signature_id")):
+        return None
+    signed = {k: v for k, v in attestation.items() if k != "attestation_signature"}
+    content = {k: v for k, v in signed.items() if k != "attestation_hash"}
+    if signed.get("attestation_hash") != _attestation_hash_of(content):
+        return None
+    try:
+        document_digest = _digest_result_value(signed)
+        answer = verify_signature(embedded["signature_id"])
+    except AsqavError:
+        return None
+    evidence = answer.execution_evidence
+    wire_sig = _wire_sig(embedded.get("signature"))
+    # The public answer hides the agent, a named one must be the document's
+    covered = (
+        answer.verified is True
+        and answer.action_type == _ATTESTATION_ACTION_TYPE
+        and answer.agent_id in (None, attestation.get("agent_id"))
+        and wire_sig is not None
+        and _wire_sig(answer.signature) == wire_sig
+        and evidence is not None
+        and evidence.result_digest == document_digest
     )
-
-
-def _attestation_payload_matches(
-    payload: Any, attestation: dict[str, Any], stored_hash: str
-) -> bool:
-    if not isinstance(payload, dict):
-        return False
-    context = payload.get("context")
-    for holder in (payload, context):
-        if not isinstance(holder, dict):
-            continue
-        if isinstance(holder.get("attestation_hash"), str):
-            return _hash_binding_matches(holder, attestation, stored_hash)
-        if isinstance(holder.get("result_digest"), str):
-            return _digest_binding_matches(holder, attestation, stored_hash)
-    return False
-
-
-def _hash_binding_matches(
-    source: dict[str, Any], attestation: dict[str, Any], stored_hash: str
-) -> bool:
-    if source.get("attestation_hash") != stored_hash:
-        return False
-    return _binding_identity_matches(source, attestation)
-
-
-def _digest_binding_matches(
-    source: dict[str, Any], attestation: dict[str, Any], stored_hash: str
-) -> bool:
-    # Hash-only mode signs the result digest instead of embedding the context
-    expected = _digest_result_value(
-        {**_attestation_content(attestation), "attestation_hash": stored_hash}
-    )
-    if source.get("result_digest") != expected:
-        return False
-    return _binding_identity_matches(source, attestation)
-
-
-def _binding_identity_matches(
-    source: dict[str, Any], attestation: dict[str, Any]
-) -> bool:
-    for key in ("agent_id", "session_id"):
-        if key in source and source[key] != attestation.get(key):
-            return False
-    return True
+    return answer if covered else None

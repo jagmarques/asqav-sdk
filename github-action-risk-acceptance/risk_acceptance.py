@@ -266,55 +266,49 @@ def _fetch_receipt(signature_id: str) -> dict[str, Any] | None:
     }
 
 
-def evaluate_audit(
-    receipts: dict[str, dict[str, Any] | None]
-) -> list[str]:
-    """Return failures for the fetched manifest receipts.
-
-    A manifest id fails when the receipt is missing, fails verification, is
-    expired (the server-evaluated validation_label), carries a payload with a
-    receipt type other than risk_acceptance, is named in the `supersedes`
-    field of another fetched receipt, or has no payload so its type and
-    supersession cannot be proven. The type and supersession checks read
-    the payload; a receipt fetched with payload=None (hash-mode receipts
-    return none) fails the audit instead of passing on warnings alone.
-    """
+def _receipt_failures(rec: dict[str, Any] | None, superseded_by: str | None) -> list[str]:
+    """Return why one fetched receipt cannot carry a suppression."""
+    if rec is None:
+        return ["receipt not found."]
     failures: list[str] = []
-    superseded_by: dict[str, str] = {}
-    for sig_id, rec in receipts.items():
-        if rec is None or not isinstance(rec.get("payload"), dict):
-            continue
-        target = rec["payload"].get("supersedes")
-        if isinstance(target, str) and target:
-            superseded_by[target] = sig_id
-
-    for sig_id, rec in receipts.items():
-        if rec is None:
-            failures.append(f"{sig_id}: receipt not found.")
-            continue
-        label = rec.get("validation_label")
-        if label == EXPIRED_LABEL:
-            failures.append(f"{sig_id}: expired (validation_label={label}).")
-        elif not rec.get("verified"):
-            failures.append(f"{sig_id}: failed verification (validation_label={label}).")
-        payload = rec.get("payload")
-        if not isinstance(payload, dict):
-            failures.append(
-                f"{sig_id}: cannot prove receipt_type or supersession: {NOT_EVALUABLE_MSG}"
-            )
-        else:
-            rtype = payload.get("receipt_type")
-            if rtype != RECEIPT_TYPE:
-                failures.append(
-                    f"{sig_id}: receipt_type is {rtype!r}, expected {RECEIPT_TYPE}."
-                )
-        if sig_id in superseded_by:
-            failures.append(f"{sig_id}: superseded by {superseded_by[sig_id]}.")
+    label = rec.get("validation_label")
+    if label == EXPIRED_LABEL:
+        failures.append(f"expired (validation_label={label}).")
+    elif not rec.get("verified"):
+        failures.append(f"failed verification (validation_label={label}).")
+    payload = rec.get("payload")
+    if not isinstance(payload, dict):
+        failures.append(f"cannot prove receipt_type or supersession: {NOT_EVALUABLE_MSG}")
+    elif payload.get("receipt_type") != RECEIPT_TYPE:
+        failures.append(
+            f"receipt_type is {payload.get('receipt_type')!r}, expected {RECEIPT_TYPE}."
+        )
+    if superseded_by:
+        failures.append(f"superseded by {superseded_by}.")
     return failures
 
 
-def audit(*, api_key: str, manifest_path: str) -> list[str]:
-    """Fetch every manifest receipt, evaluate, return failures."""
+def evaluate_audit(receipts: dict[str, dict[str, Any] | None]) -> dict[str, list[str]]:
+    """Map each manifest id that fails the audit to its reasons.
+
+    A receipt without a payload (hash mode) fails, because its type and
+    supersession cannot be proven from the public verify answer.
+    """
+    superseded_by: dict[str, str] = {}
+    for sig_id, rec in receipts.items():
+        payload = rec.get("payload") if rec else None
+        target = payload.get("supersedes") if isinstance(payload, dict) else None
+        if isinstance(target, str) and target:
+            superseded_by[target] = sig_id
+    found = {
+        sig_id: _receipt_failures(rec, superseded_by.get(sig_id))
+        for sig_id, rec in receipts.items()
+    }
+    return {sig_id: reasons for sig_id, reasons in found.items() if reasons}
+
+
+def audit(*, api_key: str, manifest_path: str) -> dict[str, list[str]]:
+    """Fetch every manifest receipt and return the failures by id."""
     import asqav
 
     asqav.init(api_key=api_key)
@@ -387,11 +381,11 @@ def _main_audit() -> int:
         print(f"ERROR auditing suppression manifest: {exc}", file=sys.stderr)
         return 1
     if failures:
-        for line in failures:
-            print(f"FAIL {line}", file=sys.stderr)
-        failed_ids = {line.split(":", 1)[0] for line in failures}
+        for sig_id, reasons in failures.items():
+            for reason in reasons:
+                print(f"FAIL {sig_id}: {reason}", file=sys.stderr)
         print(
-            f"{len(failed_ids)} suppression(s) rest on an expired, "
+            f"{len(failures)} suppression(s) rest on an expired, "
             "superseded, invalid, or unprovable risk-acceptance receipt. "
             "Remove the suppression or mint a new acceptance.",
             file=sys.stderr,

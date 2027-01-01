@@ -14,8 +14,16 @@ export interface FloatCase {
   error: string | null;
 }
 
+export interface TermsCase {
+  name: string;
+  terms_text: string;
+  terms_digest: string | null;
+  error: string | null;
+}
+
 interface FloatTable {
   signature: { alg: string; kid: string; sig: string };
+  terms_cases: TermsCase[];
   cases: FloatCase[];
   float_reprs: Array<[string, string]>;
 }

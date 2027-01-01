@@ -28,7 +28,7 @@ import { globMatches } from "./ruleMatch.js";
 import { userAgentHeaders } from "./userAgent.js";
 import { deriveChainHash } from "./replay.js";
 import { resolveApiBase, resolveApiKey } from "./credentials.js";
-import { isAllowedServiceUrl, pathSegment, RedirectRefusedError, safeFetch, UnsafeUrlError } from "./httpSafety.js";
+import { isAllowedServiceUrl, isRefusedFetch, pathSegment, safeFetch, UnsafeUrlError } from "./httpSafety.js";
 
 export { SDK_VERSION, USER_AGENT, userAgentHeaders } from "./userAgent.js";
 
@@ -1231,11 +1231,7 @@ function resolveConnection(options: InitOptions, fallbackBase: string): Config {
     );
   }
   const baseUrl = options.baseUrl ?? fallbackBase;
-  if (!isAllowedServiceUrl(baseUrl)) {
-    throw new AsqavError(
-      `API base URL must use https:// (http:// is allowed only for loopback hosts): ${baseUrl}`,
-    );
-  }
+  if (!isAllowedServiceUrl(baseUrl)) throw new AsqavError(new UnsafeUrlError(baseUrl).message);
   const mode = resolveMode(
     baseUrl,
     process.env.ASQAV_MODE ?? null,
@@ -1322,11 +1318,6 @@ async function requestWithConnection<T>(
   emptyResponse?: T,
 ): Promise<T> {
   ensureInitialized(connection);
-  if (!isAllowedServiceUrl(connection.baseUrl)) {
-    throw new AsqavError(
-      `API base URL must use https:// (http:// is allowed only for loopback hosts): ${connection.baseUrl}`,
-    );
-  }
 
   const url = connection.baseUrl.replace(/\/+$/, "") + (path.startsWith("/") ? path : `/${path}`);
   const headers: Record<string, string> = {
@@ -1346,10 +1337,7 @@ async function requestWithConnection<T>(
         body: body !== undefined ? JSON.stringify(body) : undefined,
       });
     } catch (err) {
-      if (err instanceof UnsafeUrlError) {
-        throw new AsqavError(`API base URL must use https:// (http:// is allowed only for loopback hosts): ${connection.baseUrl}`);
-      }
-      if (err instanceof RedirectRefusedError) throw new AsqavError(err.message);
+      if (isRefusedFetch(err)) throw new AsqavError(err.message);
       lastError = err instanceof Error ? err : new Error(String(err));
       if (attempt < MAX_ATTEMPTS) {
         await sleep(2 ** (attempt - 1) * 250);
@@ -2854,11 +2842,6 @@ export async function verify(signatureId: string): Promise<{
   verificationUrl?: string;
   chainHash: string | null;
 }> {
-  if (!isAllowedServiceUrl(config.baseUrl)) {
-    throw new AsqavError(
-      `API base URL must use https:// (http:// is allowed only for loopback hosts): ${config.baseUrl}`,
-    );
-  }
   const url = `${config.baseUrl.replace(/\/+$/, "")}/verify/${pathSegment(signatureId)}`;
   let response: Response;
   try {
@@ -2866,9 +2849,7 @@ export async function verify(signatureId: string): Promise<{
       headers: { Accept: "application/json", ...userAgentHeaders() },
     });
   } catch (err) {
-    if (err instanceof UnsafeUrlError || err instanceof RedirectRefusedError) {
-      throw new AsqavError(err.message);
-    }
+    if (isRefusedFetch(err)) throw new AsqavError(err.message);
     throw new AsqavConnectionError(url, err);
   }
   if (response.status === 404) throw new APIError("Signature not found", 404);
@@ -3068,10 +3049,7 @@ export async function fetchJwks(url: string = DEFAULT_JWKS_URL): Promise<Record<
   try {
     res = await safeFetch(url, { headers: { Accept: "application/json" } }, { allowLoopback: false });
   } catch (err) {
-    if (err instanceof UnsafeUrlError) {
-      throw new AsqavError(`fetchJwks requires an https URL (got ${url})`);
-    }
-    if (err instanceof RedirectRefusedError) throw new AsqavError(`fetchJwks: ${err.message}`);
+    if (isRefusedFetch(err)) throw new AsqavError(`fetchJwks: ${err.message}`);
     throw err;
   }
   if (!res.ok) throw new Error(`fetchJwks: HTTP ${res.status} from ${url}`);

@@ -2375,7 +2375,7 @@
       "name": "context that cannot canonicalise skips recomputation",
       "payload": {
         "context": {
-          "x": 1e400
+          "x": 1e1000
         },
         "payload_digest": {
           "hash": "f50d36c1739463e571da8e929fdeb3bc35c5bf86051c653d6a61deedcb10944e"

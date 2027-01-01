@@ -91,14 +91,14 @@ describe("verifyCounterpartyBinding on float-preserving input", () => {
   });
 });
 
-describe("termsDigestOf on raw negative zero", () => {
-  it("hashes a raw integer -0 term as Python does, refuses the float", () => {
-    const terms = parseJsonPreservingFloats('{"amount": -0}');
-    expect(termsDigestOf(terms)).toBe("5qMSsdRSqnBeEdBF8Zup9wl/u8On75Vlc8mObYEgO2o=");
-    expect(() =>
-      termsDigestOf(parseJsonPreservingFloats('{"amount": -0.0}')),
-    ).toThrow(/negative zero/);
-  });
+describe("termsDigestOf on float-preserving input", () => {
+  for (const c of FLOAT_TABLE.terms_cases) {
+    it(`gives Python's answer: ${c.name}`, () => {
+      const digest = (): string => termsDigestOf(parseJsonPreservingFloats(c.terms_text));
+      if (c.terms_digest === null) expect(digest).toThrow(c.error as string);
+      else expect(digest()).toBe(c.terms_digest);
+    });
+  }
 });
 
 describe("canonicalJson of a float literal", () => {

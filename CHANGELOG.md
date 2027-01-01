@@ -3,6 +3,37 @@
 All notable changes to the Asqav SDK are documented here.
 Both language halves version together; tags are independent (`py-v*`, `ts-v*`).
 
+## [Unreleased]
+
+### Added
+
+- **`agent_confirmed` in the result of `verify_attestation` (Python).** It is True only when the API
+  names the signer and it is the agent in the document. `valid` alone does not prove which agent
+  signed, because the public verify answer hides the signer.
+- **`context_schema` for `sign_batch` and `AsyncAgent.sign` (Python).** Both now also run detectors
+  and before-hooks before anything is sent, and after-hooks on each receipt, as `Agent.sign` does.
+- **The TypeScript verifier checks the profile version and the terms digest of a counterparty
+  binding**, as the Python verifier does.
+
+### Changed
+
+- **`verify_attestation` compares the digest of the whole document with the digest the cloud
+  signed (Python).** A changed document with a new hash and an old signature id is not `valid`.
+  A document from before the SDK sent that digest is not `valid` either.
+- **`all_valid` is False for an empty signature list (Python).**
+- **`sign_batch` raises `AsqavResponseError` when the answer has another number of results than
+  the actions sent (Python).**
+- **`LocalQueue` refuses a folder that other users can open and that it cannot restrict (Python,
+  not on Windows).** The `queue` and `sync` commands print the reason and exit 1.
+- **`asqav keys generate --out` never overwrites a file (both CLIs).** It writes the key only after
+  the file is owner-only, and removes the file when any step fails.
+- **Both CLIs refuse plain http, redirects and ids that add a route** for the calls they send
+  themselves: `org`, `keys`, `migrate`, `compliance download` and the `doctor` probe.
+- **`asqav doctor` probes the configured API base (Python)**, also when no key is set.
+- **The risk-acceptance action fails its audit for a receipt without a payload.** Type and
+  supersession cannot be proven for a hash-only receipt. Mint mode now signs in full-payload mode,
+  a receipt minted earlier in hash-only mode has to be minted again.
+
 ## [0.10.16] - 2026-12-31
 
 ### Added

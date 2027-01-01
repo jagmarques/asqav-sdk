@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import json
 import os
 import sys
 
@@ -321,13 +320,6 @@ def test_negative_zero_terms_are_refused():
     wire["terms_digest"] = "AAAA"
     result = verify_counterparty_binding(_ack_with_binding(wire), env)
     assert (result.valid, result.label) == (False, "malformed")
-
-
-def test_raw_integer_negative_zero_terms_hash_like_typescript():
-    parsed = json.loads('{"amount": -0}')
-    assert terms_digest_of(parsed) == "5qMSsdRSqnBeEdBF8Zup9wl/u8On75Vlc8mObYEgO2o="
-    with pytest.raises(ValueError, match="negative zero"):
-        terms_digest_of(json.loads('{"amount": -0.0}'))
 
 
 def test_null_terms_are_refused_not_treated_as_absent():

@@ -35,7 +35,9 @@ import {
   saveCredentials,
 } from "./credentials.js";
 import { SDK_VERSION, userAgentHeaders } from "./userAgent.js";
-import { pathSegment, RedirectRefusedError, safeFetch, UnsafeUrlError } from "./httpSafety.js";
+import { isRefusedFetch, pathSegment, safeFetch } from "./httpSafety.js";
+import { writePrivateFile } from "./privateFile.js";
+import SDK_CONSTANTS from "../../python/src/asqav/sdk_constants.json";
 import { SELF_CONSISTENT_LABEL, verifyAuditPackOffline, type PackReport } from "./auditPackOffline.js";
 import { parseJsonStrict } from "./verifier/canonical.js";
 
@@ -769,7 +771,7 @@ async function cmdAuditPackPolicy(args: string[]): Promise<void> {
   if (!digest.startsWith("sha256:")) {
     digest = `sha256:${digest.toLowerCase()}`;
   }
-  if (!/^sha256:[0-9a-f]{64}$/.test(digest)) {
+  if (!new RegExp(SDK_CONSTANTS.SHA256_HEX_PATTERN).test(digest)) {
     die("Error: digest must be sha256:<64-hex> or a bare 64-hex string.");
   }
   const output = parseFlag(args, "output") ?? "json";
@@ -872,10 +874,7 @@ async function sessionRequest(
       body: JSON.stringify(body),
     });
   } catch (err) {
-    if (err instanceof UnsafeUrlError || err instanceof RedirectRefusedError) {
-      die(`Error: ${err.message}`);
-    }
-    die(`Network error: ${(err as Error).message}`);
+    die(`${isRefusedFetch(err) ? "Error" : "Network error"}: ${(err as Error).message}`);
   }
   const text = await response.text();
   if (response.status >= 400) {
@@ -942,27 +941,10 @@ async function cmdKeysGenerate(args: string[]): Promise<void> {
   try {
     const kp = generateKeypair(algorithm as LocalSigningAlgorithm);
     if (out) {
-      const fs = await import("node:fs/promises");
-      // Write the PKCS#8 DER bytes (base64-decoded) so the file is the
-      // raw key material the cloud signing path expects.
-      const handle = await fs.open(out, "wx", 0o600);
-      let wrote = false;
-      try {
-        await handle.chmod(0o600);
-        // Windows stat never reports 0600; the exclusive open still holds
-        if (process.platform !== "win32") {
-          const mode = (await handle.stat()).mode & 0o777;
-          if (mode !== 0o600) {
-            throw new Error(`refusing ${out}: file mode is not 0600`);
-          }
-        }
-        await handle.writeFile(Buffer.from(kp.privateKeyPkcs8B64, "base64"));
-        wrote = true;
-      } finally {
-        await handle.close();
-        if (!wrote) await fs.unlink(out);
-      }
-      process.stdout.write(`Private key (PKCS#8 DER) written to ${out} (mode 0600).\n`);
+      // The file holds the PKCS#8 DER bytes the cloud signing path expects
+      const modeChecked = await writePrivateFile(out, Buffer.from(kp.privateKeyPkcs8B64, "base64"));
+      const mode = modeChecked ? " (mode 0600)" : "";
+      process.stdout.write(`Private key (PKCS#8 DER) written to ${out}${mode}.\n`);
     }
     process.stdout.write(`--- public key (SPKI DER, base64) ---\n${kp.publicKeySpkiB64}\n`);
   } catch (err) {
@@ -1073,10 +1055,7 @@ async function cmdMigrateRun(args: string[]): Promise<void> {
       process.stdout.write(`${text}\n`);
     }
   } catch (err) {
-    if (err instanceof UnsafeUrlError || err instanceof RedirectRefusedError) {
-      die(`Error: ${err.message}`);
-    }
-    die(`Network error: ${(err as Error).message}`);
+    die(`${isRefusedFetch(err) ? "Error" : "Network error"}: ${(err as Error).message}`);
   }
 }
 

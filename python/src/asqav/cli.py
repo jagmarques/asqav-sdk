@@ -3,7 +3,6 @@ Every command wraps a public Python API; run ``asqav --help`` for the list."""
 
 from __future__ import annotations
 
-import re
 import sys
 from typing import Any
 
@@ -1583,11 +1582,13 @@ def doctor() -> None:
     )
 
     # Check 2: API reachable
+    ready = False
     if api_key:
         import asqav
 
         try:
             asqav.init(api_key=api_key)
+            ready = True
             from asqav.client import health_check
 
             health_check()
@@ -1607,9 +1608,9 @@ def doctor() -> None:
             + "  API reachable (no key)"
         )
 
-    # Check 2b: force the stdlib fallback path (_urllib_request + _join_url) via
-    # /agents (only under the API prefix); /health passes with a broken join.
-    if api_key:
+    # Check 2b: probe the stdlib path on /agents, /health passes with a bad join
+    # A refused init keeps the default base, and the key must not go there
+    if ready:
         from asqav import client as _probe_mod
         from asqav.client import APIError as _APIError
 
@@ -1641,7 +1642,7 @@ def doctor() -> None:
     else:
         typer.echo(
             typer.style("SKIP", fg=typer.colors.YELLOW, bold=True)
-            + "  URL join probe (no key)"
+            + "  URL join probe (client not set up)"
         )
 
     # Check 3: API edge accepts this client (catches the Cloudflare 403/1010
@@ -1649,12 +1650,11 @@ def doctor() -> None:
     import urllib.error
     import urllib.request
 
-    from asqav import client as _client_mod
+    from asqav._http import open_no_redirect, require_secure_url
+    from asqav.client._transport import _join_url
 
-    edge_url = _client_mod._transport._join_url(_client_mod._transport._api_base, "/health")
+    edge_url = _join_url(resolve_api_base(), "/health")
     try:
-        from asqav._http import open_no_redirect, require_secure_url
-
         require_secure_url(edge_url)
         edge_req = urllib.request.Request(
             edge_url, headers={"User-Agent": USER_AGENT}, method="GET"
@@ -2158,11 +2158,12 @@ def audit_pack_policy(
     import json as json_mod
 
     _init_sdk()
+    from asqav.client._sign_checks import _SHA256_HEX_RE
     from asqav.client._transport import _get
 
     if not digest.startswith("sha256:"):
         digest = "sha256:" + digest.lower()
-    if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+    if not _SHA256_HEX_RE.fullmatch(digest):
         print(
             "Error: digest must be `sha256:<64-hex>` or a bare 64-hex string."
         )
@@ -2453,6 +2454,7 @@ def _session_request(
         )
         raise typer.Exit(code=1)
 
+    from asqav._http import open_no_redirect
     from asqav.client._transport import _join_url
 
     base = resolve_api_base()
@@ -2470,8 +2472,6 @@ def _session_request(
         data=body if method in {"POST", "PATCH", "PUT", "DELETE"} else None,
     )
     try:
-        from asqav._http import open_no_redirect
-
         raw = open_no_redirect(req, timeout=30).decode("utf-8")
     except urllib.error.HTTPError as exc:
         try:
@@ -2618,14 +2618,15 @@ def keys_generate(
         raise typer.Exit(code=1) from exc
 
     if out:
-        from asqav._private_fs import write_private_file
+        from asqav import _private_fs
 
         try:
-            write_private_file(out, kp.private_key_pem)
+            _private_fs.write_private_file(out, kp.private_key_pem)
         except OSError as exc:
             print(f"Error writing key file: {exc}")
             raise typer.Exit(code=1) from exc
-        print(f"Private key written to {out} (mode 0600).")
+        mode = " (mode 0600)" if _private_fs.POSIX_MODES else ""
+        print(f"Private key written to {out}{mode}.")
 
     print("--- public key ---")
     sys.stdout.write(kp.public_key_pem.decode("utf-8", errors="replace"))
@@ -2819,6 +2820,7 @@ def migrate_run(
 
     # `_post` cannot inject headers, so use urllib with X-Maintenance-Key.
     from asqav import init as _init
+    from asqav._http import open_no_redirect
     from asqav.client._transport import _join_url
 
     api_key = resolve_api_key()
@@ -2846,8 +2848,6 @@ def migrate_run(
         data=b"{}",
     )
     try:
-        from asqav._http import open_no_redirect
-
         body = open_no_redirect(req, timeout=60).decode("utf-8")
     except urllib.error.HTTPError as exc:
         try:
@@ -3044,6 +3044,7 @@ def compliance_download(
 
     _init_sdk()
     from asqav import client as _client_mod
+    from asqav._http import open_no_redirect
 
     url = _client_mod._transport._join_url(
         _client_mod._transport._api_base,
@@ -3056,8 +3057,6 @@ def compliance_download(
         headers={"X-API-Key": _client_mod._transport._api_key or "", "User-Agent": USER_AGENT},
     )
     try:
-        from asqav._http import open_no_redirect
-
         data = open_no_redirect(req, timeout=60)
     except urllib.error.HTTPError as exc:
         try:

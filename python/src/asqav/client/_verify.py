@@ -34,6 +34,7 @@ def _fetch_verification(url: str) -> dict[str, Any]:
             raise _connection_error(url, exc) from exc
         if response.status_code == 404:
             raise APIError("Signature not found", 404)
+        _transport._refuse_redirect(response)
         if response.status_code >= 400:
             status = response.status_code
             raise APIError(_error_message(status, response.text), status)

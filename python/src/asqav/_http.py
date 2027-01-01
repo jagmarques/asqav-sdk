@@ -29,19 +29,23 @@ def require_secure_url(url: str) -> None:
     )
 
 
-def _origin(url: str) -> tuple[str, str, int | None]:
-    parts = urlsplit(url)
+def _origin(url: str) -> tuple[str, str, int | None] | None:
+    """Scheme, host and port of url, or None when it names no valid origin."""
     try:
+        parts = urlsplit(url)
         port = parts.port
     except ValueError:
-        return "", "", -1
-    if port is None:
-        port = _DEFAULT_PORTS.get(parts.scheme.lower())
-    return parts.scheme.lower(), (parts.hostname or "").lower(), port
+        return None
+    if not parts.hostname:
+        return None
+    scheme = parts.scheme.lower()
+    return scheme, parts.hostname.lower(), _DEFAULT_PORTS.get(scheme) if port is None else port
 
 
 def same_origin(left: str, right: str) -> bool:
-    return _origin(left) == _origin(right)
+    """Compare two origins; a URL without a valid one never matches."""
+    origin = _origin(left)
+    return origin is not None and origin == _origin(right)
 
 
 class RedirectRefused(urllib.error.URLError):

@@ -10,7 +10,7 @@ import {
   checkPayloadDigest,
   counterpartyEnvelopeHash,
 } from "../src/verifier/vrShim.js";
-import { BINDING_SCOPE, PROFILE_VERSION } from "../src/counterparty.js";
+import { BINDING_SCOPE, PROFILE_VERSION, termsDigestOf } from "../src/counterparty.js";
 import { asqavJcs } from "../src/verifier/canonical.js";
 import { verify } from "../src/verifier/core.js";
 import { ADAPTERS } from "../src/verifier/index.js";
@@ -212,47 +212,49 @@ describe("receipt-internal integrity parity", () => {
     expect(axis.result, axis.note).toBe("PASS");
   });
 
-  it("rejects a genuinely signed receipt with tampered counterparty terms", () => {
+  // Every other axis passes here, so the binding alone decides the verdict
+  function verifiedWithBinding(change: Record<string, unknown>) {
     const originator = receipt();
+    const terms = { fee: "0.50" };
     const binding = {
       scope: BINDING_SCOPE,
       receipt_ref: "sig_origin",
       envelope_hash: counterpartyEnvelopeHash(originator),
       profile_version: PROFILE_VERSION,
-      terms: { fee: "0.50" },
-      terms_digest: Buffer.alloc(32).toString("base64"),
+      terms,
+      terms_digest: termsDigestOf(terms),
+      ...change,
     };
     const { doc, provider } = genuinelySigned(
       { hash: HONEST, size: asqavJcs(CTX).length },
-      { counterparty_binding: binding },
+      { mode: "payload", counterparty_binding: binding },
     );
-    const r = verifyReceiptOffline(doc, provider, null, originator);
-    expect(r.axes.find((a) => a.axis === "signature")!.result).toBe("PASS");
-    const axis = r.axes.find((a) => a.axis === "counterparty")!;
-    expect(axis.result, axis.note).toBe("FAIL");
-    expect(axis.failureClass).toBe("invalid");
-    expect(axis.note).toContain("counterparty_terms_mismatch");
-    expect(r.verdict).toBe("unverified");
+    const result = verifyReceiptOffline(doc, provider, null, originator);
+    return { result, axis: result.axes.find((a) => a.axis === "counterparty")! };
+  }
+
+  it("verifies a signed receipt whose counterparty terms match", () => {
+    const { result, axis } = verifiedWithBinding({});
+    expect(axis.result, axis.note).toBe("PASS");
+    expect(result.verdict, JSON.stringify(result.axes)).toBe("verified");
   });
 
-  it("does not verify a genuinely signed receipt with an unsupported profile version", () => {
-    const originator = receipt();
-    const binding = {
-      scope: BINDING_SCOPE,
-      receipt_ref: "sig_origin",
-      envelope_hash: counterpartyEnvelopeHash(originator),
-      profile_version: "9.9",
-    };
-    const { doc, provider } = genuinelySigned(
-      { hash: HONEST, size: asqavJcs(CTX).length },
-      { counterparty_binding: binding },
-    );
-    const r = verifyReceiptOffline(doc, provider, null, originator);
-    expect(r.axes.find((a) => a.axis === "signature")!.result).toBe("PASS");
-    const axis = r.axes.find((a) => a.axis === "counterparty")!;
-    expect(axis.result, axis.note).toBe("SKIPPED");
-    expect(axis.failureClass).toBe("unverifiable");
-    expect(axis.note).toContain("profile_unsupported");
-    expect(r.verdict).toBe("unverified");
+  it.each([
+    [
+      "tampered terms",
+      { terms_digest: Buffer.alloc(32).toString("base64") },
+      "FAIL",
+      "invalid",
+      "counterparty_terms_mismatch",
+    ],
+    ["an unsupported profile version", { profile_version: "9.9" }, "SKIPPED", "unverifiable", "profile_unsupported"],
+  ])("does not verify a signed receipt with %s", (_name, change, state, failureClass, note) => {
+    const { result, axis } = verifiedWithBinding(change);
+    expect(axis.result, axis.note).toBe(state);
+    expect(axis.note).toContain(note);
+    expect(axis.failureClass).toBe(failureClass);
+    expect(result.verdict).toBe("unverified");
+    expect(result.failureClass).toBe(failureClass);
+    expect(result.firstFailingEdge).toBe("counterparty");
   });
 });

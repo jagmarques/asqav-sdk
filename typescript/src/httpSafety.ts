@@ -1,3 +1,5 @@
+// URL, path-id and redirect guards shared by every SDK request.
+
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
 
 function isLoopbackHost(hostname: string): boolean {
@@ -43,7 +45,7 @@ export function isSameOrigin(requested: string, actual: string | null | undefine
 
 export class UnsafeUrlError extends Error {
   constructor(url: string) {
-    super(`API base URL must use https (http allowed only for loopback hosts): ${url}`);
+    super(`URL must use https (http is allowed only for loopback API hosts): ${url}`);
     this.name = "UnsafeUrlError";
   }
 }
@@ -53,6 +55,11 @@ export class RedirectRefusedError extends Error {
     super(message);
     this.name = "RedirectRefusedError";
   }
+}
+
+/** True when safeFetch itself refused, as opposed to a network failure. */
+export function isRefusedFetch(err: unknown): err is UnsafeUrlError | RedirectRefusedError {
+  return err instanceof UnsafeUrlError || err instanceof RedirectRefusedError;
 }
 
 /** Fetch a service URL with https, same-origin and 3xx redirect guards. */

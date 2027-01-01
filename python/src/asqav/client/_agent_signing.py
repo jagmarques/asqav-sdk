@@ -5,27 +5,14 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from .. import hooks as _hooks
 from ..phases import sign_with_phases as _sign_with_phases
 from . import _transport
 from ._agent_sign import _signature_response
-from ._common import _hash_value, logger
-from ._errors import require_list, require_object
+from ._common import _hash_value
+from ._errors import _wrong_shape, require_list, require_object
 from ._models import SignatureResponse
 from ._sign_body import _build_sign_body, _prepare_sign_context
-
-
-def _dispatch_after_each(
-    action_types: list[str], results: list[SignatureResponse | None]
-) -> None:
-    from .. import hooks as _hooks_mod
-
-    for action_type, response in zip(action_types, results):
-        if response is None:
-            continue
-        try:
-            _hooks_mod._dispatch_after(action_type, response)
-        except Exception:
-            logger.warning("asqav after-hook dispatch failed (fail-open)", exc_info=True)
 
 
 class _AgentSigning:
@@ -117,7 +104,14 @@ class _AgentSigning:
                 results.append(None)
             else:
                 results.append(_signature_response(sig))
-        _dispatch_after_each(action_types, results)
+        # Results match actions by position, a short list would mix them up
+        if results and len(results) != len(action_types):
+            raise _wrong_shape(
+                f"sign-batch answered {len(results)} results for {len(action_types)} actions"
+            )
+        for action_type, response in zip(action_types, results):
+            if response is not None:
+                _hooks._dispatch_after(action_type, response)
         return results
 
     def sign_output(

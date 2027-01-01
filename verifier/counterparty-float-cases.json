@@ -1,10 +1,24 @@
 {
-  "note": "Expected values are the output of asqav.counterparty.compute_envelope_hash on json.loads of each payload text; python/tests/test_counterparty_float_parity.py recomputes them, and typescript/tests/counterparty-rawfloat.test.ts feeds the same text through the float-preserving parser. nest builds junk as wrappers nested objects around {\"leaf\": LEAF} or wrappers nested arrays around LEAF.",
+  "note": "Expected values are the output of asqav.counterparty.compute_envelope_hash on json.loads of each payload text; python/tests/test_counterparty_float_parity.py recomputes them, and typescript/tests/counterparty-rawfloat.test.ts feeds the same text through the float-preserving parser. nest builds junk as wrappers nested objects around {\"leaf\": LEAF} or wrappers nested arrays around LEAF. terms_cases hold the output of terms_digest_of on the parsed terms text.",
   "signature": {
     "alg": "ML-DSA-65",
     "kid": "k1",
     "sig": "AAAA"
   },
+  "terms_cases": [
+    {
+      "name": "integer negative zero",
+      "terms_text": "{\"amount\":-0}",
+      "terms_digest": "5qMSsdRSqnBeEdBF8Zup9wl/u8On75Vlc8mObYEgO2o=",
+      "error": null
+    },
+    {
+      "name": "float negative zero",
+      "terms_text": "{\"amount\":-0.0}",
+      "terms_digest": null,
+      "error": "negative zero"
+    }
+  ],
   "cases": [
     {
       "name": "decimal 1.0",

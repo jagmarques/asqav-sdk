@@ -1,0 +1,198 @@
+"""verify_attestation binds the whole document to what the cloud signed."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from typing import Any
+
+import pytest
+
+from asqav import client
+from asqav.client import _transport, _verify
+from tests._security_helpers import caught
+
+AGENT = "agt_att"
+SESSION = "sess_att"
+SIGNATURE = "c2ln-bmF0_dXJl"
+MODES = [("hash-only", False), ("full-payload", True), ("full-payload", False)]
+MODE_IDS = ["hash row", "payload row", "row without stored payload"]
+
+
+class Cloud:
+    """Signs what the SDK sends and answers /verify as the live API does."""
+
+    def __init__(self, stores_payload: bool) -> None:
+        self.stores_payload = stores_payload
+        self.body: dict[str, Any] = {}
+        self.attested: dict[str, Any] = {}
+        self.listed = ["sig_member"]
+
+    def get(self, path: str) -> Any:
+        if path == f"/agents/{AGENT}":
+            return {
+                "agent_id": AGENT, "name": "att-agent", "public_key": "pk_att", "key_id": "kid",
+                "algorithm": "ML-DSA-65", "capabilities": [], "created_at": 1700000000.0,
+            }
+        assert path == f"/sessions/{SESSION}/signatures"
+        return [
+            {
+                "signature_id": sig_id, "agent_id": AGENT, "action_id": "act_1",
+                "action_type": "api:call", "payload": None, "algorithm": "ML-DSA-65",
+                "signed_at": 1700000000.5, "signature_preview": "c2ln",
+                "verification_url": f"https://verify.test/{sig_id}",
+            }
+            for sig_id in self.listed
+        ]
+
+    def post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
+        assert path == f"/agents/{AGENT}/sign"
+        self.body = body
+        answer = {
+            "signature": {"alg": "ML-DSA-65", "kid": "iss_1", "sig": SIGNATURE},
+            "signature_id": "sig_att", "action_id": "act_2", "timestamp": 1700000001.0,
+            "verification_url": "https://verify.test/sig_att", "compliance_mode": True,
+        }
+        self.attested = self.row("sig_att", body["action_type"])
+        self.attested["execution_evidence"] = {
+            "present": True, "label": "digest_present", "result_digest": body["result_digest"],
+            "result_bound": False, "none_by_design": False,
+        }
+        if "hash" in body:
+            self.attested["payload"] = {"mode": "hash", "hash": body["hash"]}
+        elif self.stores_payload:
+            self.attested["payload"] = body["context"]
+        return answer
+
+    @staticmethod
+    def row(sig_id: str, action_type: str) -> dict[str, Any]:
+        return {
+            "signature_id": sig_id, "agent_id": None, "agent_name": "att-agent",
+            "action_id": None, "action_type": action_type, "payload": None,
+            "signature": SIGNATURE, "algorithm": "ML-DSA-65",
+            "signed_at": "2027-01-01T00:00:00Z", "verified": True,
+            "verification_url": f"https://verify.test/{sig_id}",
+        }
+
+    def verify(self, url: str) -> dict[str, Any]:
+        sig_id = url.rsplit("/", 1)[1]
+        return self.attested if sig_id == "sig_att" else self.row(sig_id, "api:call")
+
+
+def _use(monkeypatch: pytest.MonkeyPatch, mode: str, stores_payload: bool) -> Cloud:
+    cloud = Cloud(stores_payload)
+    monkeypatch.setattr(_transport, "_mode", mode)
+    monkeypatch.setattr(_transport, "_get", cloud.get)
+    monkeypatch.setattr(_transport, "_post", cloud.post)
+    monkeypatch.setattr(_verify, "_fetch_verification", cloud.verify)
+    return cloud
+
+
+@pytest.fixture
+def cloud(monkeypatch: pytest.MonkeyPatch) -> Cloud:
+    return _use(monkeypatch, "hash-only", stores_payload=False)
+
+
+def _generate() -> dict[str, Any]:
+    """A document as a holder gets it, after one trip through JSON."""
+    return json.loads(json.dumps(client.generate_attestation(AGENT, session_id=SESSION)))
+
+
+def _rehash(document: dict[str, Any]) -> None:
+    content = {
+        key: value
+        for key, value in document.items()
+        if key not in ("attestation_hash", "attestation_signature")
+    }
+    text = json.dumps(content, sort_keys=True, separators=(",", ":"))
+    document["attestation_hash"] = hashlib.sha256(text.encode()).hexdigest()
+
+
+@pytest.mark.parametrize(("mode", "stores_payload"), MODES, ids=MODE_IDS)
+def test_a_genuine_document_is_valid_and_a_changed_one_is_not(
+    monkeypatch, mode: str, stores_payload: bool
+) -> None:
+    cloud = _use(monkeypatch, mode, stores_payload)
+    document = _generate()
+    assert ("context" in cloud.body) is (mode == "full-payload")
+    assert client.verify_attestation(document) == {
+        "valid": True, "agent_confirmed": False, "signatures_checked": 1, "all_valid": True,
+    }
+    document["agent_name"] = "forged-agent"
+    _rehash(document)
+    assert client.verify_attestation(document)["valid"] is False
+
+
+@pytest.mark.parametrize(
+    ("signer", "valid", "confirmed"),
+    [(AGENT, True, True), (None, True, False), ("agt_other", False, False)],
+    ids=["the same agent", "hidden", "another agent"],
+)
+def test_agent_confirmed_needs_the_api_to_name_the_agent(
+    cloud: Cloud, signer: str | None, valid: bool, confirmed: bool
+) -> None:
+    document = _generate()
+    cloud.attested["agent_id"] = signer
+    result = client.verify_attestation(document)
+    assert (result["valid"], result.get("agent_confirmed")) == (valid, confirmed)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"verified": False},
+        {"action_type": "api:call"},
+        {"signature": "b3RoZXI"},
+        {"execution_evidence": None},
+        {"execution_evidence": {"present": False, "label": "absent", "result_digest": None}},
+    ],
+    ids=["unverified", "other action", "other signature", "no evidence", "no result digest"],
+)
+def test_an_answer_that_does_not_cover_the_document_is_refused(
+    cloud: Cloud, change: dict[str, Any]
+) -> None:
+    document = _generate()
+    assert client.verify_attestation(document)["valid"] is True
+    cloud.attested.update(change)
+    assert client.verify_attestation(document)["valid"] is False
+
+
+def test_another_embedded_signature_is_refused(cloud: Cloud) -> None:
+    document = _generate()
+    document["attestation_signature"]["signature"]["sig"] = "b3RoZXI"
+    assert client.verify_attestation(document)["valid"] is False
+
+
+@pytest.mark.parametrize("embedded", ["c2ln+bmF0/dXJl", "c2ln-bmF0_dXJl=="])
+def test_the_other_text_forms_of_the_signature_still_match(cloud: Cloud, embedded: str) -> None:
+    document = _generate()
+    document["attestation_signature"]["signature"] = embedded
+    assert client.verify_attestation(document)["valid"] is True
+
+
+@pytest.mark.parametrize("sig_id", [".", "..", "", None, 7])
+def test_an_unusable_id_is_a_failed_check_not_an_error(cloud: Cloud, sig_id: Any) -> None:
+    document = _generate()
+    document["attestation_signature"]["signature_id"] = sig_id
+    document["signatures"].append({"signature_id": sig_id})
+    _rehash(document)
+    results: list[dict[str, Any]] = []
+    error = caught(lambda: results.append(client.verify_attestation(document)))
+    assert error is None
+    assert (results[0]["valid"], results[0]["all_valid"]) == (False, False)
+    assert results[0]["signatures_checked"] == 1
+
+
+def test_text_that_cannot_be_signed_is_not_valid(cloud: Cloud) -> None:
+    document = _generate()
+    document["agent_name"] = "\ud800"
+    _rehash(document)
+    results: list[dict[str, Any]] = []
+    error = caught(lambda: results.append(client.verify_attestation(document)))
+    assert error is None and results[0]["valid"] is False
+
+
+def test_an_empty_signature_list_is_not_all_valid(cloud: Cloud) -> None:
+    cloud.listed = []
+    result = client.verify_attestation(_generate())
+    assert (result["valid"], result["signatures_checked"], result["all_valid"]) == (True, 0, False)

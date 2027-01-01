@@ -1,15 +1,43 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { _resetForTests, Agent, fetchJwks, init, request, verify } from "../src/index.js";
+import {
+  _resetForTests, Agent, fetchJwks, init, postAppliedAttestation, request, verify, verifySignature,
+} from "../src/index.js";
 import { RedirectRefusedError, safeFetch, UnsafeUrlError } from "../src/httpSafety.js";
+import { jsonResponse } from "./helpers/jsonResponse.js";
 
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
+const BAD_ID = "../x?y=1";
+const ENCODED_ID = "..%2Fx%3Fy%3D1";
+
+function agentWithId(agentId: string): Agent {
+  return Agent.attach({
+    agent_id: agentId, name: "n", public_key: "pk", key_id: "kid",
+    algorithm: "ml-dsa-65", capabilities: [], created_at: "2026-01-01",
   });
 }
+
+async function endBadSession(): Promise<unknown> {
+  const agent = agentWithId("agt_1");
+  (agent as unknown as { sessionId: string }).sessionId = BAD_ID;
+  return agent.endSession();
+}
+
+const ID_CASES: Array<[string, () => Promise<unknown>, string]> = [
+  ["get agent", () => Agent.get(BAD_ID), `/agents/${ENCODED_ID}`],
+  ["sign", () => agentWithId(BAD_ID).sign({ actionType: "t" }), `/agents/${ENCODED_ID}/sign`],
+  ["countersign agent", () => agentWithId(BAD_ID).countersign("sig_1"), `/agents/${ENCODED_ID}/countersign/sig_1`],
+  ["countersign signature", () => agentWithId("agt_1").countersign(BAD_ID), `/agents/agt_1/countersign/${ENCODED_ID}`],
+  ["revoke", () => agentWithId(BAD_ID).revoke(), `/agents/${ENCODED_ID}/revoke`],
+  ["preflight", () => agentWithId(BAD_ID).preflight("t"), `/agents/${ENCODED_ID}/status`],
+  ["end session", endBadSession, `/sessions/${ENCODED_ID}`],
+  ["verifySignature", () => verifySignature(BAD_ID), `/verify/${ENCODED_ID}`],
+  ["verify", () => verify(BAD_ID), `/verify/${ENCODED_ID}`],
+  ["applied attestation", () => postAppliedAttestation({
+    signatureId: BAD_ID, appliedAt: "2026-01-01T00:00:00Z", outcome: "success",
+    executorPubkeyB64: "cGs=", executorAlgorithm: "ed25519", signatureB64: "c2ln",
+  }), `/signatures/${ENCODED_ID}/applied-attestation`],
+];
 
 function responseFrom(finalUrl: string, body: unknown = { ok: true }): Response {
   const response = jsonResponse(body);
@@ -102,23 +130,11 @@ describe("transport URL and redirect safety", () => {
     ).rejects.toThrow(/redirect/i);
   });
 
-  it("encodes dot-segment path identifiers", async () => {
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
-      jsonResponse({
-        agent_id: "agt_fixture",
-        name: "n",
-        public_key: "pk",
-        key_id: "kid",
-        algorithm: "ml-dsa-65",
-        capabilities: [],
-        created_at: "2026-01-01",
-      }),
-    );
+  it.each(ID_CASES)("%s sends the id as one path segment", async (_name, call, route) => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => jsonResponse({}));
     init({ apiKey: "sk_test", baseUrl: "https://api.example.test/api/v1" });
-    await Agent.get("../suspend");
-    const url = String(fetchSpy.mock.calls[0][0]);
-    expect(url).toContain("/agents/..%2Fsuspend");
-    expect(url).not.toContain("/../");
+    await call().catch(() => undefined);
+    expect(fetchSpy.mock.calls[0][0]).toBe(`https://api.example.test/api/v1${route}`);
   });
 
   it.each(["..", ".", ""])("refuses the path identifier %j without a fetch", async (bad) => {
@@ -231,7 +247,9 @@ describe("safeFetch helper", () => {
   });
 
   it("returns a same-origin 2xx response", async () => {
-    vi.spyOn(globalThis, "fetch").mockImplementation(async () => jsonResponse({ ok: true }));
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      responseFrom("https://api.example.test/x"),
+    );
     const response = await safeFetch("https://api.example.test/x");
     expect(response.status).toBe(200);
   });

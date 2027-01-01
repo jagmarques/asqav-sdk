@@ -146,6 +146,14 @@ def test_member_that_is_no_list_is_a_response_error(server: Server, name: str) -
     assert isinstance(outcome(CALLS[name]), asqav.AsqavResponseError)
 
 
+@pytest.mark.parametrize("name", CALLS)
+def test_negctl_redirect_with_a_valid_body_is_refused(server: Server, name: str) -> None:
+    server.answer(VERIFIED, 302)
+    error = outcome(CALLS[name])
+    assert isinstance(error, asqav.APIError)
+    assert error.status_code == 302
+
+
 @pytest.mark.parametrize("status", [200, 400, 502])
 @pytest.mark.parametrize("name", ["verify_signature", "async verify", "get_agent"])
 def test_deeply_nested_answer_is_a_client_error(server: Server, name: str, status: int) -> None:

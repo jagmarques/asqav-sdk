@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Callable
 from uuid import uuid4
 
+from . import _private_fs
 from ._private_fs import write_private_file
 from .client._errors import refuse_lone_surrogate
 
@@ -140,8 +141,8 @@ def _load_or_create_local_ed25519(
         encryption_algorithm=serialization.NoEncryption(),
     )
     tmp = key_path.parent / f".{key_path.name}.{uuid4().hex[:8]}.tmp"
+    write_private_file(tmp, pem)
     try:
-        write_private_file(tmp, pem)
         os.link(tmp, key_path)
     except FileExistsError:
         return _load_ed25519_pem(key_path, serialization, Ed25519PrivateKey)
@@ -246,10 +247,11 @@ class LocalQueue:
         )
         self.queue_dir = _validated_queue_dir(resolved)
         self.queue_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        # Items carry agent context: the queue dir is owner-only.
         with contextlib.suppress(OSError):
-            os.chmod(self.queue_dir, 0o700)
-        mode = stat.S_IMODE(os.stat(self.queue_dir).st_mode)
-        if mode != 0o700:
+            self.queue_dir.chmod(0o700)
+        mode = stat.S_IMODE(self.queue_dir.stat().st_mode)
+        if _private_fs.POSIX_MODES and mode != 0o700:
             raise PermissionError(
                 f"refusing queue dir {self.queue_dir}: mode is {mode:04o}, not 0700; "
                 "point ASQAV_QUEUE_DIR at a directory this user owns"
