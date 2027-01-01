@@ -229,7 +229,7 @@ format.
 ### Binary build (CI)
 
 `.github/workflows/build-verifier-binary.yml` builds the same `--onefile` binary
-for Linux arm64 on the self-hosted `hz-ci-light` runner on a `verifier-binary-*`
-tag or via `workflow_dispatch`, verifies the real ML-DSA-65 prod vector through it,
-and uploads it as a workflow artifact (and a release asset on a tag). macOS and
-Windows binaries are not built by CI.
+for Linux arm64 on the self-hosted release runner, for a `verifier-binary-*` tag
+only. A `workflow_dispatch` needs that tag as its ref too. The run verifies the real
+ML-DSA-65 prod vector through the binary and uploads it as a workflow artifact and
+a release asset. macOS and Windows binaries are not built by CI.
