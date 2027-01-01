@@ -141,10 +141,11 @@ def test_negctl_an_answer_about_another_signature_is_an_input_error(verify_id, c
     assert opened == [f"{API_BASE}/verify/sig_a"]
 
 
-def test_the_id_to_fetch_is_one_path_segment(verify_id) -> None:
-    code, opened = verify_id(BAD_ID, BAD_ID)
+def test_the_id_to_fetch_is_one_path_segment(verify_id, capsys) -> None:
+    _code, opened = verify_id(BAD_ID, BAD_ID)
     assert opened == [f"{API_BASE}/verify/{ENCODED_ID}"]
-    assert code != 2
+    # The answer is taken and judged, an input error stops before this line
+    assert "canonical bytes: sha256:" in capsys.readouterr().out
 
 
 def test_negctl_a_dot_segment_as_the_id_sends_nothing(verify_id, capsys) -> None:

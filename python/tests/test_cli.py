@@ -17,6 +17,19 @@ from asqav.credentials import resolve_api_base
 runner = CliRunner()
 
 
+def _answer_at_the_url_asked(mock_open: MagicMock, body: bytes = b"{}") -> None:
+    """Each answer names the URL of its request, as urllib's does."""
+
+    def answer(request, **_kwargs) -> MagicMock:
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.read.return_value = body
+        response.geturl.return_value = request.full_url
+        return response
+
+    mock_open.side_effect = answer
+
+
 # === Version ===
 
 
@@ -575,6 +588,7 @@ def test_doctor_all_pass(
 ) -> None:
     mock_health.return_value = {"status": "ok"}
     mock_urllib_req.return_value = []
+    _answer_at_the_url_asked(mock_urlopen)
     result = runner.invoke(app, ["doctor"], env={"ASQAV_API_KEY": "sk_test"})
     assert result.exit_code == 0
     assert "PASS" in result.output
@@ -1681,11 +1695,8 @@ def test_migrate_run_rejects_unknown(monkeypatch) -> None:
 def test_migrate_run_v3_22_calls_endpoint(
     mock_init: MagicMock, mock_urlopen: MagicMock, monkeypatch
 ) -> None:
-    response = MagicMock()
-    response.read.return_value = b'{"status": "ok", "applied": 1, "migration": "v3-22"}'
-    response.__enter__ = lambda self: response
-    response.__exit__ = lambda *a: None
-    mock_urlopen.return_value = response
+    body = b'{"status": "ok", "applied": 1, "migration": "v3-22"}'
+    _answer_at_the_url_asked(mock_urlopen, body)
 
     result = runner.invoke(
         app,

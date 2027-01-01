@@ -65,6 +65,10 @@ const BINDING_MEMBERS = new Set([
 ]);
 
 function rejectNegativeZero(value: unknown, parent?: object): void {
+  if (isRawFloatLeaf(value)) {
+    rejectNegativeZero(value.value);
+    return;
+  }
   if (typeof value === "number" && Object.is(value, -0)) {
     // Plain -0 in a float-preserving parse was the integer -0, Python's 0
     if (parent === undefined || !isPreservedContainer(parent)) {

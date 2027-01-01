@@ -6,6 +6,7 @@ import {
   type InitOptions,
 } from "../src/index.js";
 import { canonicalizeAction } from "../src/canonicalize.js";
+import { answerAt } from "./helpers/jsonResponse.js";
 
 const tenants = {
   A: { apiKey: "fixture-key-A-not-a-credential", baseUrl: "https://tenant-a.invalid/api/v1" },
@@ -32,11 +33,6 @@ function deferred() {
 
 function configure(tenant: Tenant, extra: Partial<InitOptions> = {}) {
   init({ ...tenants[tenant], mode: "full-payload", ...extra });
-}
-
-/** Tenant requests overlap, so each answer names its own URL */
-function answerAt(url: URL, body: unknown): Response {
-  return Object.defineProperty(Response.json(body), "url", { value: url.href });
 }
 
 beforeEach(() => {
