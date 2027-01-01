@@ -40,7 +40,7 @@ VERIFIED = {
     "algorithm": "ml-dsa-65",
     "signed_at": 1.0,
     "verified": True,
-    "verification_url": "http://stub.invalid/verify/sig_1",
+    "verification_url": "https://stub.invalid/verify/sig_1",
     "verification_detail": DETAIL,
     "execution_evidence": {"present": False, "label": "none"},
 }
@@ -68,10 +68,10 @@ class Server:
 def server(monkeypatch: pytest.MonkeyPatch) -> Server:
     server = Server()
     transport = httpx.MockTransport(server)
-    client = httpx.Client(transport=transport, base_url="http://stub.invalid")
+    client = httpx.Client(transport=transport, base_url="https://stub.invalid")
     real_async = httpx.AsyncClient
     monkeypatch.setattr(_transport, "_api_key", "stub")
-    monkeypatch.setattr(_transport, "_api_base", "http://stub.invalid")
+    monkeypatch.setattr(_transport, "_api_base", "https://stub.invalid")
     monkeypatch.setattr(_transport, "_client", client)
     monkeypatch.setattr(httpx, "get", lambda url, **_: client.get(url))
     monkeypatch.setattr(
@@ -144,6 +144,14 @@ def test_member_that_is_no_list_is_a_response_error(server: Server, name: str) -
     assert outcome(CALLS[name]) == []
     server.answer({"agents": None, "signatures": None})
     assert isinstance(outcome(CALLS[name]), asqav.AsqavResponseError)
+
+
+@pytest.mark.parametrize("name", CALLS)
+def test_negctl_redirect_with_a_valid_body_is_refused(server: Server, name: str) -> None:
+    server.answer(VERIFIED, 302)
+    error = outcome(CALLS[name])
+    assert isinstance(error, asqav.APIError)
+    assert error.status_code == 302
 
 
 @pytest.mark.parametrize("status", [200, 400, 502])
@@ -225,15 +233,18 @@ def test_urllib_route_maps_malformed_answers(
     monkeypatch: pytest.MonkeyPatch, server: Server
 ) -> None:
     import io
-    import urllib.request
 
     monkeypatch.setattr(_transport, "_HTTPX_AVAILABLE", False)
     for body in (b"\xff", b"<html>", DEEP.encode()):
-        monkeypatch.setattr(urllib.request, "urlopen", lambda *_, **__: io.BytesIO(body))
+        monkeypatch.setattr(
+            "asqav._http._NO_REDIRECT_OPENER",
+            SimpleNamespace(open=lambda *_, **__: io.BytesIO(body)),
+        )
         assert isinstance(outcome(CALLS["verify_signature"]), asqav.AsqavResponseError)
         assert isinstance(outcome(CALLS["get_agent"]), asqav.AsqavResponseError)
     monkeypatch.setattr(
-        urllib.request, "urlopen", lambda *_, **__: io.BytesIO(json.dumps(VERIFIED).encode())
+        "asqav._http._NO_REDIRECT_OPENER",
+        SimpleNamespace(open=lambda *_, **__: io.BytesIO(json.dumps(VERIFIED).encode())),
     )
     assert _verify.verify("sig_1")["verified"] is True
 
@@ -307,7 +318,7 @@ SIGNED = {
     "signature_id": "sig_1",
     "action_id": "act_1",
     "timestamp": 1.0,
-    "verification_url": "http://stub.invalid/verify/sig_1",
+    "verification_url": "https://stub.invalid/verify/sig_1",
 }
 YES_NO_CALLS: dict[str, tuple[Callable[[], Any], Any, Callable[[Any], Any]]] = {
     "approval": (CALLS["approve_action"], APPROVAL, lambda b: b),

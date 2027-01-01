@@ -19,6 +19,7 @@ except ImportError:
     # Exit 1 does not block the harness, so the PreToolUse gate must exit 2.
     sys.exit(2 if sys.argv[1:3] == ["hook", "pretool"] else 1)
 
+from asqav import _http
 from asqav.client import UnsignableTextError
 from asqav.code_authorship import CODE_AUTHORSHIP_WRITE_SCOPE
 from asqav.credentials import resolve_api_key
@@ -272,6 +273,7 @@ def _fetch_jwks(timeout: float) -> dict[str, Any]:
 
     stop = time.monotonic() + timeout
     base = _jwks_url()
+    _http.require_secure_url(base)
     keys: list[dict[str, Any]] = []
     offset = 0
     for _ in range(_JWKS_PAGE_CAP):
@@ -280,16 +282,26 @@ def _fetch_jwks(timeout: float) -> dict[str, Any]:
             raise HookDeadlineExceeded(f"JWK Set fetch outlived its {timeout:g}s budget")
         url = base if not offset else f"{base}?offset={offset}"
         request = urllib.request.Request(url, headers={"User-Agent": "asqav-hook"})
-        with urllib.request.urlopen(
+        raw = _http.open_no_redirect(
             request, timeout=max(min(left, timeout), _MIN_SOCKET_TIMEOUT_SECONDS)
-        ) as response:
-            page = json_mod.loads(response.read().decode("utf-8"))
-        keys.extend(page.get("keys") or [])
+        )
+        page = json_mod.loads(raw.decode("utf-8"))
+        keys.extend(_validated_jwks_keys(page))
         nxt = page.get("next_offset")
         if not isinstance(nxt, int) or nxt <= offset:
             break
         offset = nxt
     return {"keys": keys}
+
+
+def _validated_jwks_keys(page: Any) -> list[dict[str, Any]]:
+    """Return a page's key list only when every entry is an object."""
+    if not isinstance(page, dict):
+        raise ValueError("JWK Set page must be a JSON object")
+    keys = page.get("keys")
+    if not isinstance(keys, list) or not all(isinstance(k, dict) for k in keys):
+        raise ValueError("JWK Set page keys must be a list of objects")
+    return keys
 
 
 def _read_jwks_cache() -> dict[str, Any] | None:
@@ -299,22 +311,29 @@ def _read_jwks_cache() -> dict[str, Any] | None:
             doc = json_mod.load(fh)
     except (OSError, ValueError):
         return None
+    if not isinstance(doc, dict):
+        return None
     fetched_at = doc.get("fetched_at")
     if not isinstance(fetched_at, (int, float)):
         return None
     if time.time() - fetched_at > _JWKS_CACHE_MAX_AGE_SECONDS:
         return None
-    keys = doc.get("keys")
-    return {"keys": keys} if isinstance(keys, list) else None
+    try:
+        keys = _validated_jwks_keys(doc)
+    except ValueError:
+        return None
+    return {"keys": keys}
 
 
 def _write_jwks_cache(jwks: dict[str, Any]) -> None:
+    keys = _validated_jwks_keys(jwks)
     path = _jwks_cache_path()
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         tmp = f"{path}.tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
-            json_mod.dump({"fetched_at": time.time(), "keys": jwks["keys"]}, fh)
+            json_mod.dump({"fetched_at": time.time(), "keys": keys}, fh)
+        os.chmod(tmp, 0o600)
         os.replace(tmp, path)
     except OSError:
         pass

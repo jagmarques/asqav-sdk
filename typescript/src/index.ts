@@ -28,6 +28,7 @@ import { globMatches } from "./ruleMatch.js";
 import { userAgentHeaders } from "./userAgent.js";
 import { deriveChainHash } from "./replay.js";
 import { resolveApiBase, resolveApiKey } from "./credentials.js";
+import { isAllowedServiceUrl, isRefusedFetch, pathSegment, safeFetch, UnsafeUrlError } from "./httpSafety.js";
 
 export { SDK_VERSION, USER_AGENT, userAgentHeaders } from "./userAgent.js";
 
@@ -1230,6 +1231,7 @@ function resolveConnection(options: InitOptions, fallbackBase: string): Config {
     );
   }
   const baseUrl = options.baseUrl ?? fallbackBase;
+  if (!isAllowedServiceUrl(baseUrl)) throw new AsqavError(new UnsafeUrlError(baseUrl).message);
   const mode = resolveMode(
     baseUrl,
     process.env.ASQAV_MODE ?? null,
@@ -1329,12 +1331,13 @@ async function requestWithConnection<T>(
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     let response: Response;
     try {
-      response = await fetch(url, {
+      response = await safeFetch(url, {
         method,
         headers,
         body: body !== undefined ? JSON.stringify(body) : undefined,
       });
     } catch (err) {
+      if (isRefusedFetch(err)) throw new AsqavError(err.message);
       lastError = err instanceof Error ? err : new Error(String(err));
       if (attempt < MAX_ATTEMPTS) {
         await sleep(2 ** (attempt - 1) * 250);
@@ -2330,7 +2333,11 @@ async function createAgentWithConnection(connection: Config, options: AgentCreat
 }
 
 async function getAgentWithConnection(connection: Config, agentId: string): Promise<Agent> {
-  const data = await requestWithConnection<AgentData>(connection, "GET", `/agents/${agentId}`);
+  const data = await requestWithConnection<AgentData>(
+    connection,
+    "GET",
+    `/agents/${pathSegment(agentId)}`,
+  );
   return constructAgent(data, connection);
 }
 
@@ -2492,7 +2499,7 @@ export class Agent {
     const data = await requestWithConnection<SignWireResponse>(
       connection,
       "POST",
-      `/agents/${this.agentId}/sign`,
+      `/agents/${pathSegment(this.agentId)}/sign`,
       body,
     );
     const response = mapSignWireToResponse(data);
@@ -2536,7 +2543,12 @@ export class Agent {
       co_signatures?: Array<{ agent_id: string; signature: string; signed_at: string }>;
       countersign_url?: string;
       user_intent_verified?: boolean;
-    }>(this.#connection, "POST", `/agents/${this.agentId}/countersign/${signatureId}`, {});
+    }>(
+      this.#connection,
+      "POST",
+      `/agents/${pathSegment(this.agentId)}/countersign/${pathSegment(signatureId)}`,
+      {},
+    );
 
     return {
       signature: requireField<string>(data, "signature"),
@@ -2568,15 +2580,16 @@ export class Agent {
     }
     const sessionId = this.sessionId;
     const data = await requestWithConnection<object>(
-      this.#connection, "PATCH", `/sessions/${sessionId}`, { status: options.status ?? "completed" },
-    );
+      this.#connection, "PATCH", `/sessions/${pathSegment(sessionId)}`, {
+      status: options.status ?? "completed",
+    });
     const session = sessionResponse(data, sessionId);
     this.sessionId = null;
     return session;
   }
 
   async revoke(options: { reason?: string } = {}): Promise<void> {
-    await requestWithConnection(this.#connection, "POST", `/agents/${this.agentId}/revoke`, {
+    await requestWithConnection(this.#connection, "POST", `/agents/${pathSegment(this.agentId)}/revoke`, {
       reason: options.reason ?? "manual",
     });
   }
@@ -2596,7 +2609,7 @@ export class Agent {
       const status = await requestWithConnection<{ revoked?: boolean; suspended?: boolean; suspended_reason?: string }>(
         this.#connection,
         "GET",
-        `/agents/${this.agentId}/status`,
+        `/agents/${pathSegment(this.agentId)}/status`,
       );
       if (typeof status !== "object" || status === null || Array.isArray(status)) {
         // A non-object response is anomalous, so fail closed instead of
@@ -2756,7 +2769,7 @@ export async function verifySignature(signatureId: string): Promise<Verification
       } & Record<string, unknown>
     >;
     algorithm_registry_version?: string;
-  }>("GET", `/verify/${signatureId}`);
+  }>("GET", `/verify/${pathSegment(signatureId)}`);
 
   return {
     signatureId: requireField<string>(data, "signature_id"),
@@ -2829,13 +2842,14 @@ export async function verify(signatureId: string): Promise<{
   verificationUrl?: string;
   chainHash: string | null;
 }> {
-  const url = `${config.baseUrl.replace(/\/+$/, "")}/verify/${signatureId}`;
+  const url = `${config.baseUrl.replace(/\/+$/, "")}/verify/${pathSegment(signatureId)}`;
   let response: Response;
   try {
-    response = await fetch(url, {
+    response = await safeFetch(url, {
       headers: { Accept: "application/json", ...userAgentHeaders() },
     });
   } catch (err) {
+    if (isRefusedFetch(err)) throw new AsqavError(err.message);
     throw new AsqavConnectionError(url, err);
   }
   if (response.status === 404) throw new APIError("Signature not found", 404);
@@ -2908,7 +2922,7 @@ export async function postAppliedAttestation(
       executor_algorithm: string;
       signature_b64: string;
     };
-  }>("POST", `/signatures/${options.signatureId}/applied-attestation`, {
+  }>("POST", `/signatures/${pathSegment(options.signatureId)}/applied-attestation`, {
     applied_at: options.appliedAt,
     outcome: options.outcome,
     error_code: options.errorCode ?? null,
@@ -3031,7 +3045,13 @@ const DEFAULT_JWKS_URL = "https://api.asqav.com/.well-known/jwks.json";
  * public api.asqav.com URL
  */
 export async function fetchJwks(url: string = DEFAULT_JWKS_URL): Promise<Record<string, unknown>> {
-  const res = await fetch(url, { headers: { Accept: "application/json" } });
+  let res: Response;
+  try {
+    res = await safeFetch(url, { headers: { Accept: "application/json" } }, { allowLoopback: false });
+  } catch (err) {
+    if (isRefusedFetch(err)) throw new AsqavError(`fetchJwks: ${err.message}`);
+    throw err;
+  }
   if (!res.ok) throw new Error(`fetchJwks: HTTP ${res.status} from ${url}`);
   return requireObject(await responseJson<Record<string, unknown>>(res));
 }

@@ -1,0 +1,256 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  _resetForTests, Agent, fetchJwks, init, postAppliedAttestation, request, verify, verifySignature,
+} from "../src/index.js";
+import { RedirectRefusedError, safeFetch, UnsafeUrlError } from "../src/httpSafety.js";
+import { jsonResponse } from "./helpers/jsonResponse.js";
+
+const BAD_ID = "../x?y=1";
+const ENCODED_ID = "..%2Fx%3Fy%3D1";
+
+function agentWithId(agentId: string): Agent {
+  return Agent.attach({
+    agent_id: agentId, name: "n", public_key: "pk", key_id: "kid",
+    algorithm: "ml-dsa-65", capabilities: [], created_at: "2026-01-01",
+  });
+}
+
+async function endBadSession(): Promise<unknown> {
+  const agent = agentWithId("agt_1");
+  (agent as unknown as { sessionId: string }).sessionId = BAD_ID;
+  return agent.endSession();
+}
+
+const ID_CASES: Array<[string, () => Promise<unknown>, string]> = [
+  ["get agent", () => Agent.get(BAD_ID), `/agents/${ENCODED_ID}`],
+  ["sign", () => agentWithId(BAD_ID).sign({ actionType: "t" }), `/agents/${ENCODED_ID}/sign`],
+  ["countersign agent", () => agentWithId(BAD_ID).countersign("sig_1"), `/agents/${ENCODED_ID}/countersign/sig_1`],
+  ["countersign signature", () => agentWithId("agt_1").countersign(BAD_ID), `/agents/agt_1/countersign/${ENCODED_ID}`],
+  ["revoke", () => agentWithId(BAD_ID).revoke(), `/agents/${ENCODED_ID}/revoke`],
+  ["preflight", () => agentWithId(BAD_ID).preflight("t"), `/agents/${ENCODED_ID}/status`],
+  ["end session", endBadSession, `/sessions/${ENCODED_ID}`],
+  ["verifySignature", () => verifySignature(BAD_ID), `/verify/${ENCODED_ID}`],
+  ["verify", () => verify(BAD_ID), `/verify/${ENCODED_ID}`],
+  ["applied attestation", () => postAppliedAttestation({
+    signatureId: BAD_ID, appliedAt: "2026-01-01T00:00:00Z", outcome: "success",
+    executorPubkeyB64: "cGs=", executorAlgorithm: "ed25519", signatureB64: "c2ln",
+  }), `/signatures/${ENCODED_ID}/applied-attestation`],
+];
+
+function responseFrom(finalUrl: string, body: unknown = { ok: true }): Response {
+  const response = jsonResponse(body);
+  Object.defineProperty(response, "url", { value: finalUrl });
+  return response;
+}
+
+async function withRedirectServer(
+  run: (base: string, hits: string[]) => Promise<void>,
+): Promise<void> {
+  const hits: string[] = [];
+  const server = createServer((req, res) => {
+    hits.push(req.url ?? "");
+    res.writeHead(302, { Location: "/agents/second" });
+    res.end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  try {
+    await run(`http://127.0.0.1:${port}/api/v1`, hits);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+}
+
+beforeEach(() => {
+  vi.stubEnv("ASQAV_API_KEY", "fixture-key-not-a-credential");
+  vi.stubEnv("ASQAV_API_URL", undefined);
+  vi.stubEnv("ASQAV_API_BASE", undefined);
+  vi.stubEnv("ASQAV_CREDENTIALS_PATH", `/tmp/asqav-sec-${process.pid}-${Date.now()}`);
+  _resetForTests();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  _resetForTests();
+});
+
+describe("transport URL and redirect safety", () => {
+  it("refuses an http API base outside loopback", () => {
+    expect(() =>
+      init({ apiKey: "sk_test", baseUrl: "http://api.example.test/api/v1" }),
+    ).toThrow(/https/i);
+  });
+
+  it("allows an http API base on loopback", () => {
+    expect(() =>
+      init({ apiKey: "sk_test", baseUrl: "http://127.0.0.1:9/api/v1" }),
+    ).not.toThrow();
+  });
+
+  it("sends API requests with manual redirect handling", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => jsonResponse({ ok: true }));
+    init({ apiKey: "sk_test", baseUrl: "https://api.example.test/api/v1" });
+    await request("GET", "/agents");
+    const initArg = fetchSpy.mock.calls[0][1] as RequestInit;
+    expect(initArg.redirect).toBe("manual");
+    expect(new Headers(initArg.headers).get("x-api-key")).toBe("sk_test");
+  });
+
+  it("fetchJwks refuses http and redirects while accepting https", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => jsonResponse({ keys: [] }));
+    await expect(
+      fetchJwks("http://api.example.test/.well-known/jwks.json"),
+    ).rejects.toThrow(/https/i);
+    await expect(
+      fetchJwks("http://127.0.0.1:9/.well-known/jwks.json"),
+    ).rejects.toThrow(/https/i);
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    const ok = await fetchJwks("https://api.example.test/.well-known/jwks.json");
+    expect(ok).toEqual({ keys: [] });
+    expect((fetchSpy.mock.calls[0][1] as RequestInit).redirect).toBe("manual");
+  });
+
+  it("fetchJwks refuses a redirect response", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      new Response("{}", {
+        status: 302,
+        headers: { Location: "http://api.example.test/.well-known/jwks.json" },
+      }),
+    );
+    await expect(
+      fetchJwks("https://api.example.test/.well-known/jwks.json"),
+    ).rejects.toThrow(/redirect/i);
+  });
+
+  it.each(ID_CASES)("%s sends the id as one path segment", async (_name, call, route) => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => jsonResponse({}));
+    init({ apiKey: "sk_test", baseUrl: "https://api.example.test/api/v1" });
+    await call().catch(() => undefined);
+    expect(fetchSpy.mock.calls[0][0]).toBe(`https://api.example.test/api/v1${route}`);
+  });
+
+  it.each(["..", ".", ""])("refuses the path identifier %j without a fetch", async (bad) => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    init({ apiKey: "sk_test", baseUrl: "https://api.example.test/api/v1" });
+    await expect(Agent.get(bad)).rejects.toThrow(/refusing path identifier/);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("verify refuses an http API base before any fetch", async () => {
+    vi.stubEnv("ASQAV_API_URL", "http://api.example.test/api/v1");
+    _resetForTests();
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    await expect(verify("sig_1")).rejects.toThrow(/https/i);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("refuses a real 302 without following it for request()", async () => {
+    await withRedirectServer(async (base, hits) => {
+      init({ apiKey: "sk_test", baseUrl: base });
+      await expect(request("GET", "/agents")).rejects.toThrow(/redirect/i);
+      expect(hits).toEqual(["/api/v1/agents"]);
+    });
+  });
+
+  it("refuses a real 302 without following it for verify()", async () => {
+    await withRedirectServer(async (base, hits) => {
+      init({ apiKey: "sk_test", baseUrl: base });
+      await expect(verify("sig_1")).rejects.toThrow(/redirect/i);
+      expect(hits).toEqual(["/api/v1/verify/sig_1"]);
+    });
+  });
+
+  it.each([
+    "https://evil.example/api/v1/agents",
+    "https://api.example.test:444/api/v1/agents",
+    "http://api.example.test/api/v1/agents",
+  ])("request refuses a response whose final URL is %s", async (finalUrl) => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => responseFrom(finalUrl));
+    init({ apiKey: "sk_test", baseUrl: "https://api.example.test/api/v1" });
+    await expect(request("GET", "/agents")).rejects.toThrow(/redirect/i);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    "https://evil.example/verify/sig_1",
+    "https://api.example.test:444/verify/sig_1",
+    "http://api.example.test/verify/sig_1",
+  ])("verify refuses a response whose final URL is %s", async (finalUrl) => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => responseFrom(finalUrl));
+    init({ apiKey: "sk_test", baseUrl: "https://api.example.test/api/v1" });
+    await expect(verify("sig_1")).rejects.toThrow(/redirect/i);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    "https://evil.example/.well-known/jwks.json",
+    "https://api.example.test:444/.well-known/jwks.json",
+    "http://api.example.test/.well-known/jwks.json",
+  ])("fetchJwks refuses a response whose final URL is %s", async (finalUrl) => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => responseFrom(finalUrl, { keys: [] }));
+    await expect(fetchJwks("https://api.example.test/.well-known/jwks.json")).rejects.toThrow(
+      /redirect/i,
+    );
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("safeFetch helper", () => {
+  it("refuses an http URL outside loopback before calling fetch", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    await expect(safeFetch("http://api.example.test/x")).rejects.toBeInstanceOf(UnsafeUrlError);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("allows loopback http by default and refuses it when loopback is off", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => jsonResponse({ ok: true }));
+    await expect(safeFetch("http://127.0.0.1:9/x")).resolves.toBeInstanceOf(Response);
+    expect((fetchSpy.mock.calls[0][1] as RequestInit).redirect).toBe("manual");
+    await expect(
+      safeFetch("http://127.0.0.1:9/x", {}, { allowLoopback: false }),
+    ).rejects.toBeInstanceOf(UnsafeUrlError);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses a 3xx status response", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () => new Response("{}", { status: 302 }),
+    );
+    await expect(safeFetch("https://api.example.test/x")).rejects.toBeInstanceOf(
+      RedirectRefusedError,
+    );
+  });
+
+  it("refuses a response whose final URL leaves the origin", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      responseFrom("https://evil.example/x"),
+    );
+    await expect(safeFetch("https://api.example.test/x")).rejects.toBeInstanceOf(
+      RedirectRefusedError,
+    );
+  });
+
+  it("returns a same-origin 2xx response", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      responseFrom("https://api.example.test/x"),
+    );
+    const response = await safeFetch("https://api.example.test/x");
+    expect(response.status).toBe(200);
+  });
+});

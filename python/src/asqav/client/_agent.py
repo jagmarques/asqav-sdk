@@ -86,7 +86,7 @@ class Agent(_AgentTokens, _AgentSign, _AgentSigning, _AgentSession):
         Returns:
             An Agent instance.
         """
-        data = _transport._get(f"/agents/{agent_id}")
+        data = _transport._get(f"/agents/{_transport._segment(agent_id)}")
 
         return cls(
             agent_id=require_field(data, "agent_id"),
@@ -115,7 +115,7 @@ class Agent(_AgentTokens, _AgentSign, _AgentSigning, _AgentSession):
             Agent: The delegated child agent.
         """
         data = _transport._post(
-            f"/agents/{self.agent_id}/delegate",
+            f"/agents/{_transport._segment(self.agent_id)}/delegate",
             {
                 "name": name,
                 "scope": scope or [],

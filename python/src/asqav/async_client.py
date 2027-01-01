@@ -6,6 +6,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
+from ._http import require_secure_url
 from ._useragent import USER_AGENT
 from .client import (
     APIError,
@@ -27,7 +28,13 @@ from .client._errors import (
     require_object,
 )
 from .client._models import _parse_bitcoin_anchor
-from .client._transport import _handle_response, _join_url, _strict_response_json
+from .client._transport import (
+    _handle_response,
+    _join_url,
+    _refuse_redirect,
+    _segment,
+    _strict_response_json,
+)
 from .client._vocabulary import _resolve_action_ref, _resolve_previous_receipt_hash
 from .patterns import resolve_pattern
 from .retry import with_async_retry
@@ -60,6 +67,7 @@ def _get_config() -> tuple[str, str]:
 
     if not _transport._api_key:
         raise AuthenticationError("Call asqav.init() first. Get your API key at asqav.com")
+    require_secure_url(_transport._api_base)
     return _transport._api_base, _transport._api_key
 
 
@@ -174,7 +182,7 @@ class AsyncAgent:
         # Get an existing agent by ID.
     @classmethod
     async def get(cls, agent_id: str) -> AsyncAgent:
-        data = await _async_get(f"/agents/{agent_id}")
+        data = await _async_get(f"/agents/{_segment(agent_id)}")
 
         return cls(
             agent_id=require_field(data, "agent_id"),
@@ -246,7 +254,7 @@ class AsyncAgent:
             body["action_ref"] = action_ref
         if compliance_mode is not None:
             body["compliance_mode"] = compliance_mode
-        data = await _async_post(f"/agents/{self.agent_id}/sign", body)
+        data = await _async_post(f"/agents/{_segment(self.agent_id)}/sign", body)
 
         return SignatureResponse(
             signature=require_field(data, "signature"),
@@ -297,7 +305,7 @@ class AsyncAgent:
         # Countersign a signature record (async); appends co_signatures.
     async def countersign(self, signature_id: str) -> SignatureResponse:
         data = await _async_post(
-            f"/agents/{self.agent_id}/countersign/{signature_id}",
+            f"/agents/{_segment(self.agent_id)}/countersign/{_segment(signature_id)}",
             {},
         )
         return SignatureResponse(
@@ -339,7 +347,7 @@ class AsyncAgent:
             raise AsqavError("No active session")
 
         data = await _async_patch(
-            f"/sessions/{self._session_id}",
+            f"/sessions/{_segment(self._session_id)}",
             {"status": status},
         )
 
@@ -365,7 +373,7 @@ class AsyncAgent:
 
         # Check agent status (revoked / suspended).
         try:
-            status_data = await _async_get(f"/agents/{self.agent_id}/status")
+            status_data = await _async_get(f"/agents/{_segment(self.agent_id)}/status")
             if require_bool(status_data, "revoked"):
                 agent_active = False
                 reasons.append("agent is revoked")
@@ -427,12 +435,13 @@ class AsyncAgent:
     async def verify(self, signature_id: str) -> VerificationResponse:
         _ensure_httpx()
         api_base, _ = _get_config()
-        url = f"{api_base}/verify/{signature_id}"
+        url = _join_url(api_base, f"/verify/{_segment(signature_id)}")
 
         async with httpx.AsyncClient(headers={"User-Agent": USER_AGENT}, timeout=30.0) as client:
             response = await _send(client, "get", api_base, url)
             if response.status_code == 404:
                 raise APIError("Signature not found", 404)
+            _refuse_redirect(response)
             if response.status_code >= 400:
                 status = response.status_code
                 raise APIError(_error_message(status, response.text), status)

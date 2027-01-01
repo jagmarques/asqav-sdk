@@ -34,7 +34,8 @@ class _AgentSigning:
             was appended.
         """
         data = _transport._post(
-            f"/agents/{self.agent_id}/countersign/{signature_id}",
+            f"/agents/{_transport._segment(self.agent_id)}/countersign/"
+            f"{_transport._segment(signature_id)}",
             {},
         )
         return _signature_response(data)
@@ -80,7 +81,7 @@ class _AgentSigning:
             )
 
         data = _transport._post(
-            f"/agents/{self.agent_id}/sign-batch",
+            f"/agents/{_transport._segment(self.agent_id)}/sign-batch",
             {"actions": body_actions},
         )
 

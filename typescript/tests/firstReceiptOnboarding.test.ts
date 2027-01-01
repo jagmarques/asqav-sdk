@@ -141,27 +141,27 @@ describe("first-receipt onboarding (TypeScript)", () => {
   });
 
   it("init() uses the base saved by asqav login", async () => {
-    fs.writeFileSync(credsFile, JSON.stringify({ api_key: "sk_test", api_base: "http://saved.test/api/v1" }));
+    fs.writeFileSync(credsFile, JSON.stringify({ api_key: "sk_test", api_base: "https://saved.test/api/v1" }));
     stubFetch(() => respond([]));
     init();
     await request("GET", "/agents");
-    expect(urls[0]).toBe("http://saved.test/api/v1/agents");
+    expect(urls[0]).toBe("https://saved.test/api/v1/agents");
   });
 
   it("resolves the base as arg, ASQAV_API_URL, ASQAV_API_BASE, saved login", async () => {
-    fs.writeFileSync(credsFile, JSON.stringify({ api_key: "sk_test", api_base: "http://file.test" }));
+    fs.writeFileSync(credsFile, JSON.stringify({ api_key: "sk_test", api_base: "https://file.test" }));
     stubFetch(() => respond([]));
-    process.env.ASQAV_API_BASE = "http://base.test";
+    process.env.ASQAV_API_BASE = "https://base.test";
     init();
     await request("GET", "/a");
-    process.env.ASQAV_API_URL = "http://url.test";
+    process.env.ASQAV_API_URL = "https://url.test";
     init();
     await request("GET", "/b");
-    init({ baseUrl: "http://arg.test" });
+    init({ baseUrl: "https://arg.test" });
     await request("GET", "/c");
     init();
     await request("GET", "/d");
-    expect(urls).toEqual(["http://base.test/a", "http://url.test/b", "http://arg.test/c", "http://arg.test/d"]);
+    expect(urls).toEqual(["https://base.test/a", "https://url.test/b", "https://arg.test/c", "https://arg.test/d"]);
   });
 
   it("verify() wraps a refused connection in an AsqavError", async () => {
@@ -187,7 +187,7 @@ describe("first-receipt onboarding (TypeScript)", () => {
       "API key lacks scope agents:write (scope_missing)"],
   ])("keeps the server reason %#", async (body, reason) => {
     stubFetch(() => respond(body, 422));
-    init({ apiKey: "sk_test", baseUrl: "http://stub.test/api/v1" });
+    init({ apiKey: "sk_test", baseUrl: "https://stub.test/api/v1" });
     await expect(request("POST", "/agents/create", {})).rejects.toThrow(reason);
   });
 });
