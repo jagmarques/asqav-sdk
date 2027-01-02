@@ -102,25 +102,32 @@ jobs:
         python-version: ['3.11', '3.12']
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-        with:
-          fetch-depth: 0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: ${{ matrix.python-version }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
         with:
           node-version: '22'
-          cache: 'npm'
-          cache-dependency-path: typescript/package-lock.json
       - run: npm ci
         working-directory: typescript
       # Build the TS bundle so the differential fuzz gate has a second engine to
       # compare against; with one engine it cannot diverge and would prove nothing.
       - run: npm run build
         working-directory: typescript
-      - run: pip install -e "./python[all,dev]" pytest ruff
+      - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4  # v10.1.0
+      - run: uv pip install --python "$(command -v python)" -e "./python[all,dev]" pytest pytest-xdist ruff
       - run: ruff check python/src
-      - run: pytest python/tests -v --tb=short --continue-on-collection-errors
+      - name: Run Python test suite
+        run: |
+          limit=$(cat /sys/fs/cgroup/memory.max 2>/dev/null || echo max)
+          [ "$limit" != max ] || limit=$(awk '/MemTotal/ {print $2 * 1024}' /proc/meminfo)
+          workers=$(( limit / (1024 * 1048576) ))
+          [ "$workers" -le "$(nproc)" ] || workers=$(nproc)
+          [ "$workers" -le 4 ] || workers=4
+          [ "$workers" -ge 1 ] || workers=1
+          export PYTEST_XDIST_AUTO_NUM_WORKERS=$workers
+          echo "xdist: $workers workers ($(( limit / 1048576 )) MiB memory limit, $(nproc) cpus)"
+          pytest python/tests -n auto --dist loadfile -v --tb=short --continue-on-collection-errors
 
   python-framework-extras:
     needs: changes
