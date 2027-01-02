@@ -99,7 +99,9 @@ export function checkPeerReceipt(
   options: CheckPeerReceiptOptions = {},
 ): AcceptorDecision {
   const { keyProvider = null, predecessor = null, challenge = null, now } = options;
-  const result = verify(receipt, ADAPTERS, keyProvider, predecessor);
+  const result = verify(receipt, ADAPTERS, keyProvider, predecessor, {
+    evaluationTime: now?.getTime(),
+  });
 
   if (!ADMISSIBLE.has(result.verdict)) {
     const edge = result.firstFailingEdge;

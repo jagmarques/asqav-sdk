@@ -13,10 +13,12 @@ import {
   type ExtraAxis,
   type KeyProvider,
   type SignatureMaterial,
+  type VerificationContext,
 } from "../adapter.js";
 import { jcsRfc8785, setMember } from "../canonical.js";
 import { isValidCalendarDate } from "../vrShim.js";
 import { b58btcDecode, resolveEd25519Key } from "../did.js";
+import { resolveEvaluationNowMs } from "./asqavNative.js";
 
 /** First @context value a VC 2.0 credential must carry. */
 const VC_V2_CONTEXT = "https://www.w3.org/ns/credentials/v2";
@@ -232,8 +234,16 @@ export class W3cVcAdapter extends FormatAdapter {
    * validFrom/validUntil bound validity; the expiry axis never folds the
    * verdict (426)
    */
-  extraAxes(doc: Record<string, unknown>, _keyProvider: KeyProvider): ExtraAxis[] {
-    const now = Date.now();
+  extraAxesWithContext(
+    doc: Record<string, unknown>, keyProvider: KeyProvider, context: VerificationContext,
+  ): ExtraAxis[] {
+    return this.extraAxes(doc, keyProvider, context);
+  }
+
+  extraAxes(
+    doc: Record<string, unknown>, _keyProvider: KeyProvider, context: VerificationContext = {},
+  ): ExtraAxis[] {
+    const now = resolveEvaluationNowMs(context.evaluationTime);
     const validFrom = doc.validFrom;
     if (validFrom !== undefined) {
       const parsed = parseDatetime(validFrom);

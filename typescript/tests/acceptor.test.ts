@@ -195,6 +195,35 @@ describe("acceptor: expiry is an acceptor rule, not a verdict", () => {
     expect(after.rule).toBe("expiry");
   });
 
+  it("judges the expiry axis on the caller's clock", () => {
+    const issued = "2019-12-31T00:00:00Z";
+    const { receipt, jwks, predecessor } = chained(
+      { seq: 7, issued_at: issued },
+      { seq: 8, issued_at: issued, expires_at: "2020-01-02T00:00:00Z" },
+    );
+    const at = (day: string) =>
+      checkPeerReceipt(receipt, { keyProvider: jwks, predecessor, now: new Date(day) });
+    const inside = at("2020-01-01T00:00:00Z");
+    expect(inside.accepted, inside.reason).toBe(true);
+    expect(at("2020-01-03T00:00:00Z").rule).toBe("expiry");
+  });
+
+  it("judges a W3C validity window on the caller's clock", () => {
+    const load = (f: string) =>
+      JSON.parse(
+        readFileSync(join(CORPUS, "w3c-vc-01-didweb-happy-path", f), "utf-8"),
+      ) as Record<string, unknown>;
+    const receipt = load("receipt.json");
+    const keyProvider = load("did_map.json");
+    const until = Date.parse("2027-08-01T00:00:00Z");
+    const at = (ms: number) => checkPeerReceipt(receipt, { keyProvider, now: new Date(ms) });
+    const inside = at(until - 1000);
+    expect(inside.accepted, inside.reason).toBe(true);
+    const past = at(until + 1000);
+    expect(past.accepted).toBe(false);
+    expect(past.rule).toBe("expiry");
+  });
+
   it("refuses an unreadable expiry rather than reading it as no expiry", () => {
     const { receipt, jwks, predecessor } = chained(
       { seq: 7 },

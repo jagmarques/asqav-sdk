@@ -9,7 +9,13 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
-from ..adapter import ChainStep, FormatAdapter, SignatureMaterial
+from ..adapter import (
+    ChainStep,
+    FormatAdapter,
+    SignatureMaterial,
+    VerificationContext,
+    resolve_evaluation_now,
+)
 from ..canonical import jcs_rfc8785
 from ..did import b58btc_decode, resolve_ed25519_key
 
@@ -176,9 +182,17 @@ class W3cVcAdapter(FormatAdapter):
             return "FAIL", "proof @context is not a prefix of the document @context"
         return "PASS", "required VC 2.0 fields present; DataIntegrityProof eddsa-jcs-2022"
 
-    def extra_axes(self, doc: dict, key_provider: Any) -> list[tuple[str, str, str]]:
+    def extra_axes_with_context(
+        self, doc: dict, key_provider: Any, context: VerificationContext,
+    ) -> list[tuple[str, str, str]]:
+        return self.extra_axes(doc, key_provider, context)
+
+    def extra_axes(
+        self, doc: dict, key_provider: Any, context: VerificationContext | None = None,
+    ) -> list[tuple[str, str, str]]:
         """validFrom/validUntil bound validity; expiry never folds (426)."""
-        now = datetime.now(timezone.utc)
+        hint = getattr(context, "evaluation_time", None)
+        now = resolve_evaluation_now(hint) or datetime.now(timezone.utc)
         valid_from = doc.get("validFrom")
         if valid_from is not None:
             parsed = _parse_datetime(valid_from)

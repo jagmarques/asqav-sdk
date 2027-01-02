@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from . import strict_json
-from .verifier.oracle import ADAPTERS, verify
+from .verifier.oracle import ADAPTERS, VerificationContext, verify
 from .verifier.oracle.core import VERDICT_VERIFIED, VERDICT_VERIFIED_KEYED
 from .verifier.verify_receipt import _parse_stamp
 
@@ -70,7 +70,13 @@ def check_peer_receipt(
 ) -> AcceptorDecision:
     """Decide whether an inbound action carrying ``receipt`` may be admitted.
     Refuses on the first failing rule, in a fixed order."""
-    result = verify(receipt, ADAPTERS, key_provider=key_provider, predecessor=predecessor)
+    result = verify(
+        receipt,
+        ADAPTERS,
+        key_provider=key_provider,
+        predecessor=predecessor,
+        context=VerificationContext(evaluation_time=now),
+    )
 
     if result.verdict not in _ADMISSIBLE_VERDICTS:
         edge = result.first_failing_edge

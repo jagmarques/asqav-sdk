@@ -19,6 +19,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from asqav.acceptor import check_peer_receipt
 from asqav.verifier.oracle import ADAPTERS, verify
 from asqav.verifier.oracle.core import VERDICT_VERIFIED, VERDICT_VERIFIED_KEYED
+from asqav.verifier.oracle.runner import load_inputs
 
 _CORPUS = Path(__file__).resolve().parents[2] / "verifier" / "conformance-vectors"
 
@@ -202,6 +203,18 @@ class TestExpiryIsAnAcceptorRule:
         )
         assert before.accepted, before.reason
         assert not after.accepted and after.rule == "expiry"
+
+    def test_the_expiry_axis_is_judged_on_the_caller_clock(self) -> None:
+        issued = "2019-12-31T00:00:00Z"
+        doc, jwks, pred = _chained(
+            {"seq": 7, "issued_at": issued},
+            {"seq": 8, "issued_at": issued, "expires_at": "2020-01-02T00:00:00Z"},
+        )
+        then = datetime(2020, 1, 1, tzinfo=timezone.utc)
+        got = check_peer_receipt(doc, key_provider=jwks, predecessor=pred, now=then)
+        assert got.accepted, got.reason
+        late = check_peer_receipt(doc, key_provider=jwks, predecessor=pred)
+        assert late.rule == "expiry", late.reason
 
     def test_an_unreadable_expiry_is_refused_rather_than_ignored(self) -> None:
         doc, jwks, pred = _chained({"seq": 7}, {"seq": 8, "expires_at": "not-a-timestamp"})
@@ -534,6 +547,16 @@ class TestNonNativeExpiryAxisRefusal:
         assert not got.accepted
         assert got.rule == "expiry"
         assert got.first_failing_edge == "expiry"
+
+    def test_a_w3c_window_is_judged_on_the_caller_clock(self) -> None:
+        vector = _CORPUS / "w3c-vc-01-didweb-happy-path"
+        receipt, _, _, did_map = load_inputs(vector, "w3c-vc")
+        until = datetime(2027, 8, 1, tzinfo=timezone.utc)
+        second = timedelta(seconds=1)
+        inside = check_peer_receipt(receipt, key_provider=did_map, now=until - second)
+        past = check_peer_receipt(receipt, key_provider=did_map, now=until + second)
+        assert inside.accepted, inside.reason
+        assert not past.accepted and past.rule == "expiry", past.reason
 
 
 class TestChallengeAnswerType:
