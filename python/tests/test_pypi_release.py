@@ -48,7 +48,7 @@ def _attestation() -> dict:
 
 
 class Release:
-    """A downloaded build, stand-ins for both programs, and a PyPI that shows it."""
+    """A downloaded build, both stand-in programs and a PyPI that shows it."""
 
     def __init__(self, folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         self.tool = _tool()
@@ -252,7 +252,7 @@ def test_negctl_a_release_without_its_provenance_is_red(release, break_it, named
 
 
 def _hold(release: Release, name: str) -> None:
-    """PyPI holds this file of the build since an upload that stopped half way."""
+    """PyPI holds this file of the build from an upload stopped half way."""
     release.held = {
         entry["filename"]: entry["digests"]["sha256"]
         for entry in release.shown

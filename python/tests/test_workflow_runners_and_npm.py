@@ -275,7 +275,7 @@ def _publish_doc() -> dict:
 
 
 def _steps(doc: dict) -> list[dict]:
-    """Checkout, Node setup, pin, npm ci, build, pack, SBOM and stage in order."""
+    """Checkout, Node setup, pin, npm ci, build, pack, SBOM, stage."""
     return doc["jobs"][NPM_JOB]["steps"]
 
 
