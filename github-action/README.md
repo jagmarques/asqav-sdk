@@ -87,8 +87,11 @@ The action reads the git context from the GitHub Actions environment:
 
 - `repo` from `GITHUB_REPOSITORY`,
 - `commit_sha` from `GITHUB_SHA`,
-- `base_sha` from the pull request base in the event payload, or on a push from
-  the previous branch tip (`before`), which covers squash and rebase merges,
+- `base_sha` from the pull request base in the event payload, or on a push the
+  common ancestor of the previous branch tip (`before`) and `commit_sha`, which
+  covers squash and rebase merges. After a force push the action fetches the old
+  tip from `origin`. It sends no base when the two tips share no history or the
+  branch was only rewound, and the server then resolves one or refuses,
 - `change_digest` (advisory) = `sha256:` + SHA-256 of `git diff <base>..<head>`.
 
 It then calls `POST /v1/code-authorship` with
