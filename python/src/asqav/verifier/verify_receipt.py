@@ -3058,13 +3058,11 @@ def check_nonce(payload: dict, seen_nonces: set | None = None, *, claim: bool = 
     if nonce is None or nonce == "":
         return "PASS", "receipt declares no nonce; nothing to flag"
     issuer = payload.get("issuer_id", "")
-    if (
-        not isinstance(nonce, str)
-        or len(nonce) > MAX_NONCE_LENGTH
-        or not isinstance(issuer, str)
-        or len(issuer) > MAX_NONCE_LENGTH
-    ):
-        # Bound the index key: untrusted nonce/issuer text must not be stored raw
+    # Bound the index key: untrusted nonce/issuer text must not be stored raw
+    for member, value in (("nonce", nonce), ("issuer_id", issuer)):
+        if not isinstance(value, str):
+            return "FAIL", f"{member} is not a string; refused rather than indexed"
+    if max(len(nonce), len(issuer)) > MAX_NONCE_LENGTH:
         return "FAIL", (
             f"nonce or issuer_id exceeds {MAX_NONCE_LENGTH} chars; "
             "refused rather than indexed"

@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import pytest
+
 from asqav.verifier.oracle.adapters.asqav_native import AsqavNativeAdapter
 from asqav.verifier.verify_receipt import (
     MAX_NONCE_INDEX_ENTRIES,
+    MAX_NONCE_LENGTH,
     check_nonce,
 )
 from tests.nonce_testkit import JWKS, OTHER_ACTION, signed_receipt
@@ -53,15 +56,29 @@ def test_adapter_schema_rejects_unknown_control_key() -> None:
     assert "bogus" in note
 
 
-def test_oversized_nonce_is_refused_out_of_the_index() -> None:
-    from asqav.verifier.verify_receipt import MAX_NONCE_LENGTH
-
+@pytest.mark.parametrize(
+    ("claims", "named"),
+    [
+        ({"nonce": 7}, "nonce is not a string"),
+        ({"issuer_id": None}, "issuer_id is not a string"),
+        ({"nonce": "n" * (MAX_NONCE_LENGTH + 1)}, "chars"),
+        ({"issuer_id": "i" * (MAX_NONCE_LENGTH + 1)}, "chars"),
+    ],
+)
+def test_untrusted_index_key_is_refused_out_of_the_index(claims, named) -> None:
     seen: set[str] = set()
-    result, _note = check_nonce(
-        {"nonce": "n" * (MAX_NONCE_LENGTH + 1), "issuer_id": "iss"}, seen
-    )
+    result, note = check_nonce({"nonce": "n", "issuer_id": "iss", **claims}, seen)
     assert result == "FAIL"
+    assert named in note
     assert seen == set()
+
+
+def test_a_nonce_of_exactly_the_length_cap_is_recorded() -> None:
+    seen: set[str] = set()
+    nonce = "n" * MAX_NONCE_LENGTH
+    result, _note = check_nonce({"nonce": nonce, "issuer_id": "iss"}, seen)
+    assert result == "PASS"
+    assert f"iss\x00{nonce}" in seen
 
 
 def test_a_full_nonce_index_refuses_new_pairs_and_keeps_every_entry() -> None:
