@@ -22,6 +22,7 @@ from asqav.extras._base import AsqavAdapter
 from asqav.extras.crewai import AsqavGuardrailProvider
 from asqav.local import LocalQueue
 
+from ._security_helpers import caught
 from .test_detector_block_raises import load
 from .test_sign_failure_keeps_result import RECEIPT, outcome
 
@@ -104,6 +105,21 @@ def test_sign_refuses_the_text_of_a_binding_object(agent, sent, fields):
     # NEGCTL: a binding of whole characters is sent
     acknowledge(receipt_ref="\U0001f600")
     assert [body["counterparty_binding"]["receipt_ref"] for body in sent] == ["\U0001f600"]
+
+
+@pytest.mark.parametrize("mode", ["hash-only", "full-payload"])
+@pytest.mark.parametrize(
+    ("where", "cut"),
+    [
+        ("action_type", {"action_type": LONE}),
+        ("context", {"action_type": "t", "context": {"note": LONE}}),
+    ],
+)
+def test_a_batch_with_one_cut_action_sends_nothing(agent, sent, monkeypatch, mode, where, cut):
+    monkeypatch.setattr(_transport, "_mode", mode)
+    error = caught(lambda: agent.sign_batch([{"action_type": "whole"}, cut]))
+    assert isinstance(error, asqav.UnsignableTextError) and str(error) == said(where)
+    assert sent == []
 
 
 def test_local_queue_refuses(tmp_path):

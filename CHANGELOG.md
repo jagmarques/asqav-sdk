@@ -3,10 +3,28 @@
 All notable changes to the Asqav SDK are documented here.
 Both language halves version together; tags are independent (`py-v*`, `ts-v*`).
 
-## [0.10.16] - 2026-12-31
+## [Unreleased]
+
+### Fixed
+
+- **Code-authorship calls with an anchor.** The action, `submit_code_authorship` and
+  `asqav hook code-authorship` sent `anchor` as a string, which the server refuses with 422, and
+  the TypeScript `submitCodeAuthorship` took a string too. The action sent the pull request or
+  run URL on every run. `anchor` is now a boolean that requests an RFC3161 timestamp: `--anchor`
+  takes no value, and the action input takes `true` or `false`.
+- **The action on a push.** It now sends the previous branch tip as `base_sha`.
+
+## [0.10.16] - 2027-01-01
 
 ### Added
 
+- **`agent_confirmed` in the result of `verify_attestation` (Python).** It is True only when the API
+  names the signer and it is the agent in the document. `valid` alone does not prove which agent
+  signed, because the public verify answer hides the signer.
+- **`context_schema` for `sign_batch` and `AsyncAgent.sign` (Python).** Both now also run detectors
+  and before-hooks before anything is sent, and after-hooks on each receipt, as `Agent.sign` does.
+- **The TypeScript verifier checks the profile version and the terms digest of a counterparty
+  binding**, as the Python verifier does.
 - **`UnsignableTextError` in both languages.** It names the argument whose text holds a lone
   surrogate (half of a character such as an emoji), which has no UTF-8 form. The Python class is
   also a `ValueError`.
@@ -19,9 +37,42 @@ Both language halves version together; tags are independent (`py-v*`, `ts-v*`).
 
 ### Changed
 
+- **`verify_attestation` compares the digest of the document with the digest the cloud signed
+  (Python).** The digest covers everything except `attestation_signature`. Of that block the
+  signature id and the signature are checked, its `verification_url` is not. A changed document
+  with a new hash and an old signature id is not `valid`, a document from before the SDK sent
+  that digest is not either, and an answer for another signature id counts as not verified.
+- **`all_valid` is False for an empty signature list (Python).**
+- **`sign_batch` raises `AsqavResponseError` when the answer has no `signatures` list or another
+  number of results than the actions sent (Python).**
+- **`LocalQueue` refuses a folder that other users can open and that it cannot restrict (Python,
+  on POSIX only).** The `queue` and `sync` commands print the reason and exit 1. On Windows
+  nothing checks who can open the folder.
+- **`asqav keys generate --out` never overwrites a file (both CLIs).** On POSIX it writes the key
+  only after the file is owner-only, on Windows no access is checked. When a step fails it removes
+  the file, and it reports an error when the file cannot be removed.
+- **Both CLIs refuse plain http (except to a loopback host), redirects and ids that add a route**
+  for the calls they send themselves: `org`, `keys` and `migrate`, and in Python also
+  `compliance download` and the `doctor` probe.
+- **Both clients refuse three more things before they use an answer:** a verify answer that names
+  another signature id, an API base without a valid host and port, and a response whose final URL
+  is unknown.
+- **A command or hook sends the API key only to the API base in force for that call (both
+  languages)**, not to the base an earlier call in the same process used.
+- **An id in a request path that cannot be one path segment ends the CLI command in one line with
+  exit 1.**
+- **`python -m asqav.verifier.verify_receipt --id` refuses an answer about another signature.** The
+  id is sent as one path segment.
+- **The TypeScript verifier reads a bare number as the counterparty binding or its terms as
+  malformed**, as the Python verifier does.
+- **`asqav doctor` probes the configured API base (Python)**, also when no key is set.
+- **The risk-acceptance action fails its audit for a receipt without a payload.** Type and
+  supersession cannot be proven for a hash-only receipt. Mint mode now signs in full-payload mode,
+  a receipt minted earlier in hash-only mode has to be minted again.
 - **The Python SDK needs Python 3.11 or newer.** Python ended its own support for 3.10 in October
   2026, and orjson, pillow, pyarrow and filelock, which some extras bring in, have no version for
-  3.10 without open advisories. On Python 3.10, pip keeps installing 0.10.15.
+  3.10 without open advisories. On Python 3.10, pip keeps installing 0.10.15 without
+  a warning.
 - **The digest of a byte result from the TypeScript SDK.** `Agent.sign` and `attachResult` now hash
   the bytes of a `Uint8Array` or `Buffer`, as the Python SDK does. They used to hash a JSON form of
   the array, so an older receipt over bytes does not match the digest of those bytes.

@@ -142,7 +142,7 @@ def test_submit_posts_advisory_digest_to_code_authorship_endpoint() -> None:
             change_digest="sha256:" + "1" * 64,
             change_class="write",
             author="human:alice@example.com",
-            anchor="https://github.com/owner/repo/pull/7",
+            anchor=True,
         )
 
     assert captured["path"] == CODE_AUTHORSHIP_PATH
@@ -154,7 +154,7 @@ def test_submit_posts_advisory_digest_to_code_authorship_endpoint() -> None:
     assert body["change_digest"] == "sha256:" + "1" * 64
     assert body["change_class"] == "write"
     assert body["author"] == "human:alice@example.com"
-    assert body["anchor"] == "https://github.com/owner/repo/pull/7"
+    assert body["anchor"] is True
 
     # The authoritative subject digest is the SERVER value, not the client's.
     assert result.subject_digest == server_hex

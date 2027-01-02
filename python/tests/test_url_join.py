@@ -8,6 +8,7 @@ tests pin _join_url and that urllib requests the URL httpx would.
 import urllib.request
 from unittest.mock import MagicMock
 
+from types import SimpleNamespace
 import pytest
 
 from asqav import client as client_mod
@@ -59,8 +60,12 @@ def test_join_keeps_query_string() -> None:
 
 
 class _FakeResponse:
-    def __init__(self, body: bytes = b"{}") -> None:
+    def __init__(self, url: str, body: bytes = b"{}") -> None:
+        self._url = url
         self._body = body
+
+    def geturl(self) -> str:
+        return self._url
 
     def __enter__(self) -> "_FakeResponse":
         return self
@@ -86,11 +91,13 @@ def test_urllib_fallback_requests_same_url_as_httpx(
 
     def fake_urlopen(request: urllib.request.Request, timeout: float = 0) -> _FakeResponse:
         captured["url"] = request.full_url
-        return _FakeResponse()
+        return _FakeResponse(request.full_url)
 
     monkeypatch.setattr(client_mod._transport, "_api_key", "sk_test")
     monkeypatch.setattr(client_mod._transport, "_api_base", base)
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(
+        "asqav._http._NO_REDIRECT_OPENER", SimpleNamespace(open=fake_urlopen)
+    )
 
     client_mod._transport._urllib_request("POST", "/agents/create", {"name": "qa"})
 
@@ -107,11 +114,13 @@ def test_urllib_fallback_never_strips_api_prefix(
 
     def fake_urlopen(request: urllib.request.Request, timeout: float = 0) -> _FakeResponse:
         captured["url"] = request.full_url
-        return _FakeResponse()
+        return _FakeResponse(request.full_url)
 
     monkeypatch.setattr(client_mod._transport, "_api_key", "sk_test")
     monkeypatch.setattr(client_mod._transport, "_api_base", BASE_WITH_PATH)
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(
+        "asqav._http._NO_REDIRECT_OPENER", SimpleNamespace(open=fake_urlopen)
+    )
 
     client_mod._transport._urllib_request("POST", "/agents/create", {"name": "qa"})
 

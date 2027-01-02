@@ -328,7 +328,7 @@ class ServerAnswers(Target):
             return httpx.Response(case["status"], content=case["body"])
 
         client = httpx.Client(
-            transport=httpx.MockTransport(answer), base_url="http://stub.invalid"
+            transport=httpx.MockTransport(answer), base_url="https://stub.invalid"
         )
         func = self.calls[case["call"]]
         args = [
@@ -342,7 +342,7 @@ class ServerAnswers(Target):
         with (
             mock.patch.object(_transport, "_client", client),
             mock.patch.object(_transport, "_api_key", "sk_test_stub"),
-            mock.patch.object(_transport, "_api_base", "http://stub.invalid"),
+            mock.patch.object(_transport, "_api_base", "https://stub.invalid"),
             mock.patch.object(httpx, "get", lambda url, **kw: client.get(url)),
             mock.patch("time.sleep", lambda _s: None),
         ):

@@ -69,7 +69,7 @@ advisory value, so the base commit must be present in the checkout.
 | `asqav-api-key`  | yes      |                  | Asqav API key (`sk_...`) with the `code_authorship:write` scope. Pass via a repository secret. |
 | `change-class`   | no       | `write`          | One of `read`, `write`, `delete`, `execute`, `deploy`. |
 | `author`         | no       | empty            | Producer-asserted author identity (for example `human:alice@example.com` or `model:claude-opus-4-8`). Recorded, never verified. |
-| `anchor`         | no       | PR URL           | Anchor reference. Defaults to the pull request URL (or the run URL). |
+| `anchor`         | no       | `false`          | `true` requests an RFC3161 timestamp on the receipt. The server refuses it on a plan without that feature. |
 
 ## Outputs
 
@@ -87,7 +87,8 @@ The action reads the git context from the GitHub Actions environment:
 
 - `repo` from `GITHUB_REPOSITORY`,
 - `commit_sha` from `GITHUB_SHA`,
-- `base_sha` from the pull request base in the event payload,
+- `base_sha` from the pull request base in the event payload, or on a push from
+  the previous branch tip (`before`), which covers squash and rebase merges,
 - `change_digest` (advisory) = `sha256:` + SHA-256 of `git diff <base>..<head>`.
 
 It then calls `POST /v1/code-authorship` with
@@ -102,11 +103,10 @@ action writes the server's Statement to disk verbatim.
 The receipt is independently checkable without trusting the action or the
 producer:
 
-1. re-fetch the `commit_sha` from the repository,
-2. recompute the canonical diff: the sorted changed-files list, each entry
-   `{path, status, additions, deletions, patch}`, canonicalized with JCS
-   (the JSON Canonicalization Scheme),
-3. SHA-256 those canonical bytes and confirm the result equals
+1. read `base_sha` from the Statement predicate,
+2. fetch the raw diff from `GET /repos/{repo}/compare/{base_sha}...{commit_sha}`
+   with `Accept: application/vnd.github.diff`,
+3. SHA-256 those exact bytes and confirm the result equals
    `subject[0].digest.sha256` in the Statement,
 4. verify the ML-DSA-65 signature over the Statement using the key published at
    the `jwks_url`, resolved by the `kid`.
