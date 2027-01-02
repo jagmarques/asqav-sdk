@@ -1,34 +1,21 @@
 """Install pins: CI and the release build name one exact version of each tool."""
 
-import contextlib
-import importlib.util
-import io
-import shutil
+import subprocess
 import tempfile
 import tomllib
 import unittest
-from functools import cache
 from pathlib import Path
+
+from test_codemap import _repo
+from tool_loader import load_tool, run
 
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE_TOOLS = "tools/publish-build-requirements.txt"
 PINNED_RUN = "pip install pytest==9.0.3"
 
 
-@cache
 def checker():
-    spec = importlib.util.spec_from_file_location("build_pins", ROOT / "tools/check_build_pins.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def run(root):
-    """(exit code, output) of the command on a folder."""
-    out = io.StringIO()
-    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-        code = checker().main([str(root)])
-    return code, out.getvalue()
+    return load_tool("check_build_pins")
 
 
 def unpinned(script, job=None):
@@ -39,11 +26,10 @@ class RepositoryTest(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.root = Path(folder.name)
-        shutil.copytree(ROOT / ".github/workflows", self.root / ".github/workflows")
-        for name in ("python/pyproject.toml", RELEASE_TOOLS, "tools/wire-vocabulary-requirements.txt"):
-            (self.root / name).parent.mkdir(exist_ok=True)
-            shutil.copy(ROOT / name, self.root / name)
+        names = [str(path) for path in load_tool("check_action_pins").action_files(ROOT)]
+        names += ["python/pyproject.toml", RELEASE_TOOLS, "tools/wire-vocabulary-requirements.txt"]
+        files = {name: (ROOT / name).read_text(encoding="utf-8") for name in names}
+        self.root = _repo(Path(folder.name), files)
 
     def edit(self, name, old, new):
         path = self.root / name
@@ -52,31 +38,39 @@ class RepositoryTest(unittest.TestCase):
         path.write_text(text.replace(old, new), encoding="utf-8")
 
     def test_every_install_of_this_repository_is_pinned(self):
-        self.assertEqual(run(ROOT), (0, "every install names an exact version\n"))
+        self.assertEqual(run(checker(), ROOT), (0, "every install names an exact version\n"))
 
     def test_negctl_an_unversioned_build_tool_is_named(self):
         self.edit(
             ".github/workflows/ci.yml", 'pip install "pytest==9.0.3"', "pip install pytest"
         )
         self.assertEqual(
-            run(self.root),
+            run(checker(), self.root),
             (1, ".github/workflows/ci.yml: actions: pytest has no exact version\n"),
+        )
+
+    def test_negctl_a_ranged_install_in_a_composite_action_is_named(self):
+        step = """{shell: bash, run: 'pip install "asqav>=0.5.7,<0.6"'}"""
+        _repo(self.root, {"x/action.yml": f"runs: {{using: composite, steps: [{step}]}}\n"})
+        self.assertEqual(
+            run(checker(), self.root),
+            (1, "x/action.yml: runs: asqav>=0.5.7,<0.6 has no exact version\n"),
         )
 
     def test_negctl_a_ranged_build_backend_is_named(self):
         self.edit("python/pyproject.toml", "hatchling==", "hatchling>=")
-        code, out = run(self.root)
+        code, out = run(checker(), self.root)
         self.assertEqual(code, 1)
         self.assertIn("python/pyproject.toml: build-system: hatchling>=", out)
 
     def test_nothing_to_read_is_not_a_pass(self):
         (self.root / "python/pyproject.toml").unlink()
-        self.assertEqual(run(self.root)[0], 2)
+        self.assertEqual(run(checker(), self.root)[0], 2)
 
     def test_a_folder_without_workflows_is_not_a_pass(self):
-        shutil.rmtree(self.root / ".github/workflows")
-        (self.root / ".github/workflows").mkdir()
-        self.assertEqual(run(self.root)[0], 2)
+        remove = ["git", "rm", "-rqf", ".github/workflows"]
+        subprocess.run(remove, cwd=self.root, check=True)
+        self.assertEqual(run(checker(), self.root)[0], 2)
 
     def test_the_backend_is_the_one_the_release_build_installs(self):
         with (ROOT / "python/pyproject.toml").open("rb") as file:
@@ -96,6 +90,8 @@ class InstallLineTest(unittest.TestCase):
             'pip install "a[b] @ https://example.com/a.tar.gz#sha256=' + "0" * 64 + '"',
             "pip uninstall -y pytest",
             "# pip install pytest",
+            "true # pip install pytest",
+            'pip install --upgrade "${{ github.action_path }}/../python"',
         ):
             with self.subTest(script):
                 self.assertEqual(unpinned(script), [])
@@ -103,6 +99,10 @@ class InstallLineTest(unittest.TestCase):
     def test_negctl_an_install_without_an_exact_version_is_named(self):
         for script, name in (
             ("pip install pytest", "pytest"),
+            ("echo a#b && pip install pytest", "pytest"),
+            ("python -mpip install pytest", "pytest"),
+            ("`pip install pytest`", "pytest"),
+            ("xargs pip install < tools.txt", "xargs pip install"),
             ("python3 -m pip install --no-deps pytest", "pytest"),
             ("pip install \\\n  pytest", "pytest"),
             ("cd python && pip3.12 install pytest>8", "pytest"),

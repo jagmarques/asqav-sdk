@@ -1,34 +1,25 @@
 """Action pins: outside actions run by full commit hash, and CI checks that."""
 
-import contextlib
-import importlib.util
-import io
 import json
 import re
 import subprocess
 import tempfile
 import unittest
-from functools import cache
 from pathlib import Path
 from textwrap import indent
 from unittest import mock
 
 import yaml
 from test_codemap import _repo
+from tool_loader import load_tool, run
 
 ROOT = Path(__file__).resolve().parents[1]
 HASH = "11d5960a326750d5838078e36cf38b85af677262"
 GOOD = f"      - uses: actions/checkout@{HASH} # v4.4.0"
 
 
-@cache
 def checker():
-    spec = importlib.util.spec_from_file_location(
-        "pins", ROOT / "tools/check_action_pins.py"
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return load_tool("check_action_pins")
 
 
 def problems(text):
@@ -43,17 +34,9 @@ def composite(step):
     return "runs: {using: composite, steps: [" + step + "]}"
 
 
-def run(root):
-    """(exit code, output) of the command on a folder."""
-    out = io.StringIO()
-    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-        code = checker().main([str(root)])
-    return code, out.getvalue()
-
-
 class RepositoryTests(unittest.TestCase):
     def test_every_outside_action_here_is_pinned(self):
-        code, output = run(ROOT)
+        code, output = run(checker(), ROOT)
         self.assertEqual(code, 0, output)
 
     def test_both_published_actions_are_in_the_scan(self):
@@ -271,7 +254,8 @@ class CommandTests(unittest.TestCase):
         root = self.tree({str(name): text})
         self.assertEqual(checker().action_files(root), [name])
         self.assertEqual((root / name).read_bytes(), text.encode("utf-8"))
-        self.assertEqual(run(root), (0, "check_action_pins: 0 of 0 outside actions pinned, 1 files\n"))
+        clean = (0, "check_action_pins: 0 of 0 outside actions pinned, 1 files\n")
+        self.assertEqual(run(checker(), root), clean)
 
     def test_one_loose_action_fails_with_its_place(self):
         root = self.tree(
@@ -281,7 +265,7 @@ class CommandTests(unittest.TestCase):
             }
         )
         self.assertEqual(
-            run(root),
+            run(checker(), root),
             (
                 1,
                 "x/action.yaml:1: a/b@v1 is not pinned to a full commit hash\n"
@@ -290,7 +274,7 @@ class CommandTests(unittest.TestCase):
         )
 
     def test_nothing_to_check_is_not_a_pass(self):
-        self.assertEqual(run(self.tree({"README.md": "x"}))[0], 2)
+        self.assertEqual(run(checker(), self.tree({"README.md": "x"}))[0], 2)
 
     def test_negctl_compact_action_cannot_evade_ci(self):
         # NEGCTL: move the real setup pin in a compact flow map.
@@ -303,7 +287,7 @@ class CommandTests(unittest.TestCase):
         name = "x/action.yml"
         loose = compact.replace(ref, "actions/setup-python@v5")
         self.assertEqual(
-            run(self.tree({name: loose})),
+            run(checker(), self.tree({name: loose})),
             (
                 1,
                 "x/action.yml:1: actions/setup-python@v5 is not pinned to a full commit hash\n"
@@ -311,12 +295,12 @@ class CommandTests(unittest.TestCase):
             ),
         )
         self.assertEqual(
-            run(self.tree({name: compact + " # v5.6.0"})),
+            run(checker(), self.tree({name: compact + " # v5.6.0"})),
             (0, "check_action_pins: 1 of 1 outside actions pinned, 1 files\n"),
         )
 
     def test_invalid_yaml_is_a_command_failure(self):
-        code, output = run(self.tree({"broken/action.yaml": "steps: ["}))
+        code, output = run(checker(), self.tree({"broken/action.yaml": "steps: ["}))
         self.assertEqual(code, 1)
         self.assertIn("broken/action.yaml:1:", output)
         self.assertIn("invalid YAML", output)
@@ -331,11 +315,11 @@ class CommandTests(unittest.TestCase):
             str(name): (ROOT / name).read_text(encoding="utf-8")
             for name in checker().action_files(ROOT)
         }
-        self.assertEqual(run(self.tree(files))[0], 0)
+        self.assertEqual(run(checker(), self.tree(files))[0], 0)
         publish = ".github/workflows/publish.yml"
         loose, count = re.subn(r"(attest-build-provenance)@.*", r"\1@v4", files[publish])
         self.assertEqual(count, 1)
-        code, output = run(self.tree({**files, publish: loose}))
+        code, output = run(checker(), self.tree({**files, publish: loose}))
         self.assertEqual(code, 1)
         self.assertIn("actions/attest-build-provenance@v4 is not pinned", output)
 
