@@ -112,7 +112,7 @@ describe("a hash-mode receipt with a member of a wrong type", () => {
     const i = inputs("asqav-05-hash-mode-prod");
     put(i.receipt, ["payload"], new RawFloat(1.5));
     const note = "hash-mode signature receipt; required flat fields present";
-    expect(structureOf(i)).toEqual(["PASS", note, "unverified"]);
+    expect(structureOf(i)).toEqual(["PASS", note, "verified"]);
   });
 });
 

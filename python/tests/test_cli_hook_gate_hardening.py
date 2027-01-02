@@ -150,10 +150,13 @@ def test_a_rotated_key_refreshes_the_cache_instead_of_blocking_for_a_day(monkeyp
     assert "permit sig_rotated" in result.output
 
 
-def test_the_agent_bind_still_answers_when_the_directory_publishes_no_thumbprint(monkeypatch) -> None:
+def test_the_agent_bind_still_answers_when_the_directory_publishes_no_thumbprint(
+    monkeypatch,
+) -> None:
     ml = _ml_dsa_65()
     pk, sk = ml.keygen()
-    payload = _payload("allow", key_thumbprint=vr.thumbprint_for_key(alg="ML-DSA-65", public_key=pk))
+    thumb_of_pk = vr.thumbprint_for_key(alg="ML-DSA-65", public_key=pk)
+    payload = _payload("allow", key_thumbprint=thumb_of_pk)
     payload["action_ref"] = _live_digest()
     sig = _Sig("sig_nothumb", payload, _signed(payload, sk, ml), [])
     live = {"keys": [_row(pk, "k-live")]}
@@ -186,7 +189,8 @@ def test_a_key_the_refreshed_set_does_not_publish_blocks_with_that_reason(monkey
     ml = _ml_dsa_65()
     pk, sk = ml.keygen()
     other_pk, _other_sk = ml.keygen()
-    payload = _payload("allow", key_thumbprint=vr.thumbprint_for_key(alg="ML-DSA-65", public_key=pk))
+    thumb_of_pk = vr.thumbprint_for_key(alg="ML-DSA-65", public_key=pk)
+    payload = _payload("allow", key_thumbprint=thumb_of_pk)
     sig = _Sig("sig_absent", payload, _signed(payload, sk, ml), [])
     live = {"keys": [_row(other_pk, "k-other",
                           thumbprint=vr.thumbprint_for_key(alg="ML-DSA-65", public_key=other_pk))]}
@@ -204,7 +208,8 @@ def test_the_predicate_prefers_the_thumbprint_over_the_agent_id() -> None:
     new_pk, _ = ml.keygen()
     stale = {"keys": [_row(old_pk, "k-old",
                            thumbprint=vr.thumbprint_for_key(alg="ML-DSA-65", public_key=old_pk))]}
-    payload = _payload("allow", key_thumbprint=vr.thumbprint_for_key(alg="ML-DSA-65", public_key=new_pk))
+    thumb_of_new = vr.thumbprint_for_key(alg="ML-DSA-65", public_key=new_pk)
+    payload = _payload("allow", key_thumbprint=thumb_of_new)
     assert cli_hook._key_present(stale, payload) is False
 
 
@@ -262,7 +267,11 @@ def _bound_gate(monkeypatch, *, agent_id: str = AGENT, issued_at: str | None = N
     if issued_at is not None:
         payload["issued_at"] = issued_at
     sig = _Sig("sig_bound", payload, _signed(payload, sk, ml), [])
-    monkeypatch.setattr(cli_hook, "_sign_event", lambda **k: (sig, "" if k.get("clear_context") else _live_digest()))
+    monkeypatch.setattr(
+        cli_hook,
+        "_sign_event",
+        lambda **k: (sig, "" if k.get("clear_context") else _live_digest()),
+    )
     monkeypatch.setattr(
         cli_hook, "_fetch_jwks", lambda _t: {"keys": [_row(pk, "k-live", thumbprint=thumb)]}
     )

@@ -1035,7 +1035,12 @@ def test_sessions_list_prints_rows(
     mock_init: MagicMock, mock_list: MagicMock
 ) -> None:
     mock_list.return_value = [
-        MagicMock(session_id="sess_1", agent_id="agt_a", status="active", started_at="2026-05-02T00:00:00Z"),
+        MagicMock(
+            session_id="sess_1",
+            agent_id="agt_a",
+            status="active",
+            started_at="2026-05-02T00:00:00Z",
+        ),
     ]
     result = runner.invoke(
         app,
@@ -1090,7 +1095,8 @@ def test_policies_list_prints_active_flag(
         if path == "/account":
             return {"tier": "pro", "organization_id": "o", "organization_name": "n"}
         if path == "/policies":
-            return [{"id": "pol_1", "name": "no-data", "action_pattern": "data:*", "action": "block", "is_active": True}]
+            policy = {"id": "pol_1", "name": "no-data", "action_pattern": "data:*"}
+            return [{**policy, "action": "block", "is_active": True}]
         return None
 
     mock_get.side_effect = side_effect

@@ -391,7 +391,12 @@ def test_a_pin_that_is_not_once_before_npm_is_refused(
 @pytest.mark.parametrize("number", [2, 9], ids=["pin", "publish"])
 @pytest.mark.parametrize(
     ("key", "value"),
-    [("if", "false"), ("continue-on-error", True), ("shell", "cat {0}"), ("working-directory", "x")],
+    [
+        ("if", "false"),
+        ("continue-on-error", True),
+        ("shell", "cat {0}"),
+        ("working-directory", "x"),
+    ],
 )
 def test_a_step_that_may_not_run_is_refused(number: int, key: str, value: object) -> None:
     doc = _publish_doc()
