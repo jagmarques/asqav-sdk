@@ -241,6 +241,34 @@ describe("w3c-vc xsd:datetime grammar pin (criterion 336)", () => {
     expect(ad.extraAxes(ok, null)[0][2]).not.toContain("unreadable");
   });
 
+  it("FAILs a calendar-impossible stamp Date.parse would roll into March", () => {
+    const bad = "2026-02-30T00:00:00Z";
+    for (const field of ["validFrom", "validUntil"]) {
+      const doc = load("w3c-vc-01-didweb-happy-path", "receipt.json");
+      doc[field] = bad;
+      const axes = ad.extraAxes(doc, null);
+      expect(axes[0][1]).toBe(FAIL);
+      expect(axes[0][2]).toContain("unreadable");
+    }
+    const doc = load("w3c-vc-01-didweb-happy-path", "receipt.json");
+    (doc.proof as Record<string, unknown>).created = bad;
+    const [result, note] = ad.schema(doc);
+    expect(result).toBe(FAIL);
+    expect(note).toContain("unreadable proof.created");
+  });
+
+  it("reads a real leap day in all three stamps", () => {
+    const leap = "2024-02-29T00:00:00Z";
+    const from = load("w3c-vc-01-didweb-happy-path", "receipt.json");
+    from.validFrom = leap;
+    expect(ad.extraAxes(from, null)[0][1]).toBe(PASS);
+    const until = load("w3c-vc-01-didweb-happy-path", "receipt.json");
+    until.validUntil = leap;
+    expect(ad.extraAxes(until, null)[0][2]).toBe(`expired at ${leap}`);
+    (from.proof as Record<string, unknown>).created = leap;
+    expect(ad.schema(from)[0]).toBe(PASS);
+  });
+
   it("keeps the RFC 3339 outcomes", () => {
     const doc = load("w3c-vc-01-didweb-happy-path", "receipt.json");
     expect(ad.schema(doc)[0]).toBe(PASS);

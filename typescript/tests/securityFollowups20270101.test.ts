@@ -1,6 +1,5 @@
 // Follow-up gates for the deep Strix findings on the TS surface
 
-import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -17,23 +16,13 @@ import { ADAPTERS } from "../src/verifier/index.js";
 import { agreementOfTerms } from "../src/verifier/agreement.js";
 import { AssessmentStore } from "../src/verifier/assessmentStore.js";
 import { verify } from "../src/verifier/core.js";
+import { keyProviderFor, loadJson } from "../src/verifier/runner.js";
 import { parseIsoMs } from "../src/verifier/vrShim.js";
 
 const CORPUS = resolve(__dirname, "..", "..", "verifier", "conformance-vectors");
 
-function loadVector(name: string, keyFile?: string) {
-  const dir = join(CORPUS, name);
-  const receipt = JSON.parse(readFileSync(join(dir, "receipt.json"), "utf-8"));
-  let keyProvider = null;
-  for (const f of keyFile ? [keyFile] : ["jwks.json", "did_map.json"]) {
-    try {
-      keyProvider = JSON.parse(readFileSync(join(dir, f), "utf-8"));
-      break;
-    } catch {
-      // absent key material for this vector
-    }
-  }
-  return { receipt, keyProvider };
+function receiptOf(name: string): Record<string, unknown> {
+  return loadJson(join(CORPUS, name, "receipt.json")) as Record<string, unknown>;
 }
 
 function withOwnProto(obj: Record<string, unknown>): Record<string, unknown> {
@@ -48,20 +37,23 @@ function withOwnProto(obj: Record<string, unknown>): Record<string, unknown> {
 
 describe("unsafe integers are refused before any axis runs", () => {
   it("refuses a parsed receipt holding an integer past 2**53", () => {
-    const { receipt } = loadVector("asqav-01-genesis-permit");
+    const receipt = receiptOf("asqav-01-genesis-permit");
     const payload = receipt.payload as Record<string, unknown>;
     payload.extra = 9007199254740994;
-    const result = verify(receipt as Record<string, unknown>, ADAPTERS);
+    const result = verify(receipt, ADAPTERS);
     expect(result.verdict).toBe("unverified");
     expect(result.axes[0]?.note).toContain("outside +/-2**53");
   });
 
+  // authproof has no profile range, so only the 2**53 bound is under test
   it("accepts 2**53 itself and proceeds to the signature axis", () => {
-    const { receipt } = loadVector("asqav-01-genesis-permit");
-    const payload = receipt.payload as Record<string, unknown>;
-    payload.extra = 9007199254740992;
-    const result = verify(receipt as Record<string, unknown>, ADAPTERS);
+    const receipt = receiptOf("authproof-01-genesis-real-sdk");
+    const result = verify({ ...receipt, extra: 9007199254740992 }, ADAPTERS);
+    expect(result.axes.map((a) => a.axis)).toContain("signature");
     expect(result.axes.some((a) => a.note.includes("outside +/-2**53"))).toBe(false);
+    const past = verify({ ...receipt, extra: 9007199254740994 }, ADAPTERS);
+    expect(past.axes.map((a) => a.axis)).toEqual(["structure"]);
+    expect(past.axes[0]?.note).toContain("outside +/-2**53");
   });
 });
 
@@ -94,6 +86,16 @@ describe("adapters keep an own __proto__ member in signing input", () => {
       if (rawText) expect(signed.toString("utf-8")).toContain('"__proto__"');
     });
   }
+});
+
+describe("w3cVc signs an own __proto__ member of the proof", () => {
+  it("proof options carry it into the signing input", () => {
+    const adapter = new W3cVcAdapter();
+    const proof = { type: "DataIntegrityProof" };
+    const signed = Buffer.from(adapter.signingInput({ a: 1, proof: withOwnProto({ ...proof }) }));
+    const plain = Buffer.from(adapter.signingInput({ a: 1, proof }));
+    expect(Buffer.compare(signed, plain)).not.toBe(0);
+  });
 });
 
 describe("local hashes keep an own __proto__ member", () => {
@@ -157,10 +159,10 @@ describe("ACTA rev-02 type and issuer_id rules", () => {
 
 describe("acceptor refuses in-band signing keys and non-native expiry", () => {
   it("refuses a did:key receipt the verifier accepts", () => {
-    const { receipt } = loadVector("w3c-vc-08-didkey-happy-path");
-    const result = verify(receipt as Record<string, unknown>, ADAPTERS);
+    const receipt = receiptOf("w3c-vc-08-didkey-happy-path");
+    const result = verify(receipt, ADAPTERS);
     expect(result.verdict).toBe("verified");
-    const got = checkPeerReceipt(receipt as Record<string, unknown>);
+    const got = checkPeerReceipt(receipt);
     expect(got.accepted).toBe(false);
     expect(got.rule).toBe("verifier");
     expect(got.firstFailingEdge).toBe("signing_key");
@@ -168,20 +170,21 @@ describe("acceptor refuses in-band signing keys and non-native expiry", () => {
   });
 
   it("refuses an authproof receipt with an inline signerPublicKey", () => {
-    const { receipt } = loadVector("authproof-01-genesis-real-sdk");
-    const result = verify(receipt as Record<string, unknown>, ADAPTERS);
+    const receipt = receiptOf("authproof-01-genesis-real-sdk");
+    const result = verify(receipt, ADAPTERS);
     expect(result.verdict).toBe("verified");
-    const got = checkPeerReceipt(receipt as Record<string, unknown>);
+    const got = checkPeerReceipt(receipt);
     expect(got.accepted).toBe(false);
     expect(got.firstFailingEdge).toBe("signing_key");
   });
 
   it("refuses a W3C credential whose expiry axis failed", () => {
-    const { receipt, keyProvider } = loadVector("w3c-vc-06-expired", "did_map.json");
-    const result = verify(receipt as Record<string, unknown>, ADAPTERS, keyProvider);
+    const receipt = receiptOf("w3c-vc-06-expired");
+    const keyProvider = keyProviderFor(join(CORPUS, "w3c-vc-06-expired"), "w3c-vc");
+    const result = verify(receipt, ADAPTERS, keyProvider);
     expect(result.verdict).toBe("verified");
     expect(result.axes.find((a) => a.axis === "expiry")?.result).toBe("FAIL");
-    const got = checkPeerReceipt(receipt as Record<string, unknown>, { keyProvider });
+    const got = checkPeerReceipt(receipt, { keyProvider });
     expect(got.accepted).toBe(false);
     expect(got.rule).toBe("expiry");
     expect(got.firstFailingEdge).toBe("expiry");
