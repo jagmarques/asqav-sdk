@@ -138,6 +138,7 @@ file. The shape is:
   ],
   "predicateType": "https://asqav.com/attestation/code-authorship/v1",
   "predicate": {
+    "base_sha": "<base commit sha>",
     "capture_layer": "github_sha_pull",
     "asset_class": "code",
     "advisory_client_digest": "sha256:<the action's advisory digest>",

@@ -71,6 +71,7 @@ def _server_envelope(*, server_hex: str, digest_match: bool, advisory: str) -> d
         ],
         "predicateType": "https://asqav.com/attestation/code-authorship/v1",
         "predicate": {
+            "base_sha": "b" * 40,
             "capture_layer": "github_sha_pull",
             "asset_class": "code",
             "advisory_client_digest": advisory,
@@ -311,14 +312,19 @@ def test_git_context_takes_the_base_from_the_event(monkeypatch, tmp_path, event,
 
 
 @pytest.mark.parametrize(("value", "anchored"), [("", False), ("false", False), ("true", True)])
-def test_anchor_input_reaches_the_request_as_a_boolean(monkeypatch, value, anchored):
-    seen: dict = {}
-    monkeypatch.setenv("ASQAV_API_KEY", "sk_test")
+def test_anchor_input_reaches_the_request_as_a_boolean(
+    monkeypatch, tmp_path, value, anchored
+):
+    ctx = mod.GitContext("owner/repo", "c" * 40, "b" * 40, "sha256:" + ADVISORY_HEX)
+    monkeypatch.setattr(mod, "_read_git_context", lambda: ctx)
     monkeypatch.setenv("ASQAV_ANCHOR", value)
-    monkeypatch.setattr(mod, "sign_and_export", lambda **kwargs: seen.update(kwargs))
+    sent = _capture_request(monkeypatch, tmp_path)
 
     assert mod.main() == 0
-    assert seen["anchor"] is anchored
+    if anchored:
+        assert sent.get("anchor") is True
+    else:
+        assert "anchor" not in sent
 
 
 def test_anchor_input_that_is_not_a_boolean_is_refused(monkeypatch):

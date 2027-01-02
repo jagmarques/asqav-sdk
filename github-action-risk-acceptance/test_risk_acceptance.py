@@ -247,9 +247,16 @@ def test_receipt_id_rule_refuses_a_trailing_newline():
     assert mod._SIGNATURE_ID_RE.match("sig_a\n") is None
 
 
-def test_parse_expires_rejects_over_max_window():
-    with pytest.raises(ValueError):
-        mod.parse_expires("10000d")
+@pytest.mark.parametrize("value", ["10000d", "2099-01-01"])
+def test_parse_expires_rejects_over_max_window(value):
+    now = datetime(2026, 6, 1, tzinfo=timezone.utc)
+    with pytest.raises(ValueError, match="maximum window"):
+        mod.parse_expires(value, now=now)
+
+
+def test_parse_expires_accepts_exactly_the_max_window():
+    longest = mod.MAX_VALID_SECONDS
+    assert mod.parse_expires(str(longest)) == longest
 
 
 def test_audit_rejects_verified_true_with_nonpass_label():
