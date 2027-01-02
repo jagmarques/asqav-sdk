@@ -178,7 +178,7 @@ describe("acceptor: expiry is an acceptor rule, not a verdict", () => {
   });
 
   it("honours the caller-supplied clock", () => {
-    const stamp = new Date("2030-01-01T00:00:00Z");
+    const stamp = new Date("2026-10-01T00:00:00Z");
     const { receipt, jwks, predecessor } = expiring(stamp);
     const before = checkPeerReceipt(receipt, {
       keyProvider: jwks,

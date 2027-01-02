@@ -193,7 +193,7 @@ class TestExpiryIsAnAcceptorRule:
     def test_the_caller_supplied_clock_is_what_decides(self) -> None:
         """Pins that `now` is honoured, so the rule is testable without sleeping
         and an operator can reason about skew."""
-        stamp = datetime(2030, 1, 1, tzinfo=timezone.utc)
+        stamp = datetime(2026, 10, 1, tzinfo=timezone.utc)
         doc, jwks, pred = self._expiring(stamp)
         before = check_peer_receipt(
             doc, key_provider=jwks, predecessor=pred, now=stamp - timedelta(days=1)
@@ -501,22 +501,11 @@ class TestDecodeReceipt:
         assert _decode_receipt(b'{"a": 1, "a": 2}') is None
 
 
-def _raw_vec(name: str):
-    """A corpus vector as (receipt, key_material|None), no jwks required."""
-    d = _CORPUS / name
-    receipt = json.loads((d / "receipt.json").read_text())
-    key_material = None
-    for fname in ("jwks.json", "did_map.json"):
-        if (d / fname).exists():
-            key_material = json.loads((d / fname).read_text())
-    return receipt, key_material
-
-
 class TestInbandSigningKeysAreRefused:
     """A receipt carrying its own key proves nothing about who issued it."""
 
     def test_did_key_receipt_the_verifier_accepts_is_refused(self) -> None:
-        receipt, _ = _raw_vec("w3c-vc-08-didkey-happy-path")
+        receipt = load_inputs(_CORPUS / "w3c-vc-08-didkey-happy-path", "w3c-vc")[0]
         result = verify(receipt, ADAPTERS)
         assert result.verdict in (VERDICT_VERIFIED, VERDICT_VERIFIED_KEYED), result.verdict
         got = check_peer_receipt(receipt)
@@ -526,7 +515,7 @@ class TestInbandSigningKeysAreRefused:
         assert got.failure_class == "unverifiable"
 
     def test_inline_signer_public_key_receipt_is_refused(self) -> None:
-        receipt, _ = _raw_vec("authproof-01-genesis-real-sdk")
+        receipt = load_inputs(_CORPUS / "authproof-01-genesis-real-sdk", "authproof")[0]
         result = verify(receipt, ADAPTERS)
         assert result.verdict in (VERDICT_VERIFIED, VERDICT_VERIFIED_KEYED), result.verdict
         got = check_peer_receipt(receipt)
@@ -538,7 +527,7 @@ class TestNonNativeExpiryAxisRefusal:
     """Non-native expiry rides its own axis, which the verdict never folds."""
 
     def test_expired_w3c_receipt_is_refused_on_the_expiry_axis(self) -> None:
-        receipt, did_map = _raw_vec("w3c-vc-06-expired")
+        receipt, _, _, did_map = load_inputs(_CORPUS / "w3c-vc-06-expired", "w3c-vc")
         result = verify(receipt, ADAPTERS, key_provider=did_map)
         expiry = result.axis("expiry")
         assert result.verdict in (VERDICT_VERIFIED, VERDICT_VERIFIED_KEYED), result.verdict
