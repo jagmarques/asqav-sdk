@@ -138,7 +138,7 @@ describe("submitCodeAuthorship", () => {
       changeDigest: ADVISORY,
       changeClass: "write",
       author: "human:alice@example.com",
-      anchor: "https://github.com/owner/repo/pull/7",
+      anchor: true,
     });
 
     const url = spy.mock.calls[0][0] as string;
@@ -151,7 +151,7 @@ describe("submitCodeAuthorship", () => {
     expect(body.change_digest).toBe(ADVISORY);
     expect(body.change_class).toBe("write");
     expect(body.author).toBe("human:alice@example.com");
-    expect(body.anchor).toBe("https://github.com/owner/repo/pull/7");
+    expect(body.anchor).toBe(true);
 
     // The subject digest is the SERVER value, not the client's
     expect(result.subjectDigest).toBe(SERVER_HEX);
