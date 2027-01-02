@@ -74,6 +74,7 @@ def test_approval_from_review_event():
     event = {
         "review": {
             "user": {"login": "sec-reviewer"},
+            "state": "APPROVED",
             "submitted_at": "2026-06-09T10:00:00Z",
             "html_url": "https://github.com/o/r/pull/7#pullrequestreview-1",
         },
@@ -94,6 +95,7 @@ def test_approval_from_merged_pull_request_event():
         "pull_request": {
             "user": {"login": "pr-author"},
             "merged_by": {"login": "merger"},
+            "merged": True,
             "html_url": "https://github.com/o/r/pull/8",
         },
     }
@@ -107,6 +109,27 @@ def test_approval_from_merged_pull_request_event():
 def test_approval_missing_approver_raises():
     with pytest.raises(ValueError):
         mod.read_approval_context({"pull_request": {"user": {"login": "x"}}})
+
+
+def test_approval_rejects_non_approved_review():
+    event = {
+        "review": {"user": {"login": "sec-reviewer"}, "state": "COMMENTED"},
+        "pull_request": {"user": {"login": "pr-author"}},
+    }
+    with pytest.raises(ValueError):
+        mod.read_approval_context(event)
+
+
+def test_approval_rejects_unmerged_pull_request():
+    event = {
+        "pull_request": {
+            "user": {"login": "pr-author"},
+            "merged_by": {"login": "merger"},
+            "merged": False,
+        },
+    }
+    with pytest.raises(ValueError):
+        mod.read_approval_context(event)
 
 
 # --- mint sign call with a mocked SDK -------------------------------------------
@@ -211,6 +234,25 @@ def test_parse_manifest_json_object():
 def test_parse_manifest_empty_raises():
     with pytest.raises(ValueError):
         mod.parse_manifest("\n# nothing\n")
+
+
+def test_parse_manifest_rejects_traversal_and_scheme_ids():
+    for bad in ("../secrets", "sig/../../x", "https://evil.invalid/x", ".hidden"):
+        with pytest.raises(ValueError):
+            mod.parse_manifest(bad)
+
+
+def test_parse_expires_rejects_over_max_window():
+    with pytest.raises(ValueError):
+        mod.parse_expires("10000d")
+
+
+def test_audit_rejects_verified_true_with_nonpass_label():
+    rec = _ok_receipt("sig_a")
+    rec["validation_label"] = "signature_invalid"
+    assert mod.evaluate_audit({"sig_a": rec}) == {
+        "sig_a": ["failed verification (validation_label=signature_invalid)."]
+    }
 
 
 # --- client-side audit filter -----------------------------------------------------

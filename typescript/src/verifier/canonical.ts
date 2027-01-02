@@ -100,7 +100,7 @@ export class ProfileIntegerError extends SyntaxError {
 }
 
 /** Assign a decoded member so `__proto__` stays own, never a prototype */
-function setMember(out: Record<string, unknown>, k: string, v: unknown): void {
+export function setMember(out: Record<string, unknown>, k: string, v: unknown): void {
   Object.defineProperty(out, k, { value: v, enumerable: true, writable: true, configurable: true });
 }
 

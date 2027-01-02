@@ -3045,6 +3045,11 @@ def may_claim_nonce(rows) -> bool:
     return proven and results.get("key_binding") != "FAIL"
 
 
+#: Bound the process-global seen-nonce index against peer-driven growth
+MAX_NONCE_LENGTH = 256
+MAX_NONCE_INDEX_ENTRIES = 10_000
+
+
 def check_nonce(payload: dict, seen_nonces: set | None = None, *, claim: bool = True):
     """Replay-candidate axis over the draft 5.7 nonce: a DIFFERENT receipt
     reusing an (issuer_id, nonce) pair fails; an identical one does not.
@@ -3053,6 +3058,17 @@ def check_nonce(payload: dict, seen_nonces: set | None = None, *, claim: bool = 
     if nonce is None or nonce == "":
         return "PASS", "receipt declares no nonce; nothing to flag"
     issuer = payload.get("issuer_id", "")
+    if (
+        not isinstance(nonce, str)
+        or len(nonce) > MAX_NONCE_LENGTH
+        or not isinstance(issuer, str)
+        or len(issuer) > MAX_NONCE_LENGTH
+    ):
+        # Bound the index key: untrusted nonce/issuer text must not be stored raw
+        return "FAIL", (
+            f"nonce or issuer_id exceeds {MAX_NONCE_LENGTH} chars; "
+            "refused rather than indexed"
+        )
     if seen_nonces is None:
         return "PASS", (
             "nonce present; this surface holds no seen-nonce index, so "
@@ -3080,6 +3096,8 @@ def check_nonce(payload: dict, seen_nonces: set | None = None, *, claim: bool = 
             "no duplicate observed; nonce not recorded, because the receipt is "
             "not proven to come from its issuer"
         )
+    while len(seen_nonces) + 2 > MAX_NONCE_INDEX_ENTRIES:
+        seen_nonces.pop()  # arbitrary eviction keeps the index bounded
     seen_nonces.update((pair, entry))
     return "PASS", "nonce recorded in the seen-nonce index; no duplicate observed"
 

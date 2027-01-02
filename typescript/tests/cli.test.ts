@@ -576,6 +576,20 @@ describe("asqav CLI (TypeScript)", () => {
     expect(exitSpy).toHaveBeenCalledWith(1);
   });
 
+  it("replay-verify rejects synthetic-shape steps even without --strict", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      jsonResponse({
+        steps: [{ signature_id: "sig_1" /* no signed_envelope */ }],
+      }),
+    );
+    try {
+      await runCli(["replay-verify", "agt_x", "sess_x"]);
+    } catch {
+      // exit
+    }
+    expect(exitSpy).toHaveBeenCalledWith(1);
+  });
+
   describe("credential and key file guards", () => {
     const HTTPS_BASE = "https://api.example.test";
 
