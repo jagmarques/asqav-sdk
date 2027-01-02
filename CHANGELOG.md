@@ -12,7 +12,8 @@ Both language halves version together; tags are independent (`py-v*`, `ts-v*`).
   the TypeScript `submitCodeAuthorship` took a string too. The action sent the pull request or
   run URL on every run. `anchor` is now a boolean that requests an RFC3161 timestamp: `--anchor`
   takes no value, and the action input takes `true` or `false`.
-- **The action on a push.** It now sends the previous branch tip as `base_sha`.
+- **The action on a push.** It now sends as `base_sha` the common ancestor of the previous branch
+  tip and the new head. After a rewind or with unrelated history it sends none.
 
 ## [0.10.16] - 2027-01-01
 
