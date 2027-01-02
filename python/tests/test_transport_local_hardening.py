@@ -10,7 +10,6 @@ import time
 import urllib.request
 from pathlib import Path
 from typing import Any
-from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -19,7 +18,7 @@ from asqav import async_client
 from asqav.client import _transport
 from asqav.client._errors import RateLimitError
 from asqav.local import LocalQueue
-from tests._security_helpers import HTTPS_BASE, record_clients
+from tests._security_helpers import HTTPS_BASE, Resp, patch_opener, record_clients
 
 
 @pytest.fixture
@@ -76,17 +75,7 @@ def test_urllib_post_sends_idempotency_key(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(_transport, "_client", None)
     seen: list[urllib.request.Request] = []
 
-    def fake_urlopen(request: urllib.request.Request, timeout: float) -> Any:
-        seen.append(request)
-        resp = MagicMock()
-        resp.read.return_value = b'{"ok": true}'
-        resp.__enter__.return_value = resp
-        resp.geturl.return_value = request.full_url
-        return resp
-
-    monkeypatch.setattr(
-        "asqav._http._NO_REDIRECT_OPENER", SimpleNamespace(open=fake_urlopen)
-    )
+    patch_opener(monkeypatch, lambda r: seen.append(r) or Resp(b'{"ok": true}'))
     _transport._post("/agents/create", {"name": "qa"})
     assert seen and seen[0].get_header("Idempotency-key")
 

@@ -11,9 +11,11 @@ from threading import Thread
 from typing import Any
 from unittest.mock import MagicMock
 
+import pytest
+
+from asqav._private_fs import POSIX_MODES
 from asqav.async_client import AsyncAgent
 from asqav.client import Agent, _transport
-
 from tests.test_client_hash_mode import _make_agent
 
 #: One id that would add a route and a query, and the segment it must become
@@ -23,6 +25,8 @@ ENCODED_ID = "..%2Fx%3Fy%3D1"
 HTTPS_BASE = "https://api.example.test/api/v1"
 HTTP_BASE = "http://api.example.test/api/v1"
 LOOPBACK_BASE = "http://127.0.0.1:8000/api/v1"
+
+posix_only = pytest.mark.skipif(not POSIX_MODES, reason="POSIX file modes")
 
 
 class Resp:

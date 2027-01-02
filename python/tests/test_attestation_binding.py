@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from typing import Any
 
@@ -10,6 +9,7 @@ import pytest
 
 from asqav import client
 from asqav.client import _transport, _verify
+from asqav.client._audit import _attestation_hash_of
 from asqav.client._sign_body import _digest_result_value
 from tests._security_helpers import HTTP_BASE, HTTPS_BASE, caught
 
@@ -112,8 +112,7 @@ def _rehash(document: dict[str, Any]) -> None:
         for key, value in document.items()
         if key not in ("attestation_hash", "attestation_signature")
     }
-    text = json.dumps(content, sort_keys=True, separators=(",", ":"))
-    document["attestation_hash"] = hashlib.sha256(text.encode()).hexdigest()
+    document["attestation_hash"] = _attestation_hash_of(content)
 
 
 def _sign_again(cloud: Cloud, document: dict[str, Any]) -> None:
@@ -138,12 +137,14 @@ def test_a_genuine_document_is_valid_and_a_changed_one_is_not(
     assert client.verify_attestation(document)["valid"] is False
 
 
-def test_the_cloud_replaces_an_inherited_api_base(monkeypatch) -> None:
+def test_an_http_api_base_is_refused_before_anything_is_asked(
+    monkeypatch, cloud: Cloud
+) -> None:
+    document = _generate()
     monkeypatch.setattr(_transport, "_api_base", HTTP_BASE)
-    _use(monkeypatch, "hash-only", stores_payload=False)
-    results: list[dict[str, Any]] = []
-    error = caught(lambda: results.append(client.verify_attestation(_generate())))
-    assert error is None and results[0]["valid"] is True
+    error = caught(lambda: client.verify_attestation(document))
+    assert isinstance(error, ValueError) and "https" in str(error)
+    assert cloud.asked == []
 
 
 @pytest.mark.parametrize(

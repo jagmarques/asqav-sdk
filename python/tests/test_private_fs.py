@@ -16,9 +16,7 @@ from asqav import _private_fs
 from asqav._private_fs import write_private_file
 from asqav.cli import app
 from asqav.local import LocalQueue
-from tests._security_helpers import caught
-
-posix_only = pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+from tests._security_helpers import caught, posix_only
 
 
 @posix_only

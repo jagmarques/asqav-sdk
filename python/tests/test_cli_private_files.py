@@ -12,9 +12,7 @@ from typer.testing import CliRunner
 
 from asqav.cli import app
 from asqav.client import _transport
-from tests._security_helpers import isolate_transport
-
-posix_only = pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+from tests._security_helpers import isolate_transport, posix_only
 
 
 @posix_only
