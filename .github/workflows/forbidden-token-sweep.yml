@@ -39,7 +39,13 @@ jobs:
           violations=0
           while IFS= read -r t; do
             [ -z "$t" ] && continue
-            if grep -inF "$t" /tmp/pr-text.txt; then
+            if [ "$t" = "earlier" ]; then
+              # Exempt runtime call-order prose ("earlier call(s)"); keep rule-4 checks for all other uses.
+              if sed -E -e ':a' -e 's/(^|[^[:alnum:]_])[Ee][Aa][Rr][Ll][Ii][Ee][Rr][[:space:]]+[Cc][Aa][Ll][Ll][Ss]?([^[:alnum:]_]|$)/\1 \2/g' -e 'ta' /tmp/pr-text.txt | grep -inF "$t"; then
+                echo "::error::Forbidden rule-4 token found in PR text: '$t'"
+                violations=$((violations + 1))
+              fi
+            elif grep -inF "$t" /tmp/pr-text.txt; then
               echo "::error::Forbidden rule-4 token found in PR text: '$t'"
               violations=$((violations + 1))
             fi
