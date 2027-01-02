@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 from asqav.verifier.oracle.adapters.asqav_native import AsqavNativeAdapter
+from asqav.verifier.verify_receipt import (
+    MAX_NONCE_INDEX_ENTRIES,
+    check_nonce,
+)
 from tests.nonce_testkit import JWKS, OTHER_ACTION, signed_receipt
 
 
@@ -50,7 +54,7 @@ def test_adapter_schema_rejects_unknown_control_key() -> None:
 
 
 def test_oversized_nonce_is_refused_out_of_the_index() -> None:
-    from asqav.verifier.verify_receipt import MAX_NONCE_LENGTH, check_nonce
+    from asqav.verifier.verify_receipt import MAX_NONCE_LENGTH
 
     seen: set[str] = set()
     result, _note = check_nonce(
@@ -60,11 +64,19 @@ def test_oversized_nonce_is_refused_out_of_the_index() -> None:
     assert seen == set()
 
 
-def test_nonce_index_stays_bounded_under_fresh_nonces() -> None:
-    from asqav.verifier.verify_receipt import MAX_NONCE_INDEX_ENTRIES, check_nonce
+def test_a_full_nonce_index_refuses_new_pairs_and_keeps_every_entry() -> None:
+    def receipt(nonce: str, **claims: str) -> dict:
+        return {"nonce": nonce, "issuer_id": "iss", **claims}
 
-    seen = set()
-    for i in range(MAX_NONCE_INDEX_ENTRIES + 50):
-        result, _note = check_nonce({"nonce": f"n{i}", "issuer_id": "iss"}, seen)
-        assert result == "PASS"
-    assert len(seen) <= MAX_NONCE_INDEX_ENTRIES
+    seen: set[str] = set()
+    # Each recorded receipt takes two entries
+    for i in range(MAX_NONCE_INDEX_ENTRIES // 2):
+        assert check_nonce(receipt(f"n{i}"), seen)[0] == "PASS"
+    full = set(seen)
+    assert len(full) == MAX_NONCE_INDEX_ENTRIES
+    result, note = check_nonce(receipt("fresh"), seen)
+    assert result == "FAIL"
+    assert "index full, replay not checkable" in note
+    assert seen == full
+    assert check_nonce(receipt("n0", action_ref="other"), seen)[0] == "FAIL"
+    assert check_nonce(receipt("n0"), seen)[0] == "PASS"

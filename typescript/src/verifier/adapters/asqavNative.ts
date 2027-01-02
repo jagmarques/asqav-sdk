@@ -43,6 +43,7 @@ import {
   checkStructure,
   FLAT_SIGNED_OPTIONAL,
   isRecognisedWireVersion,
+  isRecord,
   keyIssuerOf,
   keyOrgOf,
   normaliseEnvelope,
@@ -67,10 +68,6 @@ const HASH_MODE_FIELDS = [
   "policy_digest",
   "policy_decision",
 ] as const;
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return v !== null && typeof v === "object" && !Array.isArray(v);
-}
 
 /**
  * True for a flat hash-mode signature receipt (mode=hash, null payload, a
@@ -177,7 +174,7 @@ function safeB64(value: unknown): Uint8Array {
 }
 
 /** Coerce the context hint to epoch ms; unparseable means wall clock. */
-function resolveEvaluationNowMs(evaluationTime: unknown): number {
+export function resolveEvaluationNowMs(evaluationTime: unknown): number {
   if (typeof evaluationTime === "number" && Number.isFinite(evaluationTime)) return evaluationTime;
   if (typeof evaluationTime === "string") {
     const ms = Date.parse(evaluationTime);

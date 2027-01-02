@@ -105,7 +105,7 @@ export function b64decode(value: string): Uint8Array {
 }
 
 /** A parsed float is a wrapper object here, but a number to Python */
-function isRecord(v: unknown): v is Record<string, unknown> {
+export function isRecord(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === "object" && !Array.isArray(v) && !isRawFloatLeaf(v);
 }
 
@@ -213,6 +213,20 @@ export function mayClaimNonce(
   return proven && results.get("key_binding") !== "FAIL";
 }
 
+/** Bound the seen-nonce index against peer-driven growth (mirrors Python) */
+export const MAX_NONCE_LENGTH = 256;
+export const MAX_NONCE_INDEX_ENTRIES = 10_000;
+
+// Untrusted text is never stored raw; length counts code points as Python does
+function nonceKeyRefusal(nonce: unknown, issuer: unknown): string | null {
+  if (typeof nonce !== "string") return "nonce is not a string; refused rather than indexed";
+  if (typeof issuer !== "string") return "issuer_id is not a string; refused rather than indexed";
+  if ([nonce, issuer].some((text) => [...text].length > MAX_NONCE_LENGTH)) {
+    return `nonce or issuer_id exceeds ${MAX_NONCE_LENGTH} chars; refused rather than indexed`;
+  }
+  return null;
+}
+
 /**
  * Replay check (draft 5.7): a DIFFERENT receipt with a seen (issuer_id, nonce)
  * fails, the identical one passes; `claim: false` compares but records nothing
@@ -226,7 +240,9 @@ export function checkNonce(
   if (nonce === undefined || nonce === null || nonce === "") {
     return ["PASS", "receipt declares no nonce; nothing to flag"];
   }
-  const issuer = payload.issuer_id ?? "";
+  const issuer = payload.issuer_id === undefined ? "" : payload.issuer_id;
+  const refusal = nonceKeyRefusal(nonce, issuer);
+  if (refusal !== null) return ["FAIL", refusal];
   if (seenNonces === undefined) {
     return [
       "PASS",
@@ -250,6 +266,10 @@ export function checkNonce(
       "FAIL",
       `duplicate nonce ${JSON.stringify(nonce)} under issuer_id ${JSON.stringify(issuer)}: replay candidate (draft 5.7)`,
     ];
+  }
+  // Evicting an entry would let its replay pass, so a full index refuses
+  if (seenNonces.size + 2 > MAX_NONCE_INDEX_ENTRIES) {
+    return ["FAIL", "seen-nonce index full, replay not checkable"];
   }
   if (!claim) {
     return [

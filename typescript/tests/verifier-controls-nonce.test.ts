@@ -4,7 +4,12 @@ import { describe, expect, it } from "vitest";
 
 import { AsqavNativeAdapter } from "../src/verifier/adapters/asqavNative.js";
 import { asqavJcs } from "../src/verifier/canonical.js";
-import { checkNonce, checkStructure } from "../src/verifier/vrShim.js";
+import {
+  MAX_NONCE_INDEX_ENTRIES,
+  MAX_NONCE_LENGTH,
+  checkNonce,
+  checkStructure,
+} from "../src/verifier/vrShim.js";
 
 function basePayload(): Record<string, unknown> {
   return {
@@ -133,6 +138,41 @@ describe("checkNonce replay-candidate axis", () => {
     const b = { ...basePayload(), nonce: "cd".repeat(12), issuer_id: "org-2" };
     expect(checkNonce(a, seen)[0]).toBe("PASS");
     expect(checkNonce(b, seen)[0]).toBe("PASS");
+  });
+
+  it.each([
+    ["a numeric nonce", { nonce: 7 }, "nonce is not a string"],
+    ["a null issuer_id", { issuer_id: null }, "issuer_id is not a string"],
+    ["a 257-char nonce", { nonce: "n".repeat(MAX_NONCE_LENGTH + 1) }, "chars"],
+    ["a 257-char issuer_id", { issuer_id: "i".repeat(MAX_NONCE_LENGTH + 1) }, "chars"],
+  ])("refuses %s with or without an index", (_name, claims, named) => {
+    const seen = new Set<string>();
+    const payload = { ...basePayload(), nonce: "n", ...claims };
+    const [res, note] = checkNonce(payload, seen);
+    expect(res).toBe("FAIL");
+    expect(note).toContain(named);
+    expect(seen.size).toBe(0);
+    expect(checkNonce(payload)[0]).toBe("FAIL");
+  });
+
+  it("records a nonce of exactly the cap, counted in code points", () => {
+    const seen = new Set<string>();
+    const nonce = "\u{1F600}".repeat(MAX_NONCE_LENGTH);
+    expect(checkNonce({ ...basePayload(), nonce }, seen)[0]).toBe("PASS");
+    expect(seen.size).toBe(2);
+  });
+
+  it("refuses a new pair when the index is full and keeps every entry", () => {
+    const seen = new Set<string>();
+    const nth = (nonce: string, claims = {}) => ({ ...basePayload(), nonce, ...claims });
+    // Each recorded receipt takes two entries
+    for (let i = 0; i < MAX_NONCE_INDEX_ENTRIES / 2; i++) checkNonce(nth(`n${i}`), seen);
+    const full = [...seen];
+    expect(full.length).toBe(MAX_NONCE_INDEX_ENTRIES);
+    expect(checkNonce(nth("fresh"), seen)).toEqual(["FAIL", "seen-nonce index full, replay not checkable"]);
+    expect([...seen]).toEqual(full);
+    expect(checkNonce(nth("n0", { action_ref: OTHER_ACTION }), seen)[0]).toBe("FAIL");
+    expect(checkNonce(nth("n0"), seen)[0]).toBe("PASS");
   });
 });
 

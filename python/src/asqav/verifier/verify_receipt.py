@@ -3091,13 +3091,14 @@ def check_nonce(payload: dict, seen_nonces: set | None = None, *, claim: bool = 
             f"duplicate nonce {nonce!r} under issuer_id {issuer!r}: replay "
             f"candidate (draft 5.7)"
         )
+    # Evicting an entry would let its replay pass, so a full index refuses
+    if len(seen_nonces) + 2 > MAX_NONCE_INDEX_ENTRIES:
+        return "FAIL", "seen-nonce index full, replay not checkable"
     if not claim:
         return "PASS", (
             "no duplicate observed; nonce not recorded, because the receipt is "
             "not proven to come from its issuer"
         )
-    while len(seen_nonces) + 2 > MAX_NONCE_INDEX_ENTRIES:
-        seen_nonces.pop()  # arbitrary eviction keeps the index bounded
     seen_nonces.update((pair, entry))
     return "PASS", "nonce recorded in the seen-nonce index; no duplicate observed"
 
