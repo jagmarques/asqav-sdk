@@ -237,9 +237,14 @@ def test_parse_manifest_empty_raises():
 
 
 def test_parse_manifest_rejects_traversal_and_scheme_ids():
-    for bad in ("../secrets", "sig/../../x", "https://evil.invalid/x", ".hidden"):
+    for bad in ("../secrets", "sig/../../x", "https://evil.invalid/x", ".hidden", "sig:a"):
         with pytest.raises(ValueError):
             mod.parse_manifest(bad)
+
+
+def test_receipt_id_rule_refuses_a_trailing_newline():
+    assert mod._SIGNATURE_ID_RE.match("sig_a") is not None
+    assert mod._SIGNATURE_ID_RE.match("sig_a\n") is None
 
 
 def test_parse_expires_rejects_over_max_window():
@@ -353,15 +358,15 @@ def test_main_audit_fails_an_answer_for_another_receipt(monkeypatch, capsys, tmp
 
 
 def test_main_audit_counts_suppressions_not_reasons(monkeypatch, capsys, tmp_path):
-    expired = _hash_mode_receipt("sig:a", verified=False, validation_label=mod.EXPIRED_LABEL)
-    receipts = {"sig:ok": _ok_receipt("sig:ok"), "sig:a": expired, "sig:b": None}
+    expired = _hash_mode_receipt("sig_a", verified=False, validation_label=mod.EXPIRED_LABEL)
+    receipts = {"sig_ok": _ok_receipt("sig_ok"), "sig_a": expired, "sig_b": None}
     rc = _run_audit(monkeypatch, tmp_path, receipts)
     err = capsys.readouterr().err
     assert rc == 1
-    assert "sig:ok" not in err
-    assert err.count("FAIL sig:a: ") == 2
-    assert f"FAIL sig:a: expired (validation_label={mod.EXPIRED_LABEL})." in err
-    assert "FAIL sig:a: cannot prove receipt_type or supersession" in err
-    assert err.count("FAIL sig:b: ") == 1
-    assert "FAIL sig:b: receipt not found." in err
+    assert "sig_ok" not in err
+    assert err.count("FAIL sig_a: ") == 2
+    assert f"FAIL sig_a: expired (validation_label={mod.EXPIRED_LABEL})." in err
+    assert "FAIL sig_a: cannot prove receipt_type or supersession" in err
+    assert err.count("FAIL sig_b: ") == 1
+    assert "FAIL sig_b: receipt not found." in err
     assert "2 suppression(s)" in err

@@ -49,7 +49,7 @@ _DURATION_UNITS = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
 #: Ten years: longer windows make an acceptance effectively permanent
 MAX_VALID_SECONDS = 10 * 365 * 86400
 #: One path-safe receipt id: no slash, dot segment, query or scheme
-_SIGNATURE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+_SIGNATURE_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 #: Server labels that count as a verified pass for the audit gate
 _AUDIT_PASS_LABELS = frozenset({"valid", "fully_verified"})
 
@@ -266,7 +266,7 @@ def parse_manifest(text: str) -> list[str]:
                 ids.append(line)
     if not ids:
         raise ValueError("suppression manifest contains no receipt ids.")
-    bad = [i for i in ids if not _SIGNATURE_ID_RE.match(i)]
+    bad = [i for i in ids if not _SIGNATURE_ID_RE.fullmatch(i)]
     if bad:
         raise ValueError(f"suppression manifest has unsafe receipt ids: {bad!r}.")
     return ids
