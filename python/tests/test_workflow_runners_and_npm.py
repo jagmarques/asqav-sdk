@@ -74,7 +74,6 @@ STAGE_STEP = {
     },
     "run": 'tools/stage-npm-tarball.sh "$TARBALL" "$SHA256"',
 }
-TS = "typescript"
 #: They call npm further down the script, where the prefix check does not look
 NPM_STEPS = (PACK_STEP, SBOM_STEP, STAGE_STEP)
 #: Every run step a publish job may have, matched as a whole mapping

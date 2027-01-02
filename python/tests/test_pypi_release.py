@@ -14,9 +14,10 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests.test_publish_environments import PUBLISH_WORKFLOW
+
 ROOT = Path(__file__).resolve().parents[2]
 TOOL = ROOT / "tools" / "pypi_release.py"
-PUBLISH = ROOT / ".github" / "workflows" / "publish.yml"
 SIGNER = Path(__file__).parent / "fixtures" / "pypi-signer-0.10.15.txt"
 # The run that released 0.10.15, as its public certificate names it
 REF = "refs/tags/py-v0.10.15"
@@ -92,6 +93,8 @@ class Release:
 
     def _fetch(self, url: str, files: int = 0) -> dict:
         if url.endswith("/pypi/asqav/0.10.15/json"):
+            # The read back must wait until PyPI shows both files
+            assert files == len((SDIST, WHEEL))
             return {"urls": self.shown}
         assert url.startswith("https://pypi.org/integrity/asqav/0.10.15/asqav-0.10.15")
         return self.provenance
@@ -340,7 +343,7 @@ def test_the_read_waits_for_both_files(monkeypatch) -> None:
 
 
 def _jobs() -> dict:
-    return yaml.safe_load(PUBLISH.read_text(encoding="utf-8"))["jobs"]
+    return yaml.safe_load(PUBLISH_WORKFLOW.read_text(encoding="utf-8"))["jobs"]
 
 
 def _split_problems(jobs: dict) -> list[str]:

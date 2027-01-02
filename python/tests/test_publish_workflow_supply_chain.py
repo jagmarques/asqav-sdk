@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests.test_publish_environments import NPM_STAGE, PYPI_PUBLISH
 from tests.test_publish_runner_isolation import WORKFLOWS
 
 SBOM_PATHS = {
@@ -22,7 +23,7 @@ SBOM_PATHS = {
 }
 SBOM_COMMAND = re.compile(r"^(?:uv export|npm sbom) ", re.MULTILINE)
 PYTHON_FILES = "release/dist/*"
-PYPI_UPLOAD = "python tools/pypi_release.py upload"
+PYPI_UPLOAD = f"python {PYPI_PUBLISH}"
 TARBALL = "${{ steps.pack.outputs.tarball }}"
 BINARIES = "release-assets/asqav-verify-*"
 PROVENANCE = "actions/attest-build-provenance"
@@ -30,8 +31,8 @@ SBOM = "actions/attest"
 # workflow, job, action, what it signs, the step that ships those files
 RELEASES = [
     ("publish.yml", "publish-python", SBOM, PYTHON_FILES, PYPI_UPLOAD),
-    ("publish.yml", "publish-typescript", SBOM, TARBALL, "tools/stage-npm-tarball.sh"),
-    ("publish.yml", "publish-typescript", PROVENANCE, TARBALL, "tools/stage-npm-tarball.sh"),
+    ("publish.yml", "publish-typescript", SBOM, TARBALL, NPM_STAGE),
+    ("publish.yml", "publish-typescript", PROVENANCE, TARBALL, NPM_STAGE),
     ("build-verifier-binary.yml", "release", PROVENANCE, BINARIES, "softprops/action-gh-release"),
 ]
 SBOM_COMMANDS = {
