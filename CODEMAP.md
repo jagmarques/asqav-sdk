@@ -8,12 +8,12 @@ names | tests: test files named after the module.
 ## github-action/
 
 - `sign_code_authorship.py` - Record an Asqav code-authorship receipt from a GitHub Actions run | symbols: GitContext compute_change_digest sign_and_export main
-- `test_sign_code_authorship.py` - Unit tests for the code-authorship recording action | symbols: test_change_digest_hashes_supplied_diff_text test_change_digest_is_sha256_wire_form test_change_digest_falls_back_to_head_sha_without_base test_sign_and_export_posts_advisory_and_binds_server_subject test_sign_and_export_reports_digest_match_true test_git_context_takes_the_base_from_the_event test_anchor_input_reaches_the_request_as_a_boolean test_anchor_input_that_is_not_a_boolean_is_refused
+- `test_sign_code_authorship.py` - Unit tests for the code-authorship recording action | symbols: test_change_digest_hashes_supplied_diff_text test_change_digest_is_sha256_wire_form test_change_digest_falls_back_to_head_sha_without_base test_sign_and_export_posts_advisory_and_binds_server_subject test_sign_and_export_reports_digest_match_true pushed test_force_push_records_the_diff_from_the_common_ancestor test_push_without_a_usable_ancestor_sends_no_base test_git_context_takes_the_base_from_the_event test_anchor_input_reaches_the_request_as_a_boolean test_anchor_input_that_is_not_a_boolean_is_refused
 
 ## github-action-risk-acceptance/
 
 - `risk_acceptance.py` - Mint or audit Asqav risk-acceptance receipts from a GitHub Actions run | symbols: ApprovalContext parse_expires compute_sarif_digest read_approval_context mint parse_manifest evaluate_audit audit main
-- `test_risk_acceptance.py` - Pure unit tests for the risk-acceptance action | symbols: test_parse_expires_durations test_parse_expires_iso_date_converts_to_seconds test_parse_expires_rejects_bad_values test_sarif_digest_is_sha256_wire_form test_approval_from_review_event test_approval_from_merged_pull_request_event test_approval_missing_approver_raises test_approval_rejects_non_approved_review test_approval_rejects_unmerged_pull_request test_mint_passes_risk_acceptance_fields test_parse_manifest_plain_lines test_parse_manifest_json_array test_parse_manifest_json_object test_parse_manifest_empty_raises test_parse_manifest_rejects_traversal_and_scheme_ids (+12 more)
+- `test_risk_acceptance.py` - Pure unit tests for the risk-acceptance action | symbols: test_parse_expires_durations test_parse_expires_iso_date_converts_to_seconds test_parse_expires_rejects_bad_values test_sarif_digest_is_sha256_wire_form test_approval_from_review_event test_approval_from_merged_pull_request_event test_approval_missing_approver_raises test_approval_rejects_non_approved_review test_approval_rejects_unmerged_pull_request test_mint_passes_risk_acceptance_fields test_parse_manifest_plain_lines test_parse_manifest_json_array test_parse_manifest_json_object test_parse_manifest_empty_raises test_parse_manifest_rejects_traversal_and_scheme_ids (+13 more)
 
 ## python/scripts/
 
@@ -199,7 +199,7 @@ names | tests: test files named after the module.
 - `adapter.ts` - The format-adapter seam, a port of the Python oracle's `adapter.py` | tests: python/tests/test_adapter_base.py python/tests/test_adapter_refusal.py
 - `agreement.ts` - Agreement comparanda (488 C12, C29: ref carries bytes-derived envelope) | symbols: agreementOfTerms envelopeOf bindEnvelope normAgreementValue compareAssessments | tests: python/tests/test_agreement_compare.py typescript/tests/agreement-compare.test.ts
 - `assessmentStore.ts` - Retained assessment inputs with reassessment labelling (488 C10) | symbols: AssessmentStore
-- `canonical.ts` - Canonicalization shared across format adapters, a byte-for-byte port of the | symbols: RawFloat isRawFloatLeaf exceedsDepth UnsafeIntegerError ProfileIntegerError setMember DuplicateMemberError pythonFloatRepr writesAsFloat isPreservedContainer parseJsonPreservingFloats unwrapPreservedFloats parseJsonStrict profileRangeNote parsedNegativeZeroPath (+11 more)
+- `canonical.ts` - Canonicalization shared across format adapters, a byte-for-byte port of the | symbols: RawFloat isRawFloatLeaf exceedsDepth UnsafeIntegerError ProfileIntegerError setMember sortedJson DuplicateMemberError pythonFloatRepr writesAsFloat isPreservedContainer parseJsonPreservingFloats unwrapPreservedFloats parseJsonStrict profileRangeNote (+12 more)
 - `core.ts` - Shared core: detection, dispatch and the verdict | symbols: axisFailureClass firstFailingEdge foldVerdict detect refuseInput verify
 - `crypto.ts` - Signature-verify dispatch shared across format adapters, a port of the Python | symbols: verifySignature sha256Hex
 - `did.ts` - Shared DID resolver mapping a verificationMethod DID URL to a raw Ed25519 | symbols: b58btcDecode resolveEd25519Key | tests: python/tests/test_did_resolver_bounds.py
@@ -212,14 +212,14 @@ names | tests: test files named after the module.
 - `retain.ts` - Retain live oracle assessments, TS half (488 C16) | symbols: contextDict axesDict recordVerifyResult reassessVerifyResult | tests: python/tests/test_retain_live.py typescript/tests/retain-live.test.ts
 - `runner.ts` - Conformance-vector runner driving the oracle over the corpus, a port of the | symbols: loadJson keyProviderFor runOne runCorpus tolerated
 - `semantic.ts` - Independent verdict semantics (oracle-independence slice) | symbols: classifyFailure foldIndependent | tests: python/tests/test_semantic_classify.py python/tests/test_semantic_oracle.py typescript/tests/semantic.test.ts
-- `vrShim.ts` - A focused port of the `verify_receipt.py` helpers the Asqav-native and ACTA | symbols: isRecognisedWireVersion isRecognisedMode b64decode normaliseEnvelope checkControlsEvaluated mayClaimNonce checkNonce checkStructure firstNonEmpty resolveSigningKey matchSigningKey keyIssuerOf keyOrgOf revokedAtOf resolveKey (+27 more)
+- `vrShim.ts` - A focused port of the `verify_receipt.py` helpers the Asqav-native and ACTA | symbols: isRecognisedWireVersion isRecognisedMode b64decode isRecord normaliseEnvelope checkControlsEvaluated mayClaimNonce checkNonce checkStructure firstNonEmpty resolveSigningKey matchSigningKey keyIssuerOf keyOrgOf revokedAtOf (+28 more)
 
 ## typescript/src/verifier/adapters/
 
 - `acta.ts` - ACTA adapter (draft-farley-acta-signed-receipts-02): Ed25519 over the JCS of | symbols: isLowerHex ActaAdapter | tests: python/tests/test_acta_chain_form.py
 - `aerf.ts` - AERF adapter: Ed25519 over RFC 8785 JCS of the receipt with the non-payload | symbols: AerfAdapter
 - `agentreceipts.ts` - agent-receipts adapter: a W3C VC 2.0 envelope, Ed25519 over strict RFC 8785 | symbols: AgentReceiptsAdapter
-- `asqavNative.ts` - Asqav-native adapter, a port of the Python oracle's `asqav_native.py`. Two | symbols: flatSignedFields AsqavNativeAdapter
+- `asqavNative.ts` - Asqav-native adapter, a port of the Python oracle's `asqav_native.py`. Two | symbols: flatSignedFields resolveEvaluationNowMs AsqavNativeAdapter
 - `authproof.ts` - Authproof adapter: ES256 over `JSON.stringify(receipt-without-signature)` in | symbols: AuthproofAdapter | tests: python/tests/test_authproof_delegation_cases.py typescript/tests/authproof-delegation-cases.test.ts
 - `pipelock.ts` - Pipelock EvidenceReceipt v2 adapter: Ed25519 over strict RFC 8785 JCS with | symbols: PipelockEvidenceAdapter
 - `w3cVc.ts` - W3C VC 2.0 adapter for DataIntegrityProof with the eddsa-jcs-2022 | symbols: W3cVcAdapter
