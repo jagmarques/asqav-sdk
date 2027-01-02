@@ -14,6 +14,8 @@ import {
   W3cVcAdapter,
 } from "../src/verifier/index.js";
 import { ADAPTERS } from "../src/verifier/index.js";
+import { agreementOfTerms } from "../src/verifier/agreement.js";
+import { AssessmentStore } from "../src/verifier/assessmentStore.js";
 import { verify } from "../src/verifier/core.js";
 import { parseIsoMs } from "../src/verifier/vrShim.js";
 
@@ -92,6 +94,22 @@ describe("adapters keep an own __proto__ member in signing input", () => {
       if (rawText) expect(signed.toString("utf-8")).toContain('"__proto__"');
     });
   }
+});
+
+describe("local hashes keep an own __proto__ member", () => {
+  const withProto = () => JSON.parse('{"a":1,"__proto__":{"x":1}}') as Record<string, unknown>;
+
+  it("agreement terms differing only by it hash apart", () => {
+    const added = agreementOfTerms("agr", "1", withProto());
+    const plain = agreementOfTerms("agr", "1", { a: 1 });
+    expect(added.termsHash).not.toBe(plain.termsHash);
+  });
+
+  it("retained contexts differing only by it hash apart", () => {
+    const entryHash = (context: Record<string, unknown>) =>
+      new AssessmentStore().record("d".repeat(64), context, {}, "verified", null).entryHash;
+    expect(entryHash(withProto())).not.toBe(entryHash({ a: 1 }));
+  });
 });
 
 describe("normalizeContext keeps own __proto__ as a data member", () => {

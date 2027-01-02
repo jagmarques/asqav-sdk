@@ -1331,7 +1331,11 @@ async function runCloudInitDemo(
   jsonOut: boolean,
 ): Promise<void> {
   try {
-    const agent = await govern({ apiKey: key, agentName: "asqav-init-demo" });
+    const agent = await govern({
+      apiKey: key,
+      baseUrl: resolveApiBase(),
+      agentName: "asqav-init-demo",
+    });
     const sig = await agent.sign({
       actionType: "asqav:init-demo",
       context: { label: "asqav init demo", demo: true },

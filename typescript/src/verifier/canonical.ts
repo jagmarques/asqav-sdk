@@ -104,6 +104,23 @@ export function setMember(out: Record<string, unknown>, k: string, v: unknown): 
   Object.defineProperty(out, k, { value: v, enumerable: true, writable: true, configurable: true });
 }
 
+/** JSON text in sorted member order, for local agreement and log hashes */
+export function sortedJson(value: unknown): string {
+  return JSON.stringify(sortDeep(value));
+}
+
+function sortDeep(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortDeep);
+  if (value !== null && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const k of Object.keys(value).sort()) {
+      setMember(out, k, sortDeep((value as Record<string, unknown>)[k]));
+    }
+    return out;
+  }
+  return value;
+}
+
 /**
  * A JSON object repeated a member name. Last-wins would hash
  * the bytes an attacker kept, so the strict parser throws before any hashing,

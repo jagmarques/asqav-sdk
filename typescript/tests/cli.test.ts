@@ -640,7 +640,7 @@ describe("asqav CLI (TypeScript)", () => {
       },
     );
 
-    it.each([["agents", "list"], ["verify", "sig_1"]])(
+    it.each([["agents", "list"], ["verify", "sig_1"], ["init", "--demo"]])(
       "%s %s sends to the base in force, not to an earlier init()'s",
       async (...argv) => {
         init({ apiKey: "sk_test", baseUrl: "https://earlier.example.test" });
