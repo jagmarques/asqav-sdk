@@ -5,13 +5,13 @@ A plain `pip install asqav` falls back to urllib, where urljoin(base,
 tests pin _join_url and that urllib requests the URL httpx would.
 """
 
-import urllib.request
 from unittest.mock import MagicMock
 
 import pytest
 
 from asqav import client as client_mod
 from asqav.client._transport import _join_url
+from tests._security_helpers import Resp, patch_opener
 
 BASE_WITH_PATH = "https://api.asqav.com/api/v1"
 BASE_NO_PATH = "https://api.asqav.com"
@@ -58,20 +58,6 @@ def test_join_keeps_query_string() -> None:
 # === urllib fallback parity with httpx ===
 
 
-class _FakeResponse:
-    def __init__(self, body: bytes = b"{}") -> None:
-        self._body = body
-
-    def __enter__(self) -> "_FakeResponse":
-        return self
-
-    def __exit__(self, *args: object) -> bool:
-        return False
-
-    def read(self) -> bytes:
-        return self._body
-
-
     # The stdlib fallback must hit the exact URL the httpx client would.
 @pytest.mark.parametrize("base", [BASE_WITH_PATH, BASE_NO_PATH])
 def test_urllib_fallback_requests_same_url_as_httpx(
@@ -82,40 +68,28 @@ def test_urllib_fallback_requests_same_url_as_httpx(
         httpx.Client(base_url=base).build_request("POST", "/agents/create").url
     )
 
-    captured: dict[str, str] = {}
-
-    def fake_urlopen(request: urllib.request.Request, timeout: float = 0) -> _FakeResponse:
-        captured["url"] = request.full_url
-        return _FakeResponse()
-
+    opened = patch_opener(monkeypatch, lambda r: Resp())
     monkeypatch.setattr(client_mod._transport, "_api_key", "sk_test")
     monkeypatch.setattr(client_mod._transport, "_api_base", base)
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
 
     client_mod._transport._urllib_request("POST", "/agents/create", {"name": "qa"})
 
-    assert captured["url"] == expected
+    assert opened[0] == expected
     if base == BASE_WITH_PATH:
-        assert captured["url"] == "https://api.asqav.com/api/v1/agents/create"
+        assert opened[0] == "https://api.asqav.com/api/v1/agents/create"
 
 
     # Direct pin of the funnel bug: prefix survives for the quickstart call.
 def test_urllib_fallback_never_strips_api_prefix(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    captured: dict[str, str] = {}
-
-    def fake_urlopen(request: urllib.request.Request, timeout: float = 0) -> _FakeResponse:
-        captured["url"] = request.full_url
-        return _FakeResponse()
-
+    opened = patch_opener(monkeypatch, lambda r: Resp())
     monkeypatch.setattr(client_mod._transport, "_api_key", "sk_test")
     monkeypatch.setattr(client_mod._transport, "_api_base", BASE_WITH_PATH)
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
 
     client_mod._transport._urllib_request("POST", "/agents/create", {"name": "qa"})
 
-    assert captured["url"].startswith("https://api.asqav.com/api/v1/")
+    assert opened[0].startswith("https://api.asqav.com/api/v1/")
 
 
 # === audit pack export URL (was doubled to /api/v1/api/v1/...) ===

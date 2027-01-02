@@ -4,6 +4,7 @@ import {
   Agent, AsqavClient, AuthenticationError, _resetForTests, clearDetectors,
   clearHooks, init, registerBefore, registerDetector, request, type InitOptions,
 } from "../src/index.js";
+import { answerAt } from "./helpers/jsonResponse.js";
 
 const options = (tenant: string): InitOptions => ({
   apiKey: `fixture-key-${tenant}-not-a-credential`,
@@ -33,7 +34,7 @@ beforeEach(() => {
     const call: Call = { origin: url.origin, key: new Headers(init?.headers).get("x-api-key"),
       path: url.pathname, body: JSON.parse(String(init?.body ?? "{}")) };
     calls.push(call); await intercept?.(call);
-    return Response.json({ agent_id: "agt_fixture", name: "fixture", public_key: "fixture-public",
+    return answerAt(url, { agent_id: "agt_fixture", name: "fixture", public_key: "fixture-public",
       key_id: "fixture-id", algorithm: "ml-dsa-65", capabilities: [], created_at: "2026-09-08",
       signature: "fixture-signature", signature_id: "sig_fixture", action_id: "act_fixture",
       timestamp: "2026-09-08", verification_url: "https://fixture.invalid" });

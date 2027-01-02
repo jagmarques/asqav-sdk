@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { jsonResponse } from "./helpers/jsonResponse.js";
 
 import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
 
@@ -31,10 +32,7 @@ describe("fetchJwks", () => {
 
   it("calls fetch and returns parsed JSON", async () => {
     const fakeJwks = { keys: [{ kid: "test" }] };
-    const mockFetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: () => Promise.resolve(fakeJwks),
-    });
+    const mockFetch = vi.fn().mockResolvedValue(jsonResponse(fakeJwks));
     vi.stubGlobal("fetch", mockFetch);
     const result = await fetchJwks();
     expect(result).toEqual(fakeJwks);
@@ -46,17 +44,14 @@ describe("fetchJwks", () => {
   });
 
   it("throws on HTTP error", async () => {
-    const mockFetch = vi.fn().mockResolvedValue({ ok: false, status: 404 });
+    const mockFetch = vi.fn().mockResolvedValue(jsonResponse({}, 404));
     vi.stubGlobal("fetch", mockFetch);
     await expect(fetchJwks()).rejects.toThrow("HTTP 404");
     vi.unstubAllGlobals();
   });
 
   it("accepts a custom URL", async () => {
-    const mockFetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: () => Promise.resolve({ keys: [] }),
-    });
+    const mockFetch = vi.fn().mockResolvedValue(jsonResponse({ keys: [] }));
     vi.stubGlobal("fetch", mockFetch);
     await fetchJwks("https://custom.example.com/jwks.json");
     expect(mockFetch).toHaveBeenCalledWith(

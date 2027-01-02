@@ -11,8 +11,8 @@ from tests.test_publish_runner_isolation import WORKFLOWS
 PUBLISH_WORKFLOW = WORKFLOWS / "publish.yml"
 NPM_ENV = "npm"
 PYPI_ENV = "pypi"
-NPM_PUBLISH = "npm publish"
-PYPI_PUBLISH = "pypa/gh-action-pypi-publish"
+NPM_STAGE = "tools/stage-npm-tarball.sh"
+PYPI_PUBLISH = "tools/pypi_release.py upload"
 TAG_PREFIX = {NPM_ENV: "refs/tags/ts-v", PYPI_ENV: "refs/tags/py-v"}
 CHECK_ENV = "environment"
 CHECK_IF = "if"
@@ -47,7 +47,7 @@ def jobs_running(doc: dict, marker: str) -> dict[str, dict]:
 
 
 def _problems(doc: dict, env: str, kind: str) -> list[str]:
-    marker = NPM_PUBLISH if env == NPM_ENV else PYPI_PUBLISH
+    marker = NPM_STAGE if env == NPM_ENV else PYPI_PUBLISH
     prefix = TAG_PREFIX[env]
     out: list[str] = []
     for name, job in jobs_running(doc, marker).items():
@@ -61,25 +61,25 @@ def _problems(doc: dict, env: str, kind: str) -> list[str]:
 
 def test_npm_publish_job_has_the_npm_environment() -> None:
     doc = _load()
-    assert jobs_running(doc, NPM_PUBLISH), f"no job runs {NPM_PUBLISH}"
+    assert jobs_running(doc, NPM_STAGE), f"no job runs {NPM_STAGE}"
     assert _problems(doc, NPM_ENV, CHECK_ENV) == []
 
 
 def test_pypi_publish_job_has_the_pypi_environment() -> None:
     doc = _load()
-    assert jobs_running(doc, PYPI_PUBLISH), f"no job uses {PYPI_PUBLISH}"
+    assert jobs_running(doc, PYPI_PUBLISH), f"no job runs {PYPI_PUBLISH}"
     assert _problems(doc, PYPI_ENV, CHECK_ENV) == []
 
 
 def test_npm_job_if_is_limited_to_ts_v_tags() -> None:
     doc = _load()
-    assert jobs_running(doc, NPM_PUBLISH), f"no job runs {NPM_PUBLISH}"
+    assert jobs_running(doc, NPM_STAGE), f"no job runs {NPM_STAGE}"
     assert _problems(doc, NPM_ENV, CHECK_IF) == []
 
 
 def test_pypi_job_if_is_limited_to_py_v_tags() -> None:
     doc = _load()
-    assert jobs_running(doc, PYPI_PUBLISH), f"no job uses {PYPI_PUBLISH}"
+    assert jobs_running(doc, PYPI_PUBLISH), f"no job runs {PYPI_PUBLISH}"
     assert _problems(doc, PYPI_ENV, CHECK_IF) == []
 
 

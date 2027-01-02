@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import SDK_CONSTANTS from "../../python/src/asqav/sdk_constants.json";
 import { computeCounterpartyBinding, verifyCounterpartyBinding } from "../src/counterparty.js";
 import { FIRST_RECEIPT_SEED, deriveChainHash, verifyChain, type ChainRecord } from "../src/replay.js";
+import { RawFloat } from "../src/verifier/canonical.js";
 import { verify } from "../src/verifier/core.js";
 import { ADAPTERS } from "../src/verifier/index.js";
 import { keyProviderFor, loadJson } from "../src/verifier/runner.js";
@@ -87,18 +88,31 @@ describe("malformed receipts and keys end in a verdict", () => {
 });
 
 describe("a hash-mode receipt with a member of a wrong type", () => {
-  it.each([["hash_algo", 7], ["metadata", []]])("names %s = %j", (member, value) => {
+  const structureOf = (i: Record<Slot, unknown>) => {
+    const result = verify(i.receipt as Doc, ADAPTERS, i.keys as Doc);
+    const axis = result.axes.find((a) => a.axis === "structure");
+    return [axis?.result, axis?.note, result.verdict];
+  };
+
+  it.each<[string, unknown]>([
+    ["hash_algo", 7],
+    ["hash_algo", new RawFloat(1.5)],
+    ["metadata", []],
+    ["metadata", new RawFloat(1.5)],
+  ])("names %s = %j", (member, value) => {
     const i = inputs("asqav-05-hash-mode-prod");
-    const structure = () => {
-      const result = verify(i.receipt as Doc, ADAPTERS, i.keys as Doc);
-      const axis = result.axes.find((a) => a.axis === "structure");
-      return [axis?.result, axis?.note, result.verdict];
-    };
     // NEGCTL: the unchanged receipt passes the same structure check
-    expect(structure()[0]).toBe("PASS");
+    expect(structureOf(i)[0]).toBe("PASS");
     put(i.receipt, [member], value);
     const note = `hash-mode receipt members of a wrong type: ${member}`;
-    expect(structure()).toEqual(["FAIL", note, "unverified"]);
+    expect(structureOf(i)).toEqual(["FAIL", note, "unverified"]);
+  });
+
+  it("routes a float payload as hash mode", () => {
+    const i = inputs("asqav-05-hash-mode-prod");
+    put(i.receipt, ["payload"], new RawFloat(1.5));
+    const note = "hash-mode signature receipt; required flat fields present";
+    expect(structureOf(i)).toEqual(["PASS", note, "verified"]);
   });
 });
 

@@ -629,6 +629,17 @@ def _get_json(url: str, *, timeout: int = 30) -> dict:
     return _parse_object(body, url)
 
 
+def _fetch_receipt(signature_id: str) -> dict:
+    """Fetch one receipt and refuse an answer about another signature."""
+    if signature_id in (".", ".."):
+        raise VerifierInputError(f"{signature_id!r} is not a signature id")
+    envelope = _get_json(f"{API_BASE}/verify/{urllib.parse.quote(signature_id, safe='')}")
+    answered = envelope.get("signature_id")
+    if answered != signature_id:
+        raise VerifierInputError(f"asked for signature {signature_id!r}, got {answered!r}")
+    return envelope
+
+
 def fetch_jwks(url: str = JWKS_URL, *, timeout: int = 30) -> dict:
     """Fetch the public Asqav JWKS directory as a dict. Snapshot it before
     going air-gapped; pass it to verify_receipt_offline or run()."""
@@ -3034,6 +3045,11 @@ def may_claim_nonce(rows) -> bool:
     return proven and results.get("key_binding") != "FAIL"
 
 
+#: Bound the process-global seen-nonce index against peer-driven growth
+MAX_NONCE_LENGTH = 256
+MAX_NONCE_INDEX_ENTRIES = 10_000
+
+
 def check_nonce(payload: dict, seen_nonces: set | None = None, *, claim: bool = True):
     """Replay-candidate axis over the draft 5.7 nonce: a DIFFERENT receipt
     reusing an (issuer_id, nonce) pair fails; an identical one does not.
@@ -3042,6 +3058,15 @@ def check_nonce(payload: dict, seen_nonces: set | None = None, *, claim: bool = 
     if nonce is None or nonce == "":
         return "PASS", "receipt declares no nonce; nothing to flag"
     issuer = payload.get("issuer_id", "")
+    # Bound the index key: untrusted nonce/issuer text must not be stored raw
+    for member, value in (("nonce", nonce), ("issuer_id", issuer)):
+        if not isinstance(value, str):
+            return "FAIL", f"{member} is not a string; refused rather than indexed"
+    if max(len(nonce), len(issuer)) > MAX_NONCE_LENGTH:
+        return "FAIL", (
+            f"nonce or issuer_id exceeds {MAX_NONCE_LENGTH} chars; "
+            "refused rather than indexed"
+        )
     if seen_nonces is None:
         return "PASS", (
             "nonce present; this surface holds no seen-nonce index, so "
@@ -3064,6 +3089,9 @@ def check_nonce(payload: dict, seen_nonces: set | None = None, *, claim: bool = 
             f"duplicate nonce {nonce!r} under issuer_id {issuer!r}: replay "
             f"candidate (draft 5.7)"
         )
+    # Evicting an entry would let its replay pass, so a full index refuses
+    if len(seen_nonces) + 2 > MAX_NONCE_INDEX_ENTRIES:
+        return "FAIL", "seen-nonce index full, replay not checkable"
     if not claim:
         return "PASS", (
             "no duplicate observed; nonce not recorded, because the receipt is "
@@ -4009,7 +4037,7 @@ def main() -> int:
         if args.receipt:
             envelope = _load(args.receipt)
         elif args.id and not args.offline:
-            envelope = _get_json(f"{API_BASE}/verify/{args.id}")
+            envelope = _fetch_receipt(args.id)
         else:
             p.error("supply --receipt FILE (or -), or --id ID without --offline")
             return 2

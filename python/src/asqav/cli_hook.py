@@ -9,6 +9,7 @@ import os
 import sys
 import threading
 import time
+import uuid
 from datetime import datetime, timezone
 from typing import Any
 
@@ -19,9 +20,11 @@ except ImportError:
     # Exit 1 does not block the harness, so the PreToolUse gate must exit 2.
     sys.exit(2 if sys.argv[1:3] == ["hook", "pretool"] else 1)
 
+from asqav import _http
+from asqav._private_fs import write_private_file
 from asqav.client import UnsignableTextError
 from asqav.code_authorship import CODE_AUTHORSHIP_WRITE_SCOPE
-from asqav.credentials import resolve_api_key
+from asqav.credentials import resolve_api_base, resolve_api_key
 
 hook_app = typer.Typer(
     name="hook",
@@ -224,6 +227,7 @@ def _sign_event(
     # --clear-context opts a deployment into sending them.
     asqav.init(
         api_key=api_key,
+        base_url=resolve_api_base(),
         mode="full-payload" if clear_context else "hash-only",
         timeout=timeout,
     )
@@ -272,6 +276,7 @@ def _fetch_jwks(timeout: float) -> dict[str, Any]:
 
     stop = time.monotonic() + timeout
     base = _jwks_url()
+    _http.require_secure_url(base)
     keys: list[dict[str, Any]] = []
     offset = 0
     for _ in range(_JWKS_PAGE_CAP):
@@ -280,16 +285,26 @@ def _fetch_jwks(timeout: float) -> dict[str, Any]:
             raise HookDeadlineExceeded(f"JWK Set fetch outlived its {timeout:g}s budget")
         url = base if not offset else f"{base}?offset={offset}"
         request = urllib.request.Request(url, headers={"User-Agent": "asqav-hook"})
-        with urllib.request.urlopen(
+        raw = _http.open_no_redirect(
             request, timeout=max(min(left, timeout), _MIN_SOCKET_TIMEOUT_SECONDS)
-        ) as response:
-            page = json_mod.loads(response.read().decode("utf-8"))
-        keys.extend(page.get("keys") or [])
+        )
+        page = json_mod.loads(raw.decode("utf-8"))
+        keys.extend(_validated_jwks_keys(page))
         nxt = page.get("next_offset")
         if not isinstance(nxt, int) or nxt <= offset:
             break
         offset = nxt
     return {"keys": keys}
+
+
+def _validated_jwks_keys(page: Any) -> list[dict[str, Any]]:
+    """Return a page's key list only when every entry is an object."""
+    if not isinstance(page, dict):
+        raise ValueError("JWK Set page must be a JSON object")
+    keys = page.get("keys")
+    if not isinstance(keys, list) or not all(isinstance(k, dict) for k in keys):
+        raise ValueError("JWK Set page keys must be a list of objects")
+    return keys
 
 
 def _read_jwks_cache() -> dict[str, Any] | None:
@@ -299,25 +314,41 @@ def _read_jwks_cache() -> dict[str, Any] | None:
             doc = json_mod.load(fh)
     except (OSError, ValueError):
         return None
+    if not isinstance(doc, dict):
+        return None
     fetched_at = doc.get("fetched_at")
     if not isinstance(fetched_at, (int, float)):
         return None
     if time.time() - fetched_at > _JWKS_CACHE_MAX_AGE_SECONDS:
         return None
-    keys = doc.get("keys")
-    return {"keys": keys} if isinstance(keys, list) else None
+    try:
+        keys = _validated_jwks_keys(doc)
+    except ValueError:
+        return None
+    return {"keys": keys}
 
 
 def _write_jwks_cache(jwks: dict[str, Any]) -> None:
+    keys = _validated_jwks_keys(jwks)
     path = _jwks_cache_path()
+    # Hooks run side by side, so each writer fills a file of its own
+    tmp = f"{path}.{uuid.uuid4().hex}.tmp"
+    document = json_mod.dumps({"fetched_at": time.time(), "keys": keys})
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        tmp = f"{path}.tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json_mod.dump({"fetched_at": time.time(), "keys": jwks["keys"]}, fh)
+        write_private_file(tmp, document.encode("utf-8"))
+        _publish_file(tmp, path)
+    except OSError as exc:
+        print(f"asqav hook: JWK Set cache not saved: {exc}", file=sys.stderr)
+
+
+def _publish_file(tmp: str, path: str) -> None:
+    """Move tmp over path, and leave no tmp behind when that fails."""
+    try:
         os.replace(tmp, path)
     except OSError:
-        pass
+        os.unlink(tmp)
+        raise
 
 
 def _load_jwks(timeout: float) -> dict[str, Any]:
@@ -775,7 +806,7 @@ def hook_code_authorship(
         "write", "--change-class", help="read | write | delete | execute | deploy."
     ),
     author: str = typer.Option("", "--author", help="Producer-asserted author identity."),
-    anchor: str = typer.Option("", "--anchor", help="Optional anchor reference (PR url, ticket)."),
+    anchor: bool = typer.Option(False, "--anchor", help="Request an RFC3161 timestamp."),
     dry_run: bool = typer.Option(
         False,
         "--dry-run",
@@ -815,8 +846,8 @@ def hook_code_authorship(
 
     import asqav
 
-    asqav.init(api_key=api_key)
     try:
+        asqav.init(api_key=api_key, base_url=resolve_api_base())
         result = submit_code_authorship(
             repo=repo,
             commit_sha=commit_sha,
@@ -824,7 +855,7 @@ def hook_code_authorship(
             change_digest=advisory,
             change_class=change_class,
             author=author or None,
-            anchor=anchor or None,
+            anchor=anchor,
         )
     except Exception as exc:
         print(f"asqav hook: code-authorship recording failed: {exc}", file=sys.stderr)

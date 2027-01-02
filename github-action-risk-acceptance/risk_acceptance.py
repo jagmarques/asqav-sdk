@@ -12,14 +12,14 @@ declared expiry, nothing more.
 
 Audit mode fetches each receipt id named in a suppression manifest via the
 public verify endpoint and exits nonzero when any referenced receipt is
-missing, fails verification, or is expired (server-evaluated valid_until).
+missing, answered under another id, fails verification, or is expired
+(server-evaluated valid_until).
 The receipt-type and supersession checks read the receipt payload, and the
 public verify surface returns no payload for hash-mode receipts (the SDK
-default against the Asqav cloud). For those receipts the audit emits a
-prominent warning marking both checks NOT EVALUABLE instead of skipping them
-without a trace. When the payload is present, a wrong receipt_type fails the
-audit and supersession is detected client-side from the `supersedes` field
-across the fetched set, with no list endpoint required.
+default against the Asqav cloud). For those receipts the audit fails closed
+because both checks are NOT EVALUABLE. When the payload is present, a wrong
+receipt_type fails the audit and supersession is detected client-side from
+the `supersedes` field across the fetched set, with no list endpoint required.
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ from typing import Any
 RECEIPT_TYPE = "protectmcp:lifecycle:risk_acceptance"
 #: validation_label the cloud verify cascade emits for a lapsed valid_until.
 EXPIRED_LABEL = "signature_expired"
-#: warning text for receipts whose payload the verify surface does not return.
+#: failure text for receipts whose payload the verify surface does not return.
 NOT_EVALUABLE_MSG = (
     "receipt_type and supersedes are NOT EVALUABLE from the public verify "
     "surface for hash-mode receipts (no payload returned). The signature, "
@@ -46,6 +46,12 @@ NOT_EVALUABLE_MSG = (
 
 _DURATION_RE = re.compile(r"^(\d+)\s*([smhdw]?)$", re.IGNORECASE)
 _DURATION_UNITS = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
+#: Ten years: longer windows make an acceptance effectively permanent
+MAX_VALID_SECONDS = 10 * 365 * 86400
+#: One path-safe receipt id: no slash, dot segment, query or scheme
+_SIGNATURE_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
+#: Server labels that count as a verified pass for the audit gate
+_AUDIT_PASS_LABELS = frozenset({"valid", "fully_verified"})
 
 
 @dataclass
@@ -79,7 +85,7 @@ def parse_expires(value: str, *, now: datetime | None = None) -> int:
         seconds = int(m.group(1)) * _DURATION_UNITS[m.group(2).lower()]
         if seconds <= 0:
             raise ValueError(f"expires must be a positive duration (got: {value!r}).")
-        return seconds
+        return _bounded_expires(seconds, value)
     try:
         target = datetime.fromisoformat(value)
     except ValueError as exc:
@@ -92,6 +98,15 @@ def parse_expires(value: str, *, now: datetime | None = None) -> int:
     seconds = int((target - now).total_seconds())
     if seconds <= 0:
         raise ValueError(f"expires date must be in the future (got: {value!r}).")
+    return _bounded_expires(seconds, value)
+
+
+def _bounded_expires(seconds: int, value: str) -> int:
+    if seconds > MAX_VALID_SECONDS:
+        raise ValueError(
+            f"expires exceeds the {MAX_VALID_SECONDS // 86400}d maximum window "
+            f"(got: {value!r})."
+        )
     return seconds
 
 
@@ -131,8 +146,20 @@ def read_approval_context(event: dict[str, Any] | None = None) -> ApprovalContex
     review = event.get("review") or {}
     pr = event.get("pull_request") or {}
 
-    approver = (review.get("user") or {}).get("login")
-    if not approver:
+    approver = None
+    if review:
+        state = review.get("state")
+        if not isinstance(state, str) or state.lower() != "approved":
+            raise ValueError(
+                f"review state is {state!r}; a risk acceptance needs an approved review."
+            )
+        approver = (review.get("user") or {}).get("login")
+    elif pr.get("merged_by"):
+        if pr.get("merged") is not True:
+            raise ValueError(
+                "merged_by is present but pull_request.merged is not true; "
+                "the pull request is not merged."
+            )
         approver = (pr.get("merged_by") or {}).get("login")
     if not approver:
         raise ValueError(
@@ -183,7 +210,7 @@ def mint(
     """
     import asqav
 
-    asqav.init(api_key=api_key)
+    asqav.init(api_key=api_key, mode="full-payload")
     agent = asqav.Agent.get(agent_id)
 
     response = agent.sign(
@@ -239,6 +266,9 @@ def parse_manifest(text: str) -> list[str]:
                 ids.append(line)
     if not ids:
         raise ValueError("suppression manifest contains no receipt ids.")
+    bad = [i for i in ids if not _SIGNATURE_ID_RE.fullmatch(i)]
+    if bad:
+        raise ValueError(f"suppression manifest has unsafe receipt ids: {bad!r}.")
     return ids
 
 
@@ -267,54 +297,54 @@ def _fetch_receipt(signature_id: str) -> dict[str, Any] | None:
     }
 
 
-def evaluate_audit(
-    receipts: dict[str, dict[str, Any] | None]
-) -> tuple[list[str], list[str]]:
-    """Return (failures, warnings) for the fetched manifest receipts.
-
-    A manifest id fails when the receipt is missing, fails verification, is
-    expired (the server-evaluated validation_label), carries a payload with a
-    receipt type other than risk_acceptance, or is named in the `supersedes`
-    field of another fetched receipt. The type and supersession checks read
-    the payload; a receipt fetched with payload=None (hash-mode receipts
-    return none) gets a warning marking those checks NOT EVALUABLE rather
-    than a quiet pass.
-    """
+def _receipt_failures(
+    sig_id: str, rec: dict[str, Any] | None, superseded_by: str | None
+) -> list[str]:
+    """Return why one fetched receipt cannot carry a suppression."""
+    if rec is None:
+        return ["receipt not found."]
+    answered = rec.get("signature_id")
+    if answered != sig_id:
+        return [f"the verify answer is for {answered!r}, not this id."]
     failures: list[str] = []
-    warnings: list[str] = []
+    label = rec.get("validation_label")
+    if label == EXPIRED_LABEL:
+        failures.append(f"expired (validation_label={label}).")
+    elif rec.get("verified") is not True or label not in _AUDIT_PASS_LABELS:
+        failures.append(f"failed verification (validation_label={label}).")
+    payload = rec.get("payload")
+    if not isinstance(payload, dict):
+        failures.append(f"cannot prove receipt_type or supersession: {NOT_EVALUABLE_MSG}")
+    elif payload.get("receipt_type") != RECEIPT_TYPE:
+        failures.append(
+            f"receipt_type is {payload.get('receipt_type')!r}, expected {RECEIPT_TYPE}."
+        )
+    if superseded_by:
+        failures.append(f"superseded by {superseded_by}.")
+    return failures
+
+
+def evaluate_audit(receipts: dict[str, dict[str, Any] | None]) -> dict[str, list[str]]:
+    """Map each manifest id that fails the audit to its reasons.
+
+    A receipt without a payload (hash mode) fails, because its type and
+    supersession cannot be proven from the public verify answer.
+    """
     superseded_by: dict[str, str] = {}
     for sig_id, rec in receipts.items():
-        if rec is None or not rec.get("payload"):
-            continue
-        target = rec["payload"].get("supersedes")
+        payload = rec.get("payload") if rec else None
+        target = payload.get("supersedes") if isinstance(payload, dict) else None
         if isinstance(target, str) and target:
             superseded_by[target] = sig_id
-
-    for sig_id, rec in receipts.items():
-        if rec is None:
-            failures.append(f"{sig_id}: receipt not found.")
-            continue
-        label = rec.get("validation_label")
-        if label == EXPIRED_LABEL:
-            failures.append(f"{sig_id}: expired (validation_label={label}).")
-        elif not rec.get("verified"):
-            failures.append(f"{sig_id}: failed verification (validation_label={label}).")
-        payload = rec.get("payload")
-        if payload is None:
-            warnings.append(f"{sig_id}: {NOT_EVALUABLE_MSG}")
-        else:
-            rtype = payload.get("receipt_type")
-            if rtype != RECEIPT_TYPE:
-                failures.append(
-                    f"{sig_id}: receipt_type is {rtype!r}, expected {RECEIPT_TYPE}."
-                )
-        if sig_id in superseded_by:
-            failures.append(f"{sig_id}: superseded by {superseded_by[sig_id]}.")
-    return failures, warnings
+    found = {
+        sig_id: _receipt_failures(sig_id, rec, superseded_by.get(sig_id))
+        for sig_id, rec in receipts.items()
+    }
+    return {sig_id: reasons for sig_id, reasons in found.items() if reasons}
 
 
-def audit(*, api_key: str, manifest_path: str) -> tuple[list[str], list[str]]:
-    """Fetch every manifest receipt, evaluate, return (failures, warnings)."""
+def audit(*, api_key: str, manifest_path: str) -> dict[str, list[str]]:
+    """Fetch every manifest receipt and return the failures by id."""
     import asqav
 
     asqav.init(api_key=api_key)
@@ -382,31 +412,22 @@ def _main_audit() -> int:
         )
         return 2
     try:
-        failures, warnings = audit(api_key=api_key, manifest_path=manifest_path)
+        failures = audit(api_key=api_key, manifest_path=manifest_path)
     except Exception as exc:  # noqa: BLE001 - surface any failure to the runner
         print(f"ERROR auditing suppression manifest: {exc}", file=sys.stderr)
         return 1
-    for line in warnings:
-        print(f"::warning::{line}")
-        print(f"WARNING {line}", file=sys.stderr)
     if failures:
-        for line in failures:
-            print(f"FAIL {line}", file=sys.stderr)
+        for sig_id, reasons in failures.items():
+            for reason in reasons:
+                print(f"FAIL {sig_id}: {reason}", file=sys.stderr)
         print(
-            f"{len(failures)} suppression(s) rest on an expired, superseded, "
-            "or invalid risk-acceptance receipt. Remove the suppression or "
-            "mint a new acceptance.",
+            f"{len(failures)} suppression(s) rest on an expired, "
+            "superseded, invalid, or unprovable risk-acceptance receipt. "
+            "Remove the suppression or mint a new acceptance.",
             file=sys.stderr,
         )
         return 1
-    if warnings:
-        print(
-            "All evaluable checks passed: every manifest receipt verified "
-            f"and unexpired. receipt_type and supersedes were NOT EVALUABLE "
-            f"for {len(warnings)} hash-mode receipt(s), see warnings above."
-        )
-    else:
-        print("All manifest receipts verified, unexpired, and unsuperseded.")
+    print("All manifest receipts verified, unexpired, and unsuperseded.")
     return 0
 
 

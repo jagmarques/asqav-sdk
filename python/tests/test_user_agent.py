@@ -7,8 +7,6 @@ The api.asqav.com edge 403s (Cloudflare error 1010) the bare
 
 from __future__ import annotations
 
-import io
-import json
 import os
 import re
 import sys
@@ -20,6 +18,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 from asqav._useragent import USER_AGENT
 from asqav.verifier import verify_receipt
+from tests._security_helpers import Resp, patch_opener
 
 
 def test_user_agent_format() -> None:
@@ -28,31 +27,20 @@ def test_user_agent_format() -> None:
     ), USER_AGENT
 
 
-class _FakeResponse(io.BytesIO):
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        self.close()
-        return False
-
-
     # The stdlib fallback transport (no httpx) sends the SDK User-Agent.
-def test_urllib_request_sends_user_agent() -> None:
+def test_urllib_request_sends_user_agent(monkeypatch) -> None:
     from asqav import client
 
     captured: dict = {}
 
-    def fake_urlopen(req, timeout=None):
+    def answer(req: urllib.request.Request) -> Resp:
         captured["ua"] = req.get_header("User-agent")
-        return _FakeResponse(json.dumps({"ok": True}).encode())
+        return Resp(b'{"ok": true}')
 
-    with (
-        patch.object(client._transport, "_api_key", "sk_test"),
-        patch.object(client._transport, "_api_base", "https://api.example.test/api/v1/"),
-        patch.object(urllib.request, "urlopen", fake_urlopen),
-    ):
-        client._transport._urllib_request("GET", "health")
+    patch_opener(monkeypatch, answer)
+    monkeypatch.setattr(client._transport, "_api_key", "sk_test")
+    monkeypatch.setattr(client._transport, "_api_base", "https://api.example.test/api/v1/")
+    client._transport._urllib_request("GET", "health")
 
     assert captured["ua"] == USER_AGENT
 
@@ -79,7 +67,7 @@ def test_verifier_get_json_sends_user_agent() -> None:
 
     def fake_open(self, req, timeout=None):  # noqa: ANN001, ANN202
         captured["ua"] = req.get_header("User-agent")
-        return _FakeResponse(b"{}")
+        return Resp(b"{}")
 
     with patch.object(urllib.request.OpenerDirector, "open", fake_open):
         verify_receipt._get_json("https://api.example.test/api/v1/verify/sig_x")

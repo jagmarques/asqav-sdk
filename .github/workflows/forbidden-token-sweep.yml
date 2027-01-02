@@ -16,7 +16,8 @@ concurrency:
 
 jobs:
   scan-pr-text:
-    runs-on: [self-hosted, hz-ci-light]
+    # A fork never gets an own runner; with no fork pool named the job fails
+    runs-on: ${{ fromJSON((!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && '["self-hosted","hz-ci-light"]' || vars.CI_RUNS_ON_FORK) }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0

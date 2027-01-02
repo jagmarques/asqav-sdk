@@ -3,6 +3,7 @@
 import { createHash } from "node:crypto";
 
 import type { FormatAdapter } from "./adapter.js";
+import { sortedJson } from "./canonical.js";
 import { detect } from "./core.js";
 import { ADAPTERS } from "./index.js";
 
@@ -19,7 +20,7 @@ export function agreementOfTerms(
   predicateVersion: string,
   terms: unknown,
 ): AgreementRef {
-  const termsHash = createHash("sha256").update(canonical(terms), "utf-8").digest("hex");
+  const termsHash = createHash("sha256").update(sortedJson(terms), "utf-8").digest("hex");
   return { agreementId, predicateVersion, termsHash, kid: null, signature: null };
 }
 
@@ -96,22 +97,6 @@ export interface AssessmentView {
   readonly agreement?: AgreementRef | Record<string, string | null> | null;
 }
 
-function canonical(value: unknown): string {
-  return JSON.stringify(sortDeep(value));
-}
-
-function sortDeep(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(sortDeep);
-  if (value !== null && typeof value === "object") {
-    const out: Record<string, unknown> = {};
-    for (const k of Object.keys(value).sort()) {
-      out[k] = sortDeep((value as Record<string, unknown>)[k]);
-    }
-    return out;
-  }
-  return value;
-}
-
 type RawAgreement = {
   agreementId?: string | null;
   agreement_id?: string | null;
@@ -143,7 +128,7 @@ function normAgreement(view: AssessmentView): AgreementRef {
 }
 
 function hashJson(value: unknown): string {
-  return createHash("sha256").update(canonical(value), "utf-8").digest("hex");
+  return createHash("sha256").update(sortedJson(value), "utf-8").digest("hex");
 }
 
 function ctxGet(ctx: Record<string, unknown>, camel: string, snake: string): unknown {

@@ -8,12 +8,12 @@ names | tests: test files named after the module.
 ## github-action/
 
 - `sign_code_authorship.py` - Record an Asqav code-authorship receipt from a GitHub Actions run | symbols: GitContext compute_change_digest sign_and_export main
-- `test_sign_code_authorship.py` - Unit tests for the code-authorship recording action | symbols: test_change_digest_hashes_supplied_diff_text test_change_digest_is_sha256_wire_form test_change_digest_falls_back_to_head_sha_without_base test_sign_and_export_posts_advisory_and_binds_server_subject test_sign_and_export_reports_digest_match_true
+- `test_sign_code_authorship.py` - Unit tests for the code-authorship recording action | symbols: test_change_digest_hashes_supplied_diff_text test_change_digest_is_sha256_wire_form test_change_digest_falls_back_to_head_sha_without_base test_sign_and_export_posts_advisory_and_binds_server_subject test_sign_and_export_reports_digest_match_true pushed test_force_push_records_the_diff_from_the_common_ancestor test_push_without_a_usable_ancestor_sends_no_base test_git_context_takes_the_base_from_the_event test_anchor_input_reaches_the_request_as_a_boolean test_anchor_input_that_is_not_a_boolean_is_refused
 
 ## github-action-risk-acceptance/
 
 - `risk_acceptance.py` - Mint or audit Asqav risk-acceptance receipts from a GitHub Actions run | symbols: ApprovalContext parse_expires compute_sarif_digest read_approval_context mint parse_manifest evaluate_audit audit main
-- `test_risk_acceptance.py` - Pure unit tests for the risk-acceptance action | symbols: test_parse_expires_durations test_parse_expires_iso_date_converts_to_seconds test_parse_expires_rejects_bad_values test_sarif_digest_is_sha256_wire_form test_approval_from_review_event test_approval_from_merged_pull_request_event test_approval_missing_approver_raises test_mint_passes_risk_acceptance_fields test_parse_manifest_plain_lines test_parse_manifest_json_array test_parse_manifest_json_object test_parse_manifest_empty_raises test_audit_passes_valid_receipts test_audit_fails_expired_receipt test_audit_fails_superseded_receipt (+6 more)
+- `test_risk_acceptance.py` - Pure unit tests for the risk-acceptance action | symbols: test_parse_expires_durations test_parse_expires_iso_date_converts_to_seconds test_parse_expires_rejects_bad_values test_sarif_digest_is_sha256_wire_form test_approval_from_review_event test_approval_from_merged_pull_request_event test_approval_missing_approver_raises test_approval_rejects_non_approved_review test_approval_rejects_unmerged_pull_request test_mint_passes_risk_acceptance_fields test_parse_manifest_plain_lines test_parse_manifest_json_array test_parse_manifest_json_object test_parse_manifest_empty_raises test_parse_manifest_rejects_traversal_and_scheme_ids (+13 more)
 
 ## python/scripts/
 
@@ -25,8 +25,10 @@ names | tests: test files named after the module.
 
 - `__init__.py` - asqav - AI agent governance: audit trails, policy enforcement, compliance | symbols: verify_receipt_offline
 - `_detectors.py` - Pluggable detector framework, run in Agent.sign() before the HTTP call | symbols: DetectorResult DetectorPlugin DetectorBlockedError register_detector clear_detectors run_detectors
+- `_http.py` - URL and redirect safety guards shared by the SDK HTTP transports | symbols: is_loopback_host require_secure_url same_origin RedirectRefused NoRedirectHandler open_no_redirect | tests: python/tests/test_http_safety.py
 - `_jcs.py` - JCS canonicalization for the IETF Compliance Receipts profile | symbols: UnsafeIntegerError canonical_json | tests: python/tests/test_jcs.py typescript/tests/jcs.test.ts
 - `_mode.py` - Mode resolver for hash-only vs full-payload signing | tests: python/tests/test_mode_resolver.py typescript/tests/mode.test.ts
+- `_private_fs.py` - Private file creation for key material and queued contexts | symbols: write_private_file | tests: python/tests/test_private_fs.py
 - `_schema.py` - Dependency-free context-schema validator for ``Agent.sign`` | symbols: validate_context_schema normalize_context
 - `_sdk_constants.py` - Values the Python and TypeScript SDKs share, read from sdk_constants.json
 - `_sql_match.py` - Policy rule match for preflight, read as the API reads it | symbols: action_candidates matches_pattern
@@ -34,7 +36,7 @@ names | tests: test files named after the module.
 - `acceptor.py` - Acceptor-side admission control for an inbound peer receipt | symbols: AcceptorDecision check_peer_receipt encode_receipt_header AcceptorMiddleware | tests: python/tests/test_acceptor.py typescript/tests/acceptor.test.ts
 - `agt_receipts.py` - Asqav as an independent witness for Microsoft AGT receipts (asqav[agt]) | symbols: AgtSigningError AsqavLink supports_external_authorization AsqavAgtSigner verify_asqav_link | tests: python/tests/test_agt_receipts_e2e.py
 - `async_client.py` - Async API client; :class:`AsyncAgent` mirrors :class:`Agent` over ``httpx.AsyncClient`` | symbols: AsyncAgent
-- `attestation.py` - Offline verification for opaque-claim attestation receipts | symbols: compute_statement_hash reconstruct_signed_message signed_message_version signed_message_from_receipt merkle_leaf_hash merkle_node_hash merkle_root merkle_inclusion_proof verify_merkle_inclusion verify_attestation_offline | tests: python/tests/test_attestation_offline.py
+- `attestation.py` - Offline verification for opaque-claim attestation receipts | symbols: compute_statement_hash reconstruct_signed_message signed_message_version signed_message_from_receipt merkle_leaf_hash merkle_node_hash merkle_root merkle_inclusion_proof verify_merkle_inclusion verify_attestation_offline | tests: python/tests/test_attestation_binding.py python/tests/test_attestation_offline.py
 - `canonicalize.py` - Fingerprint helpers producing the bytes the Asqav backend signs | symbols: canonicalize_action canonicalize canonicalize_tool_args hash_action | tests: python/tests/test_canonicalize.py python/tests/test_canonicalize_tool_args.py typescript/tests/canonicalize-tool-args.test.ts
 - `cli.py` - asqav CLI - AI agent governance from the terminal (pip install asqav[cli]) | symbols: main verify wrap_cmd verify_litellm_log sign replay agents_list agents_create agents_revoke sessions_list sessions_end policies_list policies_create policies_delete webhooks_list (+40 more) | tests: python/tests/test_cli.py python/tests/test_cli_archive_page_verify_761.py python/tests/test_cli_archive_sync_761.py
 - `cli_hook.py` - asqav hook: sign Claude Code harness hook events via the cloud sign endpoint | symbols: HookDeadlineExceeded hook_posttool hook_pretool hook_code_authorship | tests: python/tests/test_cli_hook.py python/tests/test_cli_hook_gate.py python/tests/test_cli_hook_gate_e2e.py
@@ -49,7 +51,7 @@ names | tests: test files named after the module.
 - `hooks.py` - Generic before/after hooks around ``Agent.sign(...)`` | symbols: register_before register_after clear_hooks | tests: python/tests/test_hooks.py typescript/tests/hooks.test.ts
 - `ietf_projection.py` - Compliance Receipts wire-shape projection helpers for offline receipt analysis | symbols: signature_envelope_from_response anchors_from_response encode_anchor_value
 - `keys.py` - Algorithm-agility helpers for offline keypair generation (Ed25519, ES256) | symbols: LocalKeypair generate_local_keypair | tests: python/tests/test_keys_alg_agility.py
-- `local.py` - Asqav local mode: sign Ed25519 receipts offline and queue for API sync | symbols: LocalReceiptId LocalQueue local_sign | tests: python/tests/test_local.py
+- `local.py` - Asqav local mode: sign Ed25519 receipts offline and queue for API sync | symbols: LocalReceiptId LocalQueue local_sign | tests: python/tests/test_local.py python/tests/test_local_private_modes.py
 - `patterns.py` - Semantic action patterns mapping human-friendly names to glob action-type strings | symbols: resolve_pattern list_patterns | tests: python/tests/test_patterns.py
 - `phases.py` - Three-phase signing: intent, decision, execution | symbols: PhaseChain sign_with_phases | tests: python/tests/test_phases.py
 - `pytest_plugin.py` - Pytest plugin that signs each test outcome and emits a ComplianceBundle | symbols: CapturedOutcome pytest_addoption pytest_configure pytest_runtest_makereport pytest_sessionfinish make_bundle_from_report | tests: python/tests/test_pytest_plugin.py python/tests/test_pytest_plugin_default.py
@@ -75,14 +77,14 @@ names | tests: test files named after the module.
 - `_common.py` - Shared type variable, logger and value helpers for the client | symbols: generate_trace_id
 - `_compliance_receipt.py` - Offline checks of a compliance receipt | symbols: ComplianceReceiptVerification verify_compliance_receipt
 - `_delegations.py` - Delegation management | symbols: create_delegation list_delegations get_delegation revoke_delegation
-- `_errors.py` - Client exceptions and the messages they carry | symbols: AsqavError AuthenticationError RateLimitError APIError AsqavRefusedError AsqavConnectionError UnsignableTextError ResultNotSignedError refuse_lone_surrogate AsqavValidationError AsqavResponseError require_object require_list require_bool optional_bool (+1 more)
+- `_errors.py` - Client exceptions and the messages they carry | symbols: AsqavError AuthenticationError RateLimitError APIError AsqavRefusedError AsqavConnectionError UnsignableTextError ResultNotSignedError refuse_lone_surrogate AsqavValidationError AsqavResponseError require_object require_list require_bool optional_bool (+2 more)
 - `_models.py` - Response objects returned by the client | symbols: AgentResponse TokenResponse BitcoinAnchor SignatureResponse SessionResponse SDTokenResponse CertificateResponse VerificationDetail ExecutionEvidence BitcoinAnchorStatus VerificationResponse SignedActionResponse SignatureDetail SigningSessionResponse ApprovalResponse (+9 more)
 - `_risk_rules.py` - Risk rule management | symbols: create_risk_rule list_risk_rules get_risk_rule update_risk_rule delete_risk_rule
 - `_sign_body.py` - Building and validating the body Agent.sign posts
 - `_sign_checks.py` - Validation of signing inputs: risk, code authorship and digests | symbols: RiskSnapshot AuthoredBy
 - `_signing_groups.py` - Signing groups, entities and threshold keypairs | symbols: create_signing_group get_signing_group update_signing_group add_entity list_entities remove_entity generate_keypair get_keypair group_sign refresh_keypair recover_share
 - `_spans.py` - Tracing spans and their OpenTelemetry export | symbols: Span span get_current_span configure_otel span_to_otel export_spans flush_spans
-- `_transport.py` - API configuration, retries and the HTTP calls every client function makes | symbols: health_check init | tests: python/tests/test_transport_local_hardening.py
+- `_transport.py` - API configuration, retries and the HTTP calls every client function makes | symbols: health_check init | tests: python/tests/test_transport_guards.py python/tests/test_transport_local_hardening.py
 - `_verify.py` - Signature verification against the API | symbols: verify_signature verify | tests: python/tests/test_verify_classify_separation.py python/tests/test_verify_compliance_receipt.py python/tests/test_verify_litellm_log_cli.py
 - `_vocabulary.py` - Receipt namespaces, decision maps and payload field lookups
 
@@ -147,10 +149,13 @@ names | tests: test files named after the module.
 ## tools/
 
 - `check_action_pins.py` - Run check_action_pins.py [--tags] [root]. Use --tags to verify release tags | symbols: judge uses_entries scan action_files tag_commit moved main
+- `check_build_pins.py` - Run check_build_pins.py [root]: every pip install names exact versions | symbols: unpinned problems main
 - `check_python_conciseness.py` - Count over-long Python docstrings, comment lines and comment blocks | symbols: Counts python_files comment_blocks license_header_lines scan_file scan_tree main
 - `check_registry_versions.py` - Fail when a released SDK version is missing from, or behind on, its registry | symbols: parse fmt newest_tags repo_versions drift fetch registry_state git_tags main
 - `conformance_run_all.py` - Show which receipt kinds each offline verifier accepts, and try changes | symbols: Kind registered_types mint from_corpus load_kinds change changed_records python_standalone python_oracle typescript missing_tools is_accepted run summary report (+1 more) | tests: python/tests/test_conformance_run_all.py
 - `gen_codemap.py` - Write CODEMAP.md: each source file by folder, with purpose, symbols, tests | symbols: tracked_files python_facts comment_purpose script_facts stem_key tests_for entry render check main
+- `pypi_release.py` - Check the files of a PyPI release, then sign, upload and read them back | symbols: release_version release_files attestation_of check_claims sign publish load fetch release_url digests held_files check_provenance check_held read_back check_shown (+1 more) | tests: python/tests/test_pypi_release.py
+- `stage-npm-tarball.sh` - Stage one packed tarball on npm and compare the staged file with its sha256
 - `sync_wire_vocabulary.py` - Verify pinned reference sources before checking or writing their fixed outputs | symbols: unique_object reject_constant check_paths read_manifest verified_snapshot verify_upstream run_reference main
 
 ## typescript/src/
@@ -162,15 +167,17 @@ names | tests: test files named after the module.
 - `canonicalize.ts` - Canonical JSON + content hashing, mirroring the Python ``asqav.canonicalize`` | symbols: canonicalize canonicalizeAction canonicalizeToolArgs hashAction | tests: python/tests/test_canonicalize.py python/tests/test_canonicalize_tool_args.py typescript/tests/canonicalize-tool-args.test.ts
 - `cli.ts` - asqav CLI for TypeScript / Node, mirroring the Python `asqav` CLI surface. Every command works on the | symbols: positional promptHidden verifyOfflineInitDemo runOfflineInitDemo runCli | tests: python/tests/test_cli.py python/tests/test_cli_archive_page_verify_761.py python/tests/test_cli_archive_sync_761.py
 - `codeAuthorship.ts` - SDK half of the un-bypassable code-authorship path: the client digest is | symbols: computeAdvisoryDigest parseCodeAuthorshipResponse subjectMatchesServer submitCodeAuthorship verifyCodeAuthorshipEnvelope | tests: typescript/tests/codeAuthorship.test.ts
-- `counterparty.ts` - Counterparty acknowledgment binding helpers for the IETF Compliance Receipts | symbols: termsDigestOf computeEnvelopeHash computeCounterpartyBinding verifyCounterpartyBinding | tests: python/tests/test_counterparty_binding.py python/tests/test_counterparty_float_parity.py python/tests/test_counterparty_scope_outcomes.py
+- `counterparty.ts` - Counterparty acknowledgment binding helpers for the IETF Compliance Receipts | symbols: termsDigestOf computeEnvelopeHash computeCounterpartyBinding profileFault verifyCounterpartyBinding | tests: python/tests/test_counterparty_binding.py python/tests/test_counterparty_float_parity.py python/tests/test_counterparty_scope_outcomes.py
 - `credentials.ts` - File-backed credential layer storing an API key in ~/.asqav/credentials | symbols: validatedPath credentialsPath loadCredentials saveCredentials resolveApiKey resolveApiBase | tests: python/tests/test_credentials.py typescript/tests/credentials.test.ts
 - `detectors.ts` - Pluggable detector framework: detectors run inside Agent.sign() after | symbols: DetectorBlockedError registerDetector hasDetectors clearDetectors runDetectors
 - `doors.ts` - Standards-interop doors: one Asqav receipt, N native envelopes, inner receipt | symbols: canonicalReceiptBytes receiptDigest toW3cVc toCloudEvent toOtelGenaiAttributes toC2paAssertion toErc8004ValidationRequest wrapAll receiptFromVc receiptFromCloudEvent receiptFromOtelGenaiAttributes receiptFromC2paAssertion receiptFromErc8004ValidationRequest extractReceipt | tests: python/tests/test_doors.py typescript/tests/doors.test.ts
 - `hooks.ts` - Hooks / middleware system mirroring the Python sibling: registerBefore, | symbols: registerBefore registerAfter clearHooks | tests: python/tests/test_hooks.py typescript/tests/hooks.test.ts
+- `httpSafety.ts` - URL, path-id and redirect guards for Asqav API and JWKS requests | symbols: isAllowedServiceUrl RefusedIdError pathSegment UnsafeUrlError RedirectRefusedError serviceUrl isRefusedFetch safeFetch | tests: typescript/tests/httpSafety.test.ts
 - `ietfProjection.ts` - Compliance Receipts wire-shape projection helpers: pure offline extraction of | symbols: signatureEnvelopeFromResponse anchorsFromResponse encodeAnchorValue
 - `index.ts` - asqav - AI agent governance. Thin TypeScript SDK for asqav.com; all ML-DSA | symbols: mapPolicyDecisionToDecision signatureEnvelope receiptOf anchors AsqavError AuthenticationError RateLimitError APIError AsqavConnectionError UnsignableTextError AsqavResponseError init govern request computeToolFingerprint (+14 more)
 - `jcs.ts` - JCS bytes the cloud signs and the chain hashes over; canonicalize.ts | symbols: canonicalJson safeString toJsonSafeResult safeStringify | tests: python/tests/test_jcs.py typescript/tests/jcs.test.ts
 - `mode.ts` - Mode resolver for hash-only vs full-payload signing, mirroring | symbols: isAsqavCloudHost resolveMode | tests: python/tests/test_mode_resolver.py typescript/tests/mode.test.ts
+- `privateFile.ts` - Owner-only file creation for private keys, as _private_fs.py does | symbols: writePrivateFile
 - `replay.ts` - Offline replay / chain verification for the IETF Compliance Receipts profile: | symbols: verifyChain deriveChainHash | tests: python/tests/test_replay.py python/tests/test_replay_ietf_chain.py typescript/tests/replay.test.ts
 - `ruleMatch.ts` - Policy rule globs, matched like Python's fnmatch | symbols: globMatches
 - `schema.ts` - Opt-in context-schema validator for agent.sign() | symbols: validateContextSchema normalizeContext ValidationError
@@ -192,7 +199,7 @@ names | tests: test files named after the module.
 - `adapter.ts` - The format-adapter seam, a port of the Python oracle's `adapter.py` | tests: python/tests/test_adapter_base.py python/tests/test_adapter_refusal.py
 - `agreement.ts` - Agreement comparanda (488 C12, C29: ref carries bytes-derived envelope) | symbols: agreementOfTerms envelopeOf bindEnvelope normAgreementValue compareAssessments | tests: python/tests/test_agreement_compare.py typescript/tests/agreement-compare.test.ts
 - `assessmentStore.ts` - Retained assessment inputs with reassessment labelling (488 C10) | symbols: AssessmentStore
-- `canonical.ts` - Canonicalization shared across format adapters, a byte-for-byte port of the | symbols: RawFloat isRawFloatLeaf exceedsDepth UnsafeIntegerError ProfileIntegerError DuplicateMemberError pythonFloatRepr writesAsFloat isPreservedContainer parseJsonPreservingFloats unwrapPreservedFloats parseJsonStrict profileRangeNote parsedNegativeZeroPath assertProfileIntegers (+10 more)
+- `canonical.ts` - Canonicalization shared across format adapters, a byte-for-byte port of the | symbols: RawFloat isRawFloatLeaf exceedsDepth UnsafeIntegerError ProfileIntegerError setMember sortedJson DuplicateMemberError pythonFloatRepr writesAsFloat isPreservedContainer parseJsonPreservingFloats unwrapPreservedFloats parseJsonStrict profileRangeNote (+12 more)
 - `core.ts` - Shared core: detection, dispatch and the verdict | symbols: axisFailureClass firstFailingEdge foldVerdict detect refuseInput verify
 - `crypto.ts` - Signature-verify dispatch shared across format adapters, a port of the Python | symbols: verifySignature sha256Hex
 - `did.ts` - Shared DID resolver mapping a verificationMethod DID URL to a raw Ed25519 | symbols: b58btcDecode resolveEd25519Key | tests: python/tests/test_did_resolver_bounds.py
@@ -205,14 +212,14 @@ names | tests: test files named after the module.
 - `retain.ts` - Retain live oracle assessments, TS half (488 C16) | symbols: contextDict axesDict recordVerifyResult reassessVerifyResult | tests: python/tests/test_retain_live.py typescript/tests/retain-live.test.ts
 - `runner.ts` - Conformance-vector runner driving the oracle over the corpus, a port of the | symbols: loadJson keyProviderFor runOne runCorpus tolerated
 - `semantic.ts` - Independent verdict semantics (oracle-independence slice) | symbols: classifyFailure foldIndependent | tests: python/tests/test_semantic_classify.py python/tests/test_semantic_oracle.py typescript/tests/semantic.test.ts
-- `vrShim.ts` - A focused port of the `verify_receipt.py` helpers the Asqav-native and ACTA | symbols: isRecognisedWireVersion isRecognisedMode b64decode normaliseEnvelope checkControlsEvaluated mayClaimNonce checkNonce checkStructure firstNonEmpty resolveSigningKey matchSigningKey keyIssuerOf keyOrgOf revokedAtOf resolveKey (+26 more)
+- `vrShim.ts` - A focused port of the `verify_receipt.py` helpers the Asqav-native and ACTA | symbols: isRecognisedWireVersion isRecognisedMode b64decode isRecord normaliseEnvelope checkControlsEvaluated mayClaimNonce checkNonce checkStructure firstNonEmpty resolveSigningKey matchSigningKey keyIssuerOf keyOrgOf revokedAtOf (+28 more)
 
 ## typescript/src/verifier/adapters/
 
 - `acta.ts` - ACTA adapter (draft-farley-acta-signed-receipts-02): Ed25519 over the JCS of | symbols: isLowerHex ActaAdapter | tests: python/tests/test_acta_chain_form.py
 - `aerf.ts` - AERF adapter: Ed25519 over RFC 8785 JCS of the receipt with the non-payload | symbols: AerfAdapter
 - `agentreceipts.ts` - agent-receipts adapter: a W3C VC 2.0 envelope, Ed25519 over strict RFC 8785 | symbols: AgentReceiptsAdapter
-- `asqavNative.ts` - Asqav-native adapter, a port of the Python oracle's `asqav_native.py`. Two | symbols: flatSignedFields AsqavNativeAdapter
+- `asqavNative.ts` - Asqav-native adapter, a port of the Python oracle's `asqav_native.py`. Two | symbols: flatSignedFields resolveEvaluationNowMs AsqavNativeAdapter
 - `authproof.ts` - Authproof adapter: ES256 over `JSON.stringify(receipt-without-signature)` in | symbols: AuthproofAdapter | tests: python/tests/test_authproof_delegation_cases.py typescript/tests/authproof-delegation-cases.test.ts
 - `pipelock.ts` - Pipelock EvidenceReceipt v2 adapter: Ed25519 over strict RFC 8785 JCS with | symbols: PipelockEvidenceAdapter
 - `w3cVc.ts` - W3C VC 2.0 adapter for DataIntegrityProof with the eddsa-jcs-2022 | symbols: W3cVcAdapter

@@ -11,6 +11,7 @@ import {
   type KeyProvider,
   type SignatureMaterial,
 } from "../adapter.js";
+import { setMember } from "../canonical.js";
 
 /**
  * A shipping-SDK delegationId is `auth-<epoch_ms>-<5 base36 chars>`. `[0-9]`
@@ -102,7 +103,7 @@ export class AuthproofAdapter extends FormatAdapter {
     // intact
     const body: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(doc)) {
-      if (k !== "signature") body[k] = v;
+      if (k !== "signature") setMember(body, k, v);
     }
     return new TextEncoder().encode(JSON.stringify(body));
   }

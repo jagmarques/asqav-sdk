@@ -61,7 +61,7 @@ class _AgentSession:
             raise AsqavError("No active session")
 
         data = _transport._patch(
-            f"/sessions/{self._session_id}",
+            f"/sessions/{_transport._segment(self._session_id)}",
             {"status": status},
         )
 
@@ -97,7 +97,7 @@ class _AgentSession:
             reason: Reason for revocation.
         """
         _transport._post(
-            f"/agents/{self.agent_id}/revoke",
+            f"/agents/{_transport._segment(self.agent_id)}/revoke",
             {"reason": reason},
         )
 
@@ -123,37 +123,37 @@ class _AgentSession:
         payload: dict[str, Any] = {"reason": reason}
         if note:
             payload["note"] = note
-        return _transport._post(f"/agents/{self.agent_id}/suspend", payload)
+        return _transport._post(f"/agents/{_transport._segment(self.agent_id)}/suspend", payload)
 
         # Remove suspension from this agent.
     def unsuspend(self) -> dict[str, Any]:
-        return _transport._post(f"/agents/{self.agent_id}/unsuspend", {})
+        return _transport._post(f"/agents/{_transport._segment(self.agent_id)}/unsuspend", {})
 
         # Permanently retire this agent (keys archived, no further activity).
     def decommission(self, reason: str = "manual") -> dict[str, Any]:
         return _transport._post(
-            f"/agents/{self.agent_id}/decommission",
+            f"/agents/{_transport._segment(self.agent_id)}/decommission",
             {"reason": reason},
         )
 
         # Block signing and token issuance, keep read + verify. Enterprise.
     def quarantine(self) -> dict[str, Any]:
-        return _transport._post(f"/agents/{self.agent_id}/quarantine", {})
+        return _transport._post(f"/agents/{_transport._segment(self.agent_id)}/quarantine", {})
 
         # Restore normal signing and token issuance after quarantine.
     def unquarantine(self) -> dict[str, Any]:
-        return _transport._post(f"/agents/{self.agent_id}/unquarantine", {})
+        return _transport._post(f"/agents/{_transport._segment(self.agent_id)}/unquarantine", {})
 
         # Check if this agent is revoked.
     @property
     def is_revoked(self) -> bool:
-        data = _transport._get(f"/agents/{self.agent_id}/status")
+        data = _transport._get(f"/agents/{_transport._segment(self.agent_id)}/status")
         return require_bool(data, "revoked")
 
         # Check if this agent is suspended.
     @property
     def is_suspended(self) -> bool:
-        data = _transport._get(f"/agents/{self.agent_id}/status")
+        data = _transport._get(f"/agents/{_transport._segment(self.agent_id)}/status")
         return require_bool(data, "suspended")
 
     def preflight(self, action_type: str) -> PreflightResult:
@@ -188,7 +188,7 @@ class _AgentSession:
 
         # Check agent status (revoked / suspended).
         try:
-            status_data = _transport._get(f"/agents/{self.agent_id}/status")
+            status_data = _transport._get(f"/agents/{_transport._segment(self.agent_id)}/status")
             if require_bool(status_data, "revoked"):
                 agent_active = False
                 reasons.append("agent is revoked")
@@ -249,7 +249,7 @@ class _AgentSession:
     def get_certificate(self) -> CertificateResponse:
         """Get the agent's identity certificate (ML-DSA public key in PEM).
         Returns: CertificateResponse."""
-        data = _transport._get(f"/agents/{self.agent_id}/certificate")
+        data = _transport._get(f"/agents/{_transport._segment(self.agent_id)}/certificate")
 
         return CertificateResponse(
             agent_id=require_field(data, "agent_id"),
@@ -298,7 +298,7 @@ def get_session_signatures(session_id: str) -> list[SignedActionResponse]:
     Returns:
         List of SignedActionResponse with signature details.
     """
-    data = _transport._get(f"/sessions/{session_id}/signatures")
+    data = _transport._get(f"/sessions/{_transport._segment(session_id)}/signatures")
 
     return [
         SignedActionResponse(

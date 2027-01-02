@@ -10,31 +10,85 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+permissions:
+  contents: read
+
 jobs:
-  publish-python:
+  build-python:
     if: startsWith(github.ref, 'refs/tags/py-v')
     runs-on: [self-hosted, hz-publish]
     timeout-minutes: 15
+    # It runs the build tools, so it gets no right to sign or to upload
     permissions:
-      id-token: write
       contents: read
-    environment:
-      name: pypi
-      url: https://pypi.org/p/asqav
+    outputs:
+      sha256sums: ${{ steps.digests.outputs.sha256sums }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: '3.12'
-      - run: pip install build
+      - run: |
+          python -m pip install --require-hashes --no-deps --only-binary=:all: \
+            -r tools/publish-build-requirements.txt
         # The verifier lives under src/asqav/verifier, so packages=["src/asqav"]
         # ships it in both the sdist and the wheel. Build both: the wheel is built
         # from the sdist round-trip, which proves the sdist is self-contained.
-      - run: python -m build
+      - run: python -m build --no-isolation
         working-directory: python
-      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
+      - name: Write the SBOM of the locked runtime dependencies
+        run: |
+          uv export --project ./python --frozen --no-dev --preview-features sbom-export \
+            --format cyclonedx1.5 -o python/sbom.cdx.json
+      - name: Name the digests of the release files
+        id: digests
+        working-directory: python
+        run: |
+          set -euo pipefail
+          sums=$(sha256sum dist/* sbom.cdx.json)
+          printf 'sha256sums<<END\n%s\nEND\n' "$sums" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
-          packages-dir: python/dist
+          name: python-release
+          path: |
+            python/dist/*
+            python/sbom.cdx.json
+          retention-days: 7
+          if-no-files-found: error
+
+  publish-python:
+    needs: build-python
+    if: startsWith(github.ref, 'refs/tags/py-v')
+    runs-on: [self-hosted, hz-publish]
+    timeout-minutes: 30
+    permissions:
+      id-token: write
+      contents: read
+      attestations: write
+    environment:
+      name: pypi
+      url: https://pypi.org/p/asqav
+    env:
+      SHA256SUMS: ${{ needs.build-python.outputs.sha256sums }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m pip install --require-hashes --no-deps --only-binary=:all: \
+            -r tools/pypi-upload-requirements.txt
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: python-release
+          path: release
+      - run: python tools/pypi_release.py check release
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2
+        with:
+          subject-path: release/dist/*
+          sbom-path: release/sbom.cdx.json
+      # It signs for PyPI too, and stops before the upload when that is missing
+      - run: python tools/pypi_release.py upload release
 
   publish-typescript:
     if: startsWith(github.ref, 'refs/tags/ts-v')
@@ -42,8 +96,9 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-      # npm trusted publishing (OIDC), like PyPI's; NPM_TOKEN stays a fallback
+      # Both sign the attestation; npm takes no identity from our own runner
       id-token: write
+      attestations: write
     environment:
       name: npm
       url: https://www.npmjs.com/package/@asqav/sdk
@@ -53,13 +108,54 @@ jobs:
         with:
           node-version: '22'
           registry-url: 'https://registry.npmjs.org'
-      # Trusted publishing needs npm 11.5.1 or newer; Node 22 ships npm 10
-      - run: npm install -g npm@^11.5.1
+      # Staged publishing needs npm 11.15.0 or newer; Node 22 ships npm 10
+      - name: Install the hash-checked npm
+        env:
+          NPM_VERSION: '11.21.3'
+          NPM_SHA512: 5Cf+jE+XctbhH/zjOOqXC+ity7eec/Tkk4Ql38tf6w+1htp2wYPHmE4c1R1Es3DY227Ac14+SLrlYJwkBicbTg==
+        run: |
+          set -euo pipefail
+          npm pack "npm@$NPM_VERSION" --pack-destination "$RUNNER_TEMP"
+          tarball="$RUNNER_TEMP/npm-$NPM_VERSION.tgz"
+          test "$(openssl dgst -sha512 -binary "$tarball" | openssl base64 -A)" = "$NPM_SHA512"
+          npm install -g "$tarball"
       - run: npm ci
         working-directory: typescript
       - run: npm run build
         working-directory: typescript
-      - run: npm publish --access public
+      # Packed once: these bytes are attested, staged and compared
+      - name: Pack the release tarball
+        id: pack
         working-directory: typescript
+        run: |
+          set -euo pipefail
+          tarball="$RUNNER_TEMP/$(npm pack --silent --ignore-scripts --pack-destination "$RUNNER_TEMP")"
+          echo "tarball=$tarball" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(openssl dgst -sha256 -r "$tarball" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-path: ${{ steps.pack.outputs.tarball }}
+      - name: Write the SBOM of the locked runtime dependencies
+        working-directory: typescript
+        # npm names the package after its folder, the signed file must not
+        run: |
+          set -euo pipefail
+          npm sbom --omit dev --sbom-format cyclonedx | node -e '
+            const read = (from) => JSON.parse(require("fs").readFileSync(from, "utf8"));
+            const sbom = read(0);
+            const { name } = read("package.json");
+            if (!name) throw new Error("package.json has no name");
+            sbom.metadata.component.name = name;
+            console.log(JSON.stringify(sbom, null, 2));
+          ' > "$RUNNER_TEMP/sbom.cdx.json"
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2
+        with:
+          subject-path: ${{ steps.pack.outputs.tarball }}
+          sbom-path: ${{ runner.temp }}/sbom.cdx.json
+      # The token can not publish: a maintainer approves the version with 2FA
+      - name: Stage the attested tarball
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          TARBALL: ${{ steps.pack.outputs.tarball }}
+          SHA256: ${{ steps.pack.outputs.sha256 }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_STAGE_TOKEN }}
+        run: tools/stage-npm-tarball.sh "$TARBALL" "$SHA256"

@@ -2,6 +2,8 @@
  * Opt-in context-schema validator for agent.sign()
  */
 
+import { setMember } from "./verifier/canonical.js";
+
 /** Valid type names for built-in field descriptors. */
 export type ContextSchemaFieldType =
   | "string"
@@ -124,7 +126,7 @@ export function normalizeContext(
   if (context == null) return undefined;
   const sorted: Record<string, unknown> = {};
   for (const key of Object.keys(context).sort()) {
-    sorted[key] = context[key];
+    setMember(sorted, key, context[key]);
   }
   return sorted;
 }

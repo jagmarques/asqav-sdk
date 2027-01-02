@@ -27,10 +27,10 @@ inputs:
     default: ""
   anchor:
     description: >-
-      Optional anchor reference. Defaults to the pull request URL (or the run
-      URL) read from the GitHub Actions event.
+      "true" requests an RFC3161 timestamp on the receipt. The server refuses
+      it on a plan without that feature.
     required: false
-    default: ""
+    default: "false"
 
 outputs:
   signature-id:

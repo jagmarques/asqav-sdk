@@ -314,4 +314,6 @@ def test_init_demo_signs_with_key(
     assert result.exit_code == 0, result.output
     assert "sig_demo" in result.output
     assert "asqav verify sig_demo" in result.output
-    mock_govern.assert_called_once_with(api_key="sk_env", agent_name="asqav-init-demo")
+    mock_govern.assert_called_once_with(
+        api_key="sk_env", base_url=creds.resolve_api_base(), agent_name="asqav-init-demo"
+    )

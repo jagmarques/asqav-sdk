@@ -1,15 +1,48 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import type { FileHandle } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NOT_PROVEN, runCli } from "../src/cli.js";
-import { _resetForTests } from "../src/index.js";
+import { _resetForTests, init } from "../src/index.js";
+import { FIRST_RECEIPT_SEED } from "../src/replay.js";
+import { jsonResponse } from "./helpers/jsonResponse.js";
+import { BAD_ID, ENCODED_ID } from "./helpers/pathIds.js";
 
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
+interface KeyFileFaults {
+  mode?: number;
+  writeError?: string;
+  closeError?: string;
+  unlinkError?: string;
+  writes: number;
 }
+const keyFile = vi.hoisted((): KeyFileFaults => ({ writes: 0 }));
+
+// The real file system with the faults that keyFile asks for
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  const open = async (...args: Parameters<typeof actual.open>) => {
+    const handle = await actual.open(...args);
+    return {
+      chmod: (mode: number) => handle.chmod(mode),
+      stat: async () => ({ mode: keyFile.mode ?? (await handle.stat()).mode }),
+      writeFile: async (data: Uint8Array) => {
+        keyFile.writes += 1;
+        await handle.writeFile(keyFile.writeError ? data.subarray(0, 8) : data);
+        if (keyFile.writeError) throw new Error(keyFile.writeError);
+      },
+      close: async () => {
+        await handle.close();
+        if (keyFile.closeError) throw new Error(keyFile.closeError);
+      },
+    } as unknown as FileHandle;
+  };
+  const unlink = async (path: string) => {
+    if (keyFile.unlinkError) throw new Error(keyFile.unlinkError);
+    await actual.unlink(path);
+  };
+  return { ...actual, open, unlink };
+});
 
 describe("asqav CLI (TypeScript)", () => {
   let exitSpy: ReturnType<typeof vi.spyOn>;
@@ -541,5 +574,221 @@ describe("asqav CLI (TypeScript)", () => {
     }
     expect(output()).toContain("strict mode FAILED");
     expect(exitSpy).toHaveBeenCalledWith(1);
+  });
+
+  it("replay-verify rejects synthetic-shape steps even without --strict", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      jsonResponse({
+        steps: [{ signature_id: "sig_1" /* no signed_envelope */ }],
+      }),
+    );
+    try {
+      await runCli(["replay-verify", "agt_x", "sess_x"]);
+    } catch {
+      // exit
+    }
+    expect(exitSpy).toHaveBeenCalledWith(1);
+  });
+
+  describe("credential and key file guards", () => {
+    const HTTPS_BASE = "https://api.example.test";
+
+    beforeEach(() => {
+      process.env.ASQAV_API_URL = HTTPS_BASE;
+      process.env.ASQAV_SESSION_TOKEN = "jwt_admin";
+      process.env.ASQAV_MAINTENANCE_KEY = "mk_test";
+    });
+
+    afterEach(() => {
+      delete process.env.ASQAV_API_URL;
+      delete process.env.ASQAV_SESSION_TOKEN;
+      delete process.env.ASQAV_MAINTENANCE_KEY;
+    });
+
+    const refused = (argv: string[]) => expect(runCli(argv)).rejects.toThrow(/^__EXIT__1$/);
+
+    it("halt over plain http exits 1 before any fetch", async () => {
+      process.env.ASQAV_API_URL = "http://api.example.test";
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({}));
+      exitSpy.mockImplementation((() => {
+        throw new Error("planted");
+      }) as never);
+      await expect(runCli(["org", "halt", "org_1", "--yes"])).rejects.toThrow(/^planted$/);
+      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(output()).toContain("Error: URL must use https");
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["A".repeat(64), "a".repeat(64)],
+      [`sha256:${"b".repeat(64)}`, "b".repeat(64)],
+    ])("audit-pack policy fetches the digest %s", async (digest, hex) => {
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({}));
+      await runCli(["audit-pack", "policy", digest]);
+      expect(fetchSpy.mock.calls.map((c) => c[0])).toEqual([
+        `${HTTPS_BASE}/audit-pack/policy/sha256:${hex}`,
+      ]);
+    });
+
+    it.each(["sha256:x/../../agents", "sha256:a?b", `sha256:${"a".repeat(64)}\n`])(
+      "audit-pack policy refuses the digest %j without fetching",
+      async (digest) => {
+        const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({}));
+        await refused(["audit-pack", "policy", digest]);
+        expect(output()).toContain("digest must be");
+        expect(fetchSpy).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([["agents", "list"], ["verify", "sig_1"], ["init", "--demo"]])(
+      "%s %s sends to the base in force, not to an earlier init()'s",
+      async (...argv) => {
+        init({ apiKey: "sk_test", baseUrl: "https://earlier.example.test" });
+        const fetchSpy = vi
+          .spyOn(globalThis, "fetch")
+          .mockImplementation(async () => jsonResponse({}, 404));
+        await refused(argv);
+        expect(fetchSpy.mock.calls.map((c) => new URL(String(c[0])).origin)).toEqual([HTTPS_BASE]);
+      },
+    );
+
+    it.each([
+      ["agents", "revoke", ".."],
+      ["sessions", "end", ".."],
+      ["replay", "..", "ses_1"],
+      ["replay", "agt_1", ".."],
+      ["replay-verify", "..", "ses_1"],
+      ["preflight", "..", "data:read"],
+      ["budget", "check", "--agent-id", "..", "--limit", "1", "--estimated-cost", "1"],
+      ["budget", "record", "--agent-id", "..", "--action", "a", "--limit", "1", "--actual-cost", "1"],
+      ["approve", "..", "ent_1"],
+      ["sign", "--agent-id", "..", "--action-type", "api:call"],
+      ["payloads", "erase", "..", "--yes"],
+      ["org", "set-compliance-strict", "..", "--enable"],
+      ["org", "halt", "..", "--yes"],
+      ["org", "resume", ".."],
+      ["verify", ".."],
+    ])("%s %s refuses the id .. in one line, without a request", async (...argv) => {
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({}));
+      await refused(argv);
+      const line = /^Error[^\n]*: refusing path identifier "\.\.": not a valid id\n$/;
+      expect(stderrSpy.mock.calls.map((c: unknown[]) => c[0])).toEqual([expect.stringMatching(line)]);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    const ownRequests = [
+      ["org", "halt", "org_1", "--yes"],
+      ["org", "resume", "org_1"],
+      ["migrate", "run", "v3-22"],
+    ];
+
+    describe.each(["http://api.example.test", "https://"])("with the base %s", (base) => {
+      it.each(ownRequests)("%s %s refuses it without fetching", async (...argv) => {
+        process.env.ASQAV_API_URL = base;
+        const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({}));
+        await refused(argv);
+        expect(output()).toContain("Error: URL must use https");
+        expect(fetchSpy).not.toHaveBeenCalled();
+      });
+    });
+
+    it.each(ownRequests)("%s %s refuses a redirect", async (...argv) => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValue(new Response("{}", { status: 302, headers: { Location: "/evil" } }));
+      await refused(argv);
+      expect(output()).toContain("Error: refusing redirect");
+      expect(fetchSpy.mock.calls.map((c) => c[1]?.redirect)).toEqual(["manual"]);
+    });
+
+    it.each([
+      [["sessions", "end", BAD_ID], `/sessions/${ENCODED_ID}`],
+      [["replay", BAD_ID, BAD_ID], `/agents/${ENCODED_ID}/sessions/${ENCODED_ID}/replay`],
+      [["approve", BAD_ID, "ent_1"], `/sessions/${ENCODED_ID}/approve`],
+      [["payloads", "erase", BAD_ID, "--yes"], `/signatures/payloads/${ENCODED_ID}`],
+      [["org", "set-compliance-strict", BAD_ID, "--enable"], `/orgs/${ENCODED_ID}`],
+      [["org", "halt", BAD_ID, "--yes"], `/orgs/${ENCODED_ID}/emergency-halt`],
+      [["org", "resume", BAD_ID], `/orgs/${ENCODED_ID}/emergency-halt/deactivate`],
+      [["replay-verify", BAD_ID, BAD_ID], `/agents/${ENCODED_ID}/sessions/${ENCODED_ID}/replay`],
+    ])("%j keeps an id in one path segment", async (argv, path) => {
+      // One step that links to the seed, so replay-verify succeeds too
+      const step = { signed_envelope: { previousReceiptHash: FIRST_RECEIPT_SEED } };
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({ steps: [step] }));
+      await expect(runCli(argv)).resolves.toBeUndefined();
+      expect(fetchSpy.mock.calls.map((c) => c[0])).toEqual([`${HTTPS_BASE}${path}`]);
+    });
+
+    describe("keys generate --out", () => {
+      const platform = process.platform;
+      const posix = platform !== "win32";
+      let dir: string;
+      let out: string;
+      const generate = () => ["keys", "generate", "--algorithm", "ed25519", "--out", out];
+
+      beforeEach(() => {
+        dir = mkdtempSync(join(tmpdir(), "asqav-key-"));
+        out = join(dir, "priv.der");
+      });
+
+      afterEach(() => {
+        rmSync(dir, { recursive: true, force: true });
+        Object.defineProperty(process, "platform", { value: platform });
+        const cleared = { mode: undefined, writeError: "", closeError: "", unlinkError: "" };
+        Object.assign(keyFile, cleared, { writes: 0 });
+      });
+
+      it("never overwrites a file", async () => {
+        writeFileSync(out, "the key in use");
+        await refused(generate());
+        expect(readFileSync(out, "utf8")).toBe("the key in use");
+        expect(output()).not.toContain("written to");
+      });
+
+      it.runIf(posix)("writes an owner-only file and says so", async () => {
+        await runCli(generate());
+        expect(statSync(out).mode & 0o777).toBe(0o600);
+        expect(readFileSync(out).length).toBeGreaterThan(0);
+        expect(output()).toContain(`written to ${out} (mode 0600).`);
+      });
+
+      it("claims no mode on Windows, where none is checked", async () => {
+        Object.defineProperty(process, "platform", { value: "win32" });
+        keyFile.mode = 0o100666;
+        await runCli(generate());
+        expect(readFileSync(out).length).toBeGreaterThan(0);
+        expect(output()).toContain(`written to ${out}.`);
+        expect(output()).not.toContain("0600");
+      });
+
+      it.runIf(posix)("refuses a wider mode before the key is written", async () => {
+        keyFile.mode = 0o100644;
+        await refused(generate());
+        expect(output()).toContain("file mode is not 0600");
+        expect(keyFile.writes).toBe(0);
+        expect(existsSync(out)).toBe(false);
+      });
+
+      it.each([
+        ["write", { writeError: "disk full" }, "disk full"],
+        ["close", { closeError: "close failed" }, "close failed"],
+        ["write and close", { writeError: "disk full", closeError: "close failed" }, "disk full; close failed"],
+      ])("removes the file and reports a failed %s", async (_step, faults, reported) => {
+        Object.assign(keyFile, faults);
+        await refused(generate());
+        expect(output()).toContain(reported);
+        expect(output()).not.toContain("written to");
+        expect(keyFile.writes).toBe(1);
+        expect(existsSync(out)).toBe(false);
+      });
+
+      it("reports a partial file it could not remove", async () => {
+        Object.assign(keyFile, { writeError: "disk full", unlinkError: "unlink refused" });
+        await refused(generate());
+        expect(output()).toContain("disk full");
+        expect(output()).toContain("unlink refused");
+        expect(output()).not.toContain("written to");
+        expect(readFileSync(out).length).toBe(8);
+      });
+    });
   });
 });

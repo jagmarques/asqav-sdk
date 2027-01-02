@@ -17,11 +17,14 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 from dataclasses import dataclass
 from typing import Any
 
 INTOTO_STATEMENT_TYPE = "https://in-toto.io/Statement/v1"
+_NULL_SHA = "0" * 40
+_ANCHOR_INPUT = {"": False, "false": False, "true": True}
 
 
 @dataclass
@@ -31,7 +34,6 @@ class GitContext:
     repo_ref: str
     commit_sha: str
     base_sha: str | None
-    change_ref: str | None
     change_digest: str
 
 
@@ -46,41 +48,60 @@ def compute_change_digest(base_sha: str | None, head_sha: str, diff_text: str | 
     return compute_advisory_digest(base_sha, head_sha, diff_text=diff_text)
 
 
+def _push_base(before: str, head_sha: str) -> str | None:
+    """The common ancestor of both push tips, or None when no base can be sent."""
+    probe = ["git", "cat-file", "-e", f"{before}^{{commit}}"]
+    if subprocess.run(probe, capture_output=True).returncode:
+        # A force push leaves the old tip on no branch, so no checkout has it
+        subprocess.run(["git", "fetch", "--no-tags", "origin", before], check=True)
+    found = subprocess.run(
+        ["git", "merge-base", before, head_sha], capture_output=True, text=True
+    )
+    # Exit 1 means the two tips share no history
+    if found.returncode == 1:
+        return None
+    found.check_returncode()
+    base = found.stdout.strip()
+    # The server refuses head as its own base, which a rewind would send
+    return None if base == head_sha else base
+
+
 def _read_git_context() -> GitContext:
     """Derive the git context from the GitHub Actions environment.
 
     repo_ref  <- GITHUB_REPOSITORY (owner/repo)
     commit_sha<- GITHUB_SHA
-    base_sha  <- the PR base sha from the event payload (pull_request.base.sha)
-    change_ref<- the PR html_url from the event payload, else the run URL
+    base_sha  <- pull_request.base.sha, or on a push the common ancestor of
+                 the previous tip ``before`` and commit_sha
     """
     repo_ref = os.environ.get("GITHUB_REPOSITORY", "")
     commit_sha = os.environ.get("GITHUB_SHA", "")
-    server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
 
     base_sha: str | None = None
-    change_ref: str | None = None
+    before: str | None = None
     event_path = os.environ.get("GITHUB_EVENT_PATH")
     if event_path and os.path.exists(event_path):
         try:
             with open(event_path, encoding="utf-8") as fh:
                 event = json.load(fh)
-            pr = event.get("pull_request") or {}
-            base_sha = (pr.get("base") or {}).get("sha") or base_sha
-            change_ref = pr.get("html_url") or change_ref
+            pr = event.get("pull_request")
+            if pr:
+                base_sha = (pr.get("base") or {}).get("sha")
+            else:
+                before = event.get("before")
         except (OSError, ValueError):
             pass
 
-    if change_ref is None and repo_ref:
-        run_id = os.environ.get("GITHUB_RUN_ID", "")
-        change_ref = f"{server}/{repo_ref}/actions/runs/{run_id}"
+    # A squash merge result is no PR head, so a push sends its base
+    # A push that creates the branch reports the null sha as its previous tip
+    if before and before != _NULL_SHA:
+        base_sha = _push_base(before, commit_sha)
 
     change_digest = compute_change_digest(base_sha, commit_sha)
     return GitContext(
         repo_ref=repo_ref,
         commit_sha=commit_sha,
         base_sha=base_sha,
-        change_ref=change_ref,
         change_digest=change_digest,
     )
 
@@ -112,7 +133,7 @@ def sign_and_export(
     author: str | None,
     intoto_path: str,
     git_ctx: GitContext | None = None,
-    anchor: str | None = None,
+    anchor: bool = False,
 ) -> dict[str, str]:
     """Post the advisory digest and emit the server's authoritative Statement.
 
@@ -132,7 +153,7 @@ def sign_and_export(
         change_digest=ctx.change_digest,
         change_class=change_class,
         author=author,
-        anchor=anchor or ctx.change_ref,
+        anchor=anchor,
     )
 
     # The server's envelope IS the authoritative in-toto Statement. Write it
@@ -169,7 +190,10 @@ def main() -> int:
 
     change_class = os.environ.get("ASQAV_CHANGE_CLASS", "write") or "write"
     author = os.environ.get("ASQAV_AUTHOR") or None
-    anchor = os.environ.get("ASQAV_ANCHOR") or None
+    anchor = _ANCHOR_INPUT.get(os.environ.get("ASQAV_ANCHOR", "").lower())
+    if anchor is None:
+        print("ERROR: the anchor input must be true or false.", file=sys.stderr)
+        return 2
 
     workspace = os.environ.get("GITHUB_WORKSPACE", os.getcwd())
     intoto_path = os.environ.get(

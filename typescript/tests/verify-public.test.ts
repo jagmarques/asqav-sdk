@@ -2,6 +2,7 @@
 
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { jsonResponse } from "./helpers/jsonResponse.js";
 
 import { _resetForTests, canonicalJson, init, verify } from "../src/index.js";
 
@@ -24,11 +25,7 @@ function cloudResponse(): Record<string, unknown> {
 }
 
 function mockFetch(status: number, body: unknown) {
-  return vi.fn().mockResolvedValue({
-    status,
-    json: () => Promise.resolve(body),
-    text: () => Promise.resolve(JSON.stringify(body)),
-  });
+  return vi.fn().mockImplementation(async () => jsonResponse(body, status));
 }
 
 afterEach(() => {

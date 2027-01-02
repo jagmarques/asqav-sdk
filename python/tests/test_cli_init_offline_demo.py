@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 from typer.testing import CliRunner  # noqa: E402
 
 from asqav import cli as asqav_cli  # noqa: E402
+from asqav import credentials as creds  # noqa: E402
 from asqav.cli import app  # noqa: E402
 
 runner = CliRunner()
@@ -120,4 +121,6 @@ def test_init_demo_with_api_key_keeps_cloud_path(
     assert payload["written_file"] == "asqav_governance.py"
     assert payload["demo"]["signature_id"] == "sig_cloud_1"
     assert (home / "asqav_governance.py").exists()
-    mock_govern.assert_called_once_with(api_key="sk_test_cloud", agent_name="asqav-init-demo")
+    mock_govern.assert_called_once_with(
+        api_key="sk_test_cloud", base_url=creds.resolve_api_base(), agent_name="asqav-init-demo"
+    )

@@ -2,6 +2,8 @@
 
 import { createHash } from "node:crypto";
 
+import { sortedJson } from "./canonical.js";
+
 export interface AssessmentEntry {
   readonly docSha256: string;
   readonly context: Record<string, unknown>;
@@ -17,24 +19,8 @@ export interface AssessmentEntry {
   readonly entryHash: string;
 }
 
-function canonical(value: unknown): string {
-  return JSON.stringify(sortDeep(value));
-}
-
-function sortDeep(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(sortDeep);
-  if (value !== null && typeof value === "object") {
-    const out: Record<string, unknown> = {};
-    for (const k of Object.keys(value).sort()) {
-      out[k] = sortDeep((value as Record<string, unknown>)[k]);
-    }
-    return out;
-  }
-  return value;
-}
-
 function hashEntry(entry: Omit<AssessmentEntry, "entryHash">): string {
-  return createHash("sha256").update(canonical(entry), "utf-8").digest("hex");
+  return createHash("sha256").update(sortedJson(entry), "utf-8").digest("hex");
 }
 
 // The reason rides outside the chain like the Python twin's label:
@@ -138,7 +124,7 @@ export class AssessmentStore {
   }
 
   toJsonl(): string {
-    return this.entries.map((e) => JSON.stringify(sortDeep(e))).join("\n");
+    return this.entries.map((e) => sortedJson(e)).join("\n");
   }
 
   static fromJsonl(text: string): AssessmentStore {

@@ -198,6 +198,14 @@ def optional_bool(data: Any, name: str) -> bool | None:
     return None if require_object(data).get(name) is None else require_bool(data, name)
 
 
+def require_asked_id(data: dict[str, Any], asked: str) -> str:
+    """The answer's signature_id, refused when it names another signature."""
+    answered: str = require_field(data, "signature_id")
+    if answered != asked:
+        raise _wrong_shape(f"asked for signature {asked!r}, the answer names {answered!r}")
+    return answered
+
+
 def require_field(data: dict[str, Any], name: str) -> Any:
     """Return ``data[name]`` or raise ``AsqavResponseError`` if absent.
 

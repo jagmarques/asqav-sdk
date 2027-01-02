@@ -13,9 +13,12 @@ import {
   type ExtraAxis,
   type KeyProvider,
   type SignatureMaterial,
+  type VerificationContext,
 } from "../adapter.js";
-import { jcsRfc8785 } from "../canonical.js";
+import { jcsRfc8785, setMember } from "../canonical.js";
+import { isValidCalendarDate } from "../vrShim.js";
 import { b58btcDecode, resolveEd25519Key } from "../did.js";
+import { resolveEvaluationNowMs } from "./asqavNative.js";
 
 /** First @context value a VC 2.0 credential must carry. */
 const VC_V2_CONTEXT = "https://www.w3.org/ns/credentials/v2";
@@ -52,6 +55,7 @@ function parseDatetime(value: unknown): number | null {
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|z|[+-]\d{2}:\d{2})$/.test(text)) return null;
   // Ranges checked here because Date.parse rolls hour 24 and second 60 over
   // and leaves offset ranges to the engine
+  if (!isValidCalendarDate(text.slice(0, 10))) return null;
   const [hh, mm, ss] = text.slice(11, 19).split(":");
   const whole = (ss ?? "0").split(".")[0];
   if (Number(hh) > 23 || Number(mm) > 59 || Number(whole) > 59) return null;
@@ -68,7 +72,7 @@ function parseDatetime(value: unknown): number | null {
 function proofOptions(doc: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(proofOf(doc))) {
-    if (k !== "proofValue") out[k] = v;
+    if (k !== "proofValue") setMember(out, k, v);
   }
   return out;
 }
@@ -80,7 +84,7 @@ function proofOptions(doc: Record<string, unknown>): Record<string, unknown> {
 function unsecured(doc: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(doc)) {
-    if (k !== "proof") out[k] = v;
+    if (k !== "proof") setMember(out, k, v);
   }
   const ctx = proofOf(doc)["@context"];
   if (ctx !== undefined) out["@context"] = ctx;
@@ -230,8 +234,16 @@ export class W3cVcAdapter extends FormatAdapter {
    * validFrom/validUntil bound validity; the expiry axis never folds the
    * verdict (426)
    */
-  extraAxes(doc: Record<string, unknown>, _keyProvider: KeyProvider): ExtraAxis[] {
-    const now = Date.now();
+  extraAxesWithContext(
+    doc: Record<string, unknown>, keyProvider: KeyProvider, context: VerificationContext,
+  ): ExtraAxis[] {
+    return this.extraAxes(doc, keyProvider, context);
+  }
+
+  extraAxes(
+    doc: Record<string, unknown>, _keyProvider: KeyProvider, context: VerificationContext = {},
+  ): ExtraAxis[] {
+    const now = resolveEvaluationNowMs(context.evaluationTime);
     const validFrom = doc.validFrom;
     if (validFrom !== undefined) {
       const parsed = parseDatetime(validFrom);

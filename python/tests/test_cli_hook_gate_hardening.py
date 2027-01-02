@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import json
 import time
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -17,6 +18,7 @@ from typer.testing import CliRunner
 from asqav import cli_hook
 from asqav.cli import app
 from asqav.verifier import verify_receipt as vr
+from tests._security_helpers import Resp
 
 runner = CliRunner()
 
@@ -148,10 +150,13 @@ def test_a_rotated_key_refreshes_the_cache_instead_of_blocking_for_a_day(monkeyp
     assert "permit sig_rotated" in result.output
 
 
-def test_the_agent_bind_still_answers_when_the_directory_publishes_no_thumbprint(monkeypatch) -> None:
+def test_the_agent_bind_still_answers_when_the_directory_publishes_no_thumbprint(
+    monkeypatch,
+) -> None:
     ml = _ml_dsa_65()
     pk, sk = ml.keygen()
-    payload = _payload("allow", key_thumbprint=vr.thumbprint_for_key(alg="ML-DSA-65", public_key=pk))
+    thumb_of_pk = vr.thumbprint_for_key(alg="ML-DSA-65", public_key=pk)
+    payload = _payload("allow", key_thumbprint=thumb_of_pk)
     payload["action_ref"] = _live_digest()
     sig = _Sig("sig_nothumb", payload, _signed(payload, sk, ml), [])
     live = {"keys": [_row(pk, "k-live")]}
@@ -184,7 +189,8 @@ def test_a_key_the_refreshed_set_does_not_publish_blocks_with_that_reason(monkey
     ml = _ml_dsa_65()
     pk, sk = ml.keygen()
     other_pk, _other_sk = ml.keygen()
-    payload = _payload("allow", key_thumbprint=vr.thumbprint_for_key(alg="ML-DSA-65", public_key=pk))
+    thumb_of_pk = vr.thumbprint_for_key(alg="ML-DSA-65", public_key=pk)
+    payload = _payload("allow", key_thumbprint=thumb_of_pk)
     sig = _Sig("sig_absent", payload, _signed(payload, sk, ml), [])
     live = {"keys": [_row(other_pk, "k-other",
                           thumbprint=vr.thumbprint_for_key(alg="ML-DSA-65", public_key=other_pk))]}
@@ -202,7 +208,8 @@ def test_the_predicate_prefers_the_thumbprint_over_the_agent_id() -> None:
     new_pk, _ = ml.keygen()
     stale = {"keys": [_row(old_pk, "k-old",
                            thumbprint=vr.thumbprint_for_key(alg="ML-DSA-65", public_key=old_pk))]}
-    payload = _payload("allow", key_thumbprint=vr.thumbprint_for_key(alg="ML-DSA-65", public_key=new_pk))
+    thumb_of_new = vr.thumbprint_for_key(alg="ML-DSA-65", public_key=new_pk)
+    payload = _payload("allow", key_thumbprint=thumb_of_new)
     assert cli_hook._key_present(stale, payload) is False
 
 
@@ -260,7 +267,11 @@ def _bound_gate(monkeypatch, *, agent_id: str = AGENT, issued_at: str | None = N
     if issued_at is not None:
         payload["issued_at"] = issued_at
     sig = _Sig("sig_bound", payload, _signed(payload, sk, ml), [])
-    monkeypatch.setattr(cli_hook, "_sign_event", lambda **k: (sig, "" if k.get("clear_context") else _live_digest()))
+    monkeypatch.setattr(
+        cli_hook,
+        "_sign_event",
+        lambda **k: (sig, "" if k.get("clear_context") else _live_digest()),
+    )
     monkeypatch.setattr(
         cli_hook, "_fetch_jwks", lambda _t: {"keys": [_row(pk, "k-live", thumbprint=thumb)]}
     )
@@ -342,27 +353,16 @@ def test_the_jwks_fetch_stops_at_the_page_cap(monkeypatch) -> None:
     assert cli_hook._JWKS_PAGE_CAP == 8
     pages: list[str] = []
 
-    class _Resp:
-        def __init__(self, offset: int) -> None:
-            self._offset = offset
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_exc) -> bool:
-            return False
-
-        def read(self) -> bytes:
-            return json.dumps({"keys": [], "next_offset": self._offset + 1}).encode()
-
     def fake_urlopen(request, timeout=None):
         pages.append(request.full_url)
         offset = int(request.full_url.split("offset=")[-1]) if "offset=" in request.full_url else 0
-        return _Resp(offset)
+        return Resp(
+            json.dumps({"keys": [], "next_offset": offset + 1}).encode(), request.full_url
+        )
 
-    import urllib.request
-
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(
+        "asqav._http._NO_REDIRECT_OPENER", SimpleNamespace(open=fake_urlopen)
+    )
     cli_hook._fetch_jwks(30.0)
     assert len(pages) == cli_hook._JWKS_PAGE_CAP, f"issued {len(pages)} requests"
 
@@ -370,24 +370,15 @@ def test_the_jwks_fetch_stops_at_the_page_cap(monkeypatch) -> None:
 def test_the_jwks_fetch_gives_up_when_its_total_budget_is_spent(monkeypatch) -> None:
     calls: list[float] = []
 
-    class _Resp:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_exc) -> bool:
-            return False
-
-        def read(self) -> bytes:
-            return json.dumps({"keys": [], "next_offset": len(calls)}).encode()
-
     def slow_urlopen(request, timeout=None):
         calls.append(timeout)
         time.sleep(0.15)
-        return _Resp()
+        body = json.dumps({"keys": [], "next_offset": len(calls)}).encode()
+        return Resp(body, request.full_url)
 
-    import urllib.request
-
-    monkeypatch.setattr(urllib.request, "urlopen", slow_urlopen)
+    monkeypatch.setattr(
+        "asqav._http._NO_REDIRECT_OPENER", SimpleNamespace(open=slow_urlopen)
+    )
     started = time.monotonic()
     with pytest.raises(cli_hook.HookDeadlineExceeded):
         cli_hook._fetch_jwks(0.3)

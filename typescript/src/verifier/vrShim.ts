@@ -5,8 +5,9 @@
  */
 
 import SDK_CONSTANTS from "../../../python/src/asqav/sdk_constants.json";
-import { asqavJcs, exceedsDepth } from "./canonical.js";
+import { asqavJcs, exceedsDepth, isRawFloatLeaf } from "./canonical.js";
 import { sha256Hex, type VerifyState } from "./crypto.js";
+import { profileFault, type ProfileFault } from "../counterparty.js";
 
 /** Mirrors `core/integrity.py` FIRST_RECEIPT_SEED (64 zeros). */
 export const FIRST_RECEIPT_SEED = "0".repeat(64);
@@ -103,8 +104,9 @@ export function b64decode(value: string): Uint8Array {
   return new Uint8Array(Buffer.from(s, "base64"));
 }
 
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return v !== null && typeof v === "object" && !Array.isArray(v);
+/** A parsed float is a wrapper object here, but a number to Python */
+export function isRecord(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === "object" && !Array.isArray(v) && !isRawFloatLeaf(v);
 }
 
 /**
@@ -211,6 +213,20 @@ export function mayClaimNonce(
   return proven && results.get("key_binding") !== "FAIL";
 }
 
+/** Bound the seen-nonce index against peer-driven growth (mirrors Python) */
+export const MAX_NONCE_LENGTH = 256;
+export const MAX_NONCE_INDEX_ENTRIES = 10_000;
+
+// Untrusted text is never stored raw; length counts code points as Python does
+function nonceKeyRefusal(nonce: unknown, issuer: unknown): string | null {
+  if (typeof nonce !== "string") return "nonce is not a string; refused rather than indexed";
+  if (typeof issuer !== "string") return "issuer_id is not a string; refused rather than indexed";
+  if ([nonce, issuer].some((text) => [...text].length > MAX_NONCE_LENGTH)) {
+    return `nonce or issuer_id exceeds ${MAX_NONCE_LENGTH} chars; refused rather than indexed`;
+  }
+  return null;
+}
+
 /**
  * Replay check (draft 5.7): a DIFFERENT receipt with a seen (issuer_id, nonce)
  * fails, the identical one passes; `claim: false` compares but records nothing
@@ -224,7 +240,9 @@ export function checkNonce(
   if (nonce === undefined || nonce === null || nonce === "") {
     return ["PASS", "receipt declares no nonce; nothing to flag"];
   }
-  const issuer = payload.issuer_id ?? "";
+  const issuer = payload.issuer_id === undefined ? "" : payload.issuer_id;
+  const refusal = nonceKeyRefusal(nonce, issuer);
+  if (refusal !== null) return ["FAIL", refusal];
   if (seenNonces === undefined) {
     return [
       "PASS",
@@ -248,6 +266,10 @@ export function checkNonce(
       "FAIL",
       `duplicate nonce ${JSON.stringify(nonce)} under issuer_id ${JSON.stringify(issuer)}: replay candidate (draft 5.7)`,
     ];
+  }
+  // Evicting an entry would let its replay pass, so a full index refuses
+  if (seenNonces.size + 2 > MAX_NONCE_INDEX_ENTRIES) {
+    return ["FAIL", "seen-nonce index full, replay not checkable"];
   }
   if (!claim) {
     return [
@@ -615,6 +637,7 @@ function pyTypeName(v: unknown): string {
   if (typeof v === "boolean") return "bool";
   if (typeof v === "number") return Number.isInteger(v) ? "int" : "float";
   if (typeof v === "string") return "str";
+  if (isRawFloatLeaf(v)) return "float";
   return "dict";
 }
 
@@ -663,6 +686,21 @@ export function envelopeMinusAnchorsJcs(env: Record<string, unknown>): Uint8Arra
 const ISO_STAMP =
   /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?))?(Z|[+-]\d{2}(?::?\d{2})?)?$/;
 
+const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
+/** True for a real proleptic Gregorian YYYY-MM-DD date (Date.parse rolls these) */
+export function isValidCalendarDate(date: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  if (m === null) return false;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  if (year < 1 || month < 1 || month > 12 || day < 1) return false;
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const limit = month === 2 && leap ? 29 : DAYS_IN_MONTH[month - 1];
+  return day <= limit;
+}
+
 // Python treats a stamp with no zone as UTC, where JS would read it as local
 // time. Ranges are checked here because Date.parse accepts hour 24 and Python
 // does not
@@ -671,6 +709,7 @@ export function parseIsoMs(issuedAt: unknown): number | null {
   const m = ISO_STAMP.exec(issuedAt);
   if (m === null) return null;
   const [, date, time, zone] = m;
+  if (!isValidCalendarDate(date)) return null;
   if (time !== undefined) {
     const [hh, mm, ss] = time.split(":");
     // Whole seconds only: Number("59.656") > 59 failed the 59th second closed,
@@ -1446,6 +1485,14 @@ export function boundCounterpartyKid(kid: unknown, signingKid: unknown, signingI
   return typeof kid === "string" && (kid === signingKid || kid === signingIssuer) ? kid : null;
 }
 
+const PROFILE_FAULTS: Record<ProfileFault, readonly [VerifyState, string]> = {
+  profile_unsupported: ["SKIPPED", "profile_unsupported: the signed profile version is unsupported"],
+  unknown_member: ["FAIL", "counterparty_binding carries a member this verifier does not implement"],
+  terms_unpaired: ["FAIL", "counterparty_binding terms and terms_digest must travel together"],
+  terms_unencodable: ["FAIL", "counterparty_binding terms are not canonically encodable"],
+  terms_mismatch: ["FAIL", "counterparty_terms_mismatch: terms_digest does not recompute over terms"],
+};
+
 export function checkCounterpartyBinding(
   payload: unknown,
   originator?: unknown,
@@ -1465,6 +1512,8 @@ export function checkCounterpartyBinding(
   if (cpb.scope !== "envelope_minus_anchors") {
     return ["SKIPPED", "unrecognised_scope: the signed digest scope is unsupported"];
   }
+  const fault = profileFault(cpb);
+  if (fault !== null) return PROFILE_FAULTS[fault];
   const receiptRef = cpb.receipt_ref;
   const envelopeHash = cpb.envelope_hash;
   if (typeof receiptRef !== "string" || receiptRef.length === 0) {

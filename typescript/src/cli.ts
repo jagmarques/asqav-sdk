@@ -35,6 +35,9 @@ import {
   saveCredentials,
 } from "./credentials.js";
 import { SDK_VERSION, userAgentHeaders } from "./userAgent.js";
+import { isRefusedFetch, pathSegment, RefusedIdError, safeFetch, serviceUrl } from "./httpSafety.js";
+import { writePrivateFile } from "./privateFile.js";
+import SDK_CONSTANTS from "../../python/src/asqav/sdk_constants.json";
 import { SELF_CONSISTENT_LABEL, verifyAuditPackOffline, type PackReport } from "./auditPackOffline.js";
 import { parseJsonStrict } from "./verifier/canonical.js";
 
@@ -50,7 +53,8 @@ function ensureApiKey(): void {
   if (!apiKey) {
     die("Error: API key required. Run `asqav login` or set ASQAV_API_KEY.");
   }
-  init({ apiKey });
+  // A base from an earlier init() in this process must not get this key
+  init({ apiKey, baseUrl: resolveApiBase() });
 }
 
 function parseFlag(args: string[], name: string): string | undefined {
@@ -111,7 +115,7 @@ async function cmdVerify(args: string[]): Promise<void> {
   if (!sigId) die("Usage: asqav verify <signature_id> [--output text|json]");
   const output = parseFlag(args, "output") ?? "text";
   // Verify is public, but `request` short-circuits on missing config; init with any key.
-  init({ apiKey: resolveApiKey() ?? "anon" });
+  init({ apiKey: resolveApiKey() ?? "anon", baseUrl: resolveApiBase() });
   let r: Awaited<ReturnType<typeof verifySignature>>;
   try {
     r = await verifySignature(sigId);
@@ -254,7 +258,7 @@ async function cmdSessionsEnd(args: string[]): Promise<void> {
   if (!sessionId) die("Usage: asqav sessions end <session_id> [--status completed]");
   ensureApiKey();
   try {
-    await request("PATCH", `/sessions/${sessionId}`, { status });
+    await request("PATCH", `/sessions/${pathSegment(sessionId)}`, { status });
     process.stdout.write(`Session ${sessionId} -> ${status}\n`);
   } catch (err) {
     die(`Error: ${(err as Error).message}`);
@@ -270,7 +274,7 @@ async function cmdReplay(args: string[]): Promise<void> {
   try {
     const data = await request<{ steps?: unknown[]; chain_integrity?: boolean }>(
       "GET",
-      `/agents/${agentId}/sessions/${sessionId}/replay`,
+      `/agents/${pathSegment(agentId)}/sessions/${pathSegment(sessionId)}/replay`,
     );
     if (hasFlag(args, "json")) {
       process.stdout.write(`${JSON.stringify(data, null, 2)}\n`);
@@ -362,7 +366,11 @@ async function cmdApprove(args: string[]): Promise<void> {
   }
   ensureApiKey();
   try {
-    const data = await request<unknown>("POST", `/sessions/${sessionId}/approve`, { entity_id: entityId });
+    const data = await request<unknown>(
+      "POST",
+      `/sessions/${pathSegment(sessionId)}/approve`,
+      { entity_id: entityId },
+    );
     if (hasFlag(args, "json")) {
       process.stdout.write(`${JSON.stringify(data, null, 2)}\n`);
     } else {
@@ -762,11 +770,10 @@ async function cmdAuditPackPolicy(args: string[]): Promise<void> {
   let [digest] = positional(args);
   if (!digest) die("Usage: asqav audit-pack policy <sha256:hex>");
   if (!digest.startsWith("sha256:")) {
-    if (/^[0-9a-fA-F]{64}$/.test(digest)) {
-      digest = `sha256:${digest.toLowerCase()}`;
-    } else {
-      die("Error: digest must be sha256:<64-hex> or a bare 64-hex string.");
-    }
+    digest = `sha256:${digest.toLowerCase()}`;
+  }
+  if (!new RegExp(SDK_CONSTANTS.SHA256_HEX_PATTERN).test(digest)) {
+    die("Error: digest must be sha256:<64-hex> or a bare 64-hex string.");
   }
   const output = parseFlag(args, "output") ?? "json";
   ensureApiKey();
@@ -803,7 +810,7 @@ async function cmdPayloadsErase(args: string[]): Promise<void> {
   }
   ensureApiKey();
   try {
-    await request("DELETE", `/signatures/payloads/${signatureId}`);
+    await request("DELETE", `/signatures/payloads/${pathSegment(signatureId)}`);
     process.stdout.write(`Payload erased for ${signatureId}.\n`);
     process.stdout.write(`Tombstone written; signature remains cryptographically verifiable.\n`);
   } catch (err) {
@@ -823,7 +830,7 @@ async function cmdOrgSetComplianceStrict(args: string[]): Promise<void> {
   try {
     const out = await request<{ compliance_mode_strict?: boolean }>(
       "PATCH",
-      `/orgs/${orgId}`,
+      `/orgs/${pathSegment(orgId)}`,
       { compliance_mode_strict: enable },
     );
     const state = enable ? "enabled" : "disabled";
@@ -855,10 +862,9 @@ async function sessionRequest(
     );
   }
   const baseUrl = resolveApiBase();
-  const url = `${baseUrl.replace(/\/+$/, "")}${path}`;
   let response: Response;
   try {
-    response = await fetch(url, {
+    response = await safeFetch(serviceUrl(baseUrl, path), {
       method,
       headers: {
         Authorization: `Bearer ${token}`,
@@ -868,7 +874,7 @@ async function sessionRequest(
       body: JSON.stringify(body),
     });
   } catch (err) {
-    die(`Network error: ${(err as Error).message}`);
+    die(`${isRefusedFetch(err) ? "Error" : "Network error"}: ${(err as Error).message}`);
   }
   const text = await response.text();
   if (response.status >= 400) {
@@ -894,7 +900,11 @@ async function cmdOrgHalt(args: string[]): Promise<void> {
   const reason = parseFlag(args, "reason");
   const body: Record<string, unknown> = {};
   if (reason) body.reason = reason;
-  const out = (await sessionRequest("POST", `/orgs/${orgId}/emergency-halt`, body)) as {
+  const out = (await sessionRequest(
+    "POST",
+    `/orgs/${pathSegment(orgId)}/emergency-halt`,
+    body,
+  )) as {
     emergency_halt_at?: string;
     emergency_halt_reason?: string;
   } | null;
@@ -908,7 +918,7 @@ async function cmdOrgResume(args: string[]): Promise<void> {
   if (!orgId) die("Usage: asqav org resume <org_id>");
   const out = (await sessionRequest(
     "POST",
-    `/orgs/${orgId}/emergency-halt/deactivate`,
+    `/orgs/${pathSegment(orgId)}/emergency-halt/deactivate`,
     {},
   )) as { emergency_halt?: boolean } | null;
   process.stdout.write(`Emergency halt LIFTED for org ${orgId}. Signing resumes.\n`);
@@ -931,11 +941,10 @@ async function cmdKeysGenerate(args: string[]): Promise<void> {
   try {
     const kp = generateKeypair(algorithm as LocalSigningAlgorithm);
     if (out) {
-      const fs = await import("node:fs/promises");
-      // Write the PKCS#8 DER bytes (base64-decoded) so the file is the
-      // raw key material the cloud signing path expects.
-      await fs.writeFile(out, Buffer.from(kp.privateKeyPkcs8B64, "base64"), { mode: 0o600 });
-      process.stdout.write(`Private key (PKCS#8 DER) written to ${out} (mode 0600).\n`);
+      // The file holds the PKCS#8 DER bytes the cloud signing path expects
+      const modeChecked = await writePrivateFile(out, Buffer.from(kp.privateKeyPkcs8B64, "base64"));
+      const mode = modeChecked ? " (mode 0600)" : "";
+      process.stdout.write(`Private key (PKCS#8 DER) written to ${out}${mode}.\n`);
     }
     process.stdout.write(`--- public key (SPKI DER, base64) ---\n${kp.publicKeySpkiB64}\n`);
   } catch (err) {
@@ -959,7 +968,7 @@ async function cmdReplayVerify(args: string[]): Promise<void> {
         previous_receipt_hash?: string;
         previousReceiptHash?: string;
       }>;
-    }>("GET", `/agents/${agentId}/sessions/${sessionId}/replay`);
+    }>("GET", `/agents/${pathSegment(agentId)}/sessions/${pathSegment(sessionId)}/replay`);
     const steps = Array.isArray(data.steps) ? data.steps : [];
     if (steps.length === 0) {
       die("Error: no replay steps returned by the cloud.");
@@ -970,7 +979,7 @@ async function cmdReplayVerify(args: string[]): Promise<void> {
       .map((s) => ({ signedEnvelope: s.signed_envelope as Record<string, unknown> }));
     const result = verifyChain(records);
     const chainValid = result.chainIntegrity && syntheticSteps.length === 0;
-    const strictPass = strict ? chainValid : result.chainIntegrity;
+    const strictPass = chainValid;
     if (output === "json") {
       process.stdout.write(
         `${JSON.stringify(
@@ -1023,9 +1032,9 @@ async function cmdMigrateRun(args: string[]): Promise<void> {
     die("Error: API key required. Run `asqav login` or set ASQAV_API_KEY.");
   }
   const baseUrl = resolveApiBase();
-  const url = `${baseUrl.replace(/\/+$/, "")}/maintenance/run-migration-${migration}`;
+  const path = `/maintenance/run-migration-${migration}`;
   try {
-    const response = await fetch(url, {
+    const response = await safeFetch(serviceUrl(baseUrl, path), {
       method: "POST",
       headers: {
         "X-API-Key": apiKey,
@@ -1037,7 +1046,7 @@ async function cmdMigrateRun(args: string[]): Promise<void> {
     });
     const text = await response.text();
     if (response.status >= 400) {
-      die(`HTTP ${response.status} from /maintenance/run-migration-${migration}: ${text}`);
+      die(`HTTP ${response.status} from ${path}: ${text}`);
     }
     try {
       const parsed = JSON.parse(text);
@@ -1046,7 +1055,7 @@ async function cmdMigrateRun(args: string[]): Promise<void> {
       process.stdout.write(`${text}\n`);
     }
   } catch (err) {
-    die(`Network error: ${(err as Error).message}`);
+    die(`${isRefusedFetch(err) ? "Error" : "Network error"}: ${(err as Error).message}`);
   }
 }
 
@@ -1322,7 +1331,11 @@ async function runCloudInitDemo(
   jsonOut: boolean,
 ): Promise<void> {
   try {
-    const agent = await govern({ apiKey: key, agentName: "asqav-init-demo" });
+    const agent = await govern({
+      apiKey: key,
+      baseUrl: resolveApiBase(),
+      agentName: "asqav-init-demo",
+    });
     const sig = await agent.sign({
       actionType: "asqav:init-demo",
       context: { label: "asqav init demo", demo: true },
@@ -1624,7 +1637,13 @@ export async function runCli(argv: string[]): Promise<void> {
   }
   const handler = CLI_COMMANDS[first];
   if (!handler) die(`Unknown command: ${first}\nRun 'asqav --help' for usage.`);
-  return handler(rest);
+  try {
+    await handler(rest);
+  } catch (err) {
+    // Commands with no catch of their own end in one line too
+    if (!(err instanceof RefusedIdError)) throw err;
+    die(`Error: ${err.message}`);
+  }
 }
 
 // Entry point when invoked via the bin shim. The compiled bin file is

@@ -154,3 +154,13 @@ def test_posttool_fails_open_on_empty_stdin() -> None:
 def test_posttool_fails_open_on_invalid_json() -> None:
     result = runner.invoke(app, ["hook", "posttool"], input="{not json")
     assert result.exit_code == 1, f"expected fail-open (1), got {result.exit_code}"
+
+
+def test_code_authorship_anchor_is_a_flag_sent_as_a_boolean() -> None:
+    result = runner.invoke(
+        app,
+        ["hook", "code-authorship", "--repo", "o/r", "--commit-sha", "c" * 40,
+         "--dry-run", "--anchor"],
+    )
+    assert result.exit_code == 0
+    assert json.loads(result.stdout)["anchor"] is True

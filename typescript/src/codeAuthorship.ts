@@ -140,7 +140,8 @@ export interface CodeAuthorshipOptions {
   changeDigest?: string;
   changeClass?: string;
   author?: string;
-  anchor?: string;
+  /** Requests an RFC3161 timestamp; the server refuses a reference string */
+  anchor?: boolean;
 }
 
 /**

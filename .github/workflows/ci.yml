@@ -9,9 +9,13 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+permissions:
+  contents: read
+
 jobs:
   changes:
-    runs-on: [self-hosted, hz-ci-light]
+    # A fork never gets an own runner; with no fork pool named its jobs fail
+    runs-on: &pr-runner ${{ fromJSON((!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && '["self-hosted","hz-ci-light"]' || vars.CI_RUNS_ON_FORK) }}
     timeout-minutes: 5
     outputs:
       python: ${{ steps.filter.outputs.python }}
@@ -30,6 +34,7 @@ jobs:
               - 'README.md'
               - 'conformance/**'
               - 'contracts/**'
+              - 'verifier/artifact_probe/**'
               # The shared case tables gate both verifiers, so editing one must run
               # the jobs that consume it or the gate could be weakened unseen.
               - 'verifier/cross-language-cases.json'
@@ -38,6 +43,10 @@ jobs:
               - 'verifier/time-edge-cases.json'
               - 'verifier/independent-runs.json'
               - 'verifier/commit-rewrite-map.json'
+              - 'tools/publish-build-requirements.txt'
+              - 'tools/pypi-upload-requirements.txt'
+              - 'tools/pypi_release.py'
+              - 'tools/stage-npm-tarball.sh'
               - 'tools/verifier-build-requirements.txt'
               - 'verifier/float-repr-cases.json'
               - 'verifier/generate_float_repr_cases.py'
@@ -51,6 +60,13 @@ jobs:
               - 'verifier/conformance-vectors/**'
               - 'typescript/src/verifier/**'
               - '.github/workflows/**'
+              # Folders the python tests read, so no such edit skips the job
+              - 'docs/**'
+              - 'examples/**'
+              - 'tools/**'
+              - 'typescript/**'
+              - 'verifier/**'
+              - 'tests/test_ci_filter_covers_contracts.py'
             typescript:
               - 'typescript/**'
               - 'conformance/**'
@@ -66,6 +82,12 @@ jobs:
               - 'verifier/counterparty-float-cases.json'
               - 'verifier/verdict-parity-cases/**'
               - '.github/workflows/ci.yml'
+              # Files outside typescript/ that the TS tests read
+              - 'LICENSE'
+              - 'verifier/**'
+              - 'python/src/asqav/sdk_constants.json'
+              - 'python/src/asqav/cli.py'
+              - 'python/tests/fixtures/**'
             verifier:
               - 'python/src/asqav/verifier/**'
               - 'verifier/conformance-vectors/**'
@@ -85,6 +107,7 @@ jobs:
               - 'verifier/regen_fingerprint_vectors.py'
               - 'verifier/regen_conformance_vectors.py'
               - 'conformance/**'
+              - 'contracts/**'
               - 'verifier/docs/**'
               - '.github/workflows/ci.yml'
             actions:
@@ -95,7 +118,7 @@ jobs:
   python:
     needs: changes
     if: needs.changes.outputs.python == 'true'
-    runs-on: [self-hosted, hz-ci-light]
+    runs-on: *pr-runner
     timeout-minutes: 30
     strategy:
       matrix:
@@ -118,14 +141,15 @@ jobs:
       # compare against; with one engine it cannot diverge and would prove nothing.
       - run: npm run build
         working-directory: typescript
-      - run: pip install -e "./python[all,dev]" pytest ruff
+      - run: pip install -e "./python[all,dev]" "pytest==9.0.3" "ruff==0.15.20"
       - run: ruff check python/src
       - run: pytest python/tests -v --tb=short --continue-on-collection-errors
+      - run: pytest tests/test_ci_filter_covers_contracts.py -v --tb=short
 
   python-framework-extras:
     needs: changes
     if: needs.changes.outputs.python == 'true'
-    runs-on: [self-hosted, hz-ci-light]
+    runs-on: *pr-runner
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -142,13 +166,13 @@ jobs:
           python-version: '3.12'
       # Newest framework release through the extra, then the declared floor.
       # ASQAV_EXTRA_REQUIRED makes a missing or stubbed framework fail, not skip.
-      - run: pip install "./python[${{ matrix.extra }}]" pytest
+      - run: pip install "./python[${{ matrix.extra }}]" "pytest==9.0.3"
       - run: ASQAV_EXTRA_REQUIRED=${{ matrix.module }} pytest python/tests/test_extras_framework_smoke.py -v --tb=short
       - run: pip install "${{ matrix.floor }}"
       - run: ASQAV_EXTRA_REQUIRED=${{ matrix.module }} pytest python/tests/test_extras_framework_smoke.py -v --tb=short
 
   wire-vocabulary:
-    runs-on: [self-hosted, hz-ci-light]
+    runs-on: *pr-runner
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -160,7 +184,7 @@ jobs:
       - run: python -m unittest discover -s tests -p test_wire_vocabulary_generation.py
 
   codemap:
-    runs-on: [self-hosted, hz-ci-light]
+    runs-on: *pr-runner
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -172,7 +196,7 @@ jobs:
 
   action-pins:
     # Always runs: any change can add an action or edit a pinned one
-    runs-on: [self-hosted, hz-ci-light]
+    runs-on: *pr-runner
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -182,10 +206,12 @@ jobs:
       - run: python -m pip install PyYAML==6.0.3
       - run: python tools/check_action_pins.py
       - run: python -m unittest discover -s tests -p test_action_pins.py
+      - run: python tools/check_build_pins.py
+      - run: python -m unittest discover -s tests -p test_build_pins.py
 
   registry-guard:
     # Drift-check rules only; registry-drift.yml checks the live registries
-    runs-on: [self-hosted, hz-ci-light]
+    runs-on: *pr-runner
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -195,7 +221,7 @@ jobs:
       - run: python -m unittest discover -s tests -p test_registry_versions.py
 
   agents-md-parity:
-    runs-on: [self-hosted, hz-ci-light]
+    runs-on: *pr-runner
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -207,24 +233,29 @@ jobs:
   python-distributions:
     needs: changes
     if: needs.changes.outputs.python == 'true'
-    runs-on: [self-hosted, hz-ci-light]
+    runs-on: *pr-runner
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
-          python-version: '3.11'
-      - run: python -m pip install build
+          python-version: '3.12'
+      # The release job's own tools, so a broken pin fails here first
+      - run: |
+          python -m pip install --require-hashes --no-deps --only-binary=:all: \
+            -r tools/publish-build-requirements.txt
+          python -m pip install --dry-run --require-hashes --no-deps --only-binary=:all: \
+            -r tools/pypi-upload-requirements.txt
       - run: cmp LICENSE python/LICENSE
       # The default build creates a source archive, then builds its wheel.
-      - run: python -m build python --outdir python/dist
+      - run: python -m build python --no-isolation --outdir python/dist
       - run: python python/scripts/check_distribution_licenses.py python/dist/*.whl python/dist/*.tar.gz
       - run: python python/scripts/test_distribution_licenses.py python/dist/*.whl python/dist/*.tar.gz
 
   typescript:
     needs: changes
     if: needs.changes.outputs.typescript == 'true'
-    runs-on: [self-hosted, hz-ci-light]
+    runs-on: *pr-runner
     timeout-minutes: 20
     strategy:
       matrix:
@@ -286,7 +317,7 @@ jobs:
   rfc9964:
     needs: changes
     if: needs.changes.outputs.typescript == 'true'
-    runs-on: [self-hosted, hz-ci-light]
+    runs-on: *pr-runner
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -303,7 +334,7 @@ jobs:
   verifier:
     needs: changes
     if: needs.changes.outputs.verifier == 'true'
-    runs-on: [self-hosted, hz-ci-light]
+    runs-on: *pr-runner
     timeout-minutes: 20
     strategy:
       matrix:
@@ -315,7 +346,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
       # dilithium-py is required, not optional: the ML-DSA-65 forgery and
       # issuer-binding tests skip without it, so the job would prove nothing.
-      - run: pip install cryptography "dilithium-py==1.4.0" pytest "ruff==0.15.20"
+      - run: pip install "cryptography==50.0.0" "dilithium-py==1.4.0" "pytest==9.0.3" "ruff==0.15.20"
       - run: ruff check python/src/asqav/verifier
       # Check lock pins with sha256sum independently of the hashlib test.
       - run: bash verifier/check_corpus_lock.sh
@@ -332,7 +363,7 @@ jobs:
   actions:
     needs: changes
     if: needs.changes.outputs.actions == 'true'
-    runs-on: [self-hosted, hz-ci-light]
+    runs-on: *pr-runner
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -341,7 +372,7 @@ jobs:
           python-version: '3.11'
       # Pinned: an unpinned ruff turns this job red on a linter release with no
       # code change. ruff 0.16 flags 10 findings here that 0.15 does not.
-      - run: pip install pytest "ruff==0.15.20"
+      - run: pip install "pytest==9.0.3" "ruff==0.15.20"
       - run: ruff check github-action github-action-risk-acceptance
       - run: pytest github-action github-action-risk-acceptance -v --tb=short
 
@@ -350,7 +381,7 @@ jobs:
   agt:
     needs: changes
     if: needs.changes.outputs.python == 'true'
-    runs-on: [self-hosted, hz-ci-light]
+    runs-on: *pr-runner
     timeout-minutes: 15
     permissions:
       contents: read
@@ -368,11 +399,13 @@ jobs:
   uv-lock-check:
     needs: changes
     if: needs.changes.outputs.python == 'true'
-    runs-on: [self-hosted, hz-ci-light]
+    runs-on: *pr-runner
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4  # v10.1.0
+        with:
+          version: '0.13.0'
       - name: Verify uv.lock matches pyproject.toml offline
         working-directory: python
         run: |
@@ -383,7 +416,7 @@ jobs:
     # Single required status check for branch protection.
     needs: [changes, python, python-distributions, uv-lock-check, typescript, rfc9964, verifier, actions, wire-vocabulary, agt, action-pins, registry-guard, agents-md-parity, python-framework-extras, codemap]
     if: always()
-    runs-on: [self-hosted, hz-ci-light]
+    runs-on: *pr-runner
     timeout-minutes: 5
     steps:
       - env:
