@@ -1,4 +1,4 @@
-"""ci.yml path filters run every job whose inputs changed."""
+"""ci.yml path filters name the repository paths their jobs read."""
 
 from __future__ import annotations
 
@@ -8,8 +8,33 @@ import yaml
 
 CI = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "ci.yml"
 REQUIRED = {
-    "python": ("contracts/**", "verifier/artifact_probe/**", "tools/stage-npm-tarball.sh"),
-    "typescript": ("contracts/**",),
+    "python": (
+        ".github/workflows/**",
+        "LICENSE",
+        "README.md",
+        "conformance/**",
+        "contracts/**",
+        "docs/**",
+        "examples/**",
+        "python/**",
+        "tests/test_ci_filter_covers_contracts.py",
+        "tools/**",
+        "tools/stage-npm-tarball.sh",
+        "typescript/**",
+        "verifier/**",
+        "verifier/artifact_probe/**",
+    ),
+    "typescript": (
+        ".github/workflows/ci.yml",
+        "LICENSE",
+        "conformance/**",
+        "contracts/**",
+        "python/src/asqav/cli.py",
+        "python/src/asqav/sdk_constants.json",
+        "python/tests/fixtures/**",
+        "typescript/**",
+        "verifier/**",
+    ),
     "verifier": ("contracts/**",),
 }
 
@@ -37,6 +62,13 @@ def test_negctl_a_filter_without_contracts_is_reported() -> None:
     planted = _filters()
     planted["verifier"] = [p for p in planted["verifier"] if p != "contracts/**"]
     assert _missing(planted) == ["verifier: contracts/**"]
+
+
+def test_negctl_a_filter_without_a_read_folder_is_reported() -> None:
+    for area, path in (("python", "docs/**"), ("typescript", "python/tests/fixtures/**")):
+        planted = _filters()
+        planted[area] = [p for p in planted[area] if p != path]
+        assert _missing(planted) == [f"{area}: {path}"]
 
 
 def test_ci_runs_this_file() -> None:

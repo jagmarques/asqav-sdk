@@ -1,11 +1,13 @@
-"""Install pins: CI and the release build name one exact version of each tool."""
+"""Install pins: pip installs, uv and Python in CI match the release build."""
 
+import re
 import subprocess
 import tempfile
 import tomllib
 import unittest
 from pathlib import Path
 
+import yaml
 from test_codemap import _repo
 from tool_loader import load_tool, run
 
@@ -20,6 +22,48 @@ def checker():
 
 def unpinned(script, job=None):
     return checker().unpinned(ROOT, job or {}, script)
+
+
+def action_inputs(text, job, action):
+    """The inputs of each step of one job that uses the named action."""
+    steps = yaml.safe_load(text)["jobs"][job]["steps"]
+    used = [step for step in steps if step.get("uses", "").startswith(action + "@")]
+    return [step.get("with") or {} for step in used]
+
+
+def workflow_text(name):
+    return (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
+
+
+def python_versions(workflow, job):
+    inputs = action_inputs(workflow_text(workflow), job, "actions/setup-python")
+    return [step["python-version"] for step in inputs]
+
+
+def uv_versions(ci):
+    inputs = action_inputs(ci, "uv-lock-check", "astral-sh/setup-uv")
+    return [step.get("version") for step in inputs]
+
+
+def release_uv():
+    text = (ROOT / RELEASE_TOOLS).read_text(encoding="utf-8")
+    return re.search(r"^uv==(\S+)", text, re.M)[1]
+
+
+class ToolVersionTest(unittest.TestCase):
+    def test_ci_sets_up_the_uv_the_release_build_pins(self):
+        self.assertEqual(uv_versions(workflow_text("ci.yml")), [release_uv()])
+
+    def test_negctl_a_setup_uv_without_a_version_differs(self):
+        ci = workflow_text("ci.yml")
+        line = f"          version: '{release_uv()}'\n"
+        self.assertIn(line, ci)
+        self.assertEqual(uv_versions(ci.replace(line, "")), [None])
+
+    def test_the_distribution_job_runs_the_release_python(self):
+        built = python_versions("publish.yml", "build-python")
+        self.assertEqual(python_versions("publish.yml", "publish-python"), built)
+        self.assertEqual(python_versions("ci.yml", "python-distributions"), built)
 
 
 class RepositoryTest(unittest.TestCase):
