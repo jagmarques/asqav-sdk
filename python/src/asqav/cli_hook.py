@@ -806,7 +806,7 @@ def hook_code_authorship(
         "write", "--change-class", help="read | write | delete | execute | deploy."
     ),
     author: str = typer.Option("", "--author", help="Producer-asserted author identity."),
-    anchor: str = typer.Option("", "--anchor", help="Optional anchor reference (PR url, ticket)."),
+    anchor: bool = typer.Option(False, "--anchor", help="Request an RFC3161 timestamp."),
     dry_run: bool = typer.Option(
         False,
         "--dry-run",
@@ -855,7 +855,7 @@ def hook_code_authorship(
             change_digest=advisory,
             change_class=change_class,
             author=author or None,
-            anchor=anchor or None,
+            anchor=anchor,
         )
     except Exception as exc:
         print(f"asqav hook: code-authorship recording failed: {exc}", file=sys.stderr)

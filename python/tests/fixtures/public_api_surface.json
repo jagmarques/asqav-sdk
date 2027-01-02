@@ -736,7 +736,7 @@
       "function": "(name: 'str', attributes: 'dict[str, Any] | None' = None) -> 'Generator[Span, None, None]'"
     },
     "submit_code_authorship": {
-      "function": "(*, repo: 'str', commit_sha: 'str', base_sha: 'str | None' = None, change_digest: 'str | None' = None, change_class: 'str | None' = None, author: 'str | None' = None, anchor: 'str | None' = None) -> 'CodeAuthorshipResult'"
+      "function": "(*, repo: 'str', commit_sha: 'str', base_sha: 'str | None' = None, change_digest: 'str | None' = None, change_class: 'str | None' = None, author: 'str | None' = None, anchor: 'bool' = False) -> 'CodeAuthorshipResult'"
     },
     "update_risk_rule": {
       "function": "(rule_id: 'str', **kwargs: 'Any') -> 'RiskRuleResponse'"

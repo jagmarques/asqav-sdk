@@ -137,7 +137,7 @@ def submit_code_authorship(
     change_digest: str | None = None,
     change_class: str | None = None,
     author: str | None = None,
-    anchor: str | None = None,
+    anchor: bool = False,
 ) -> CodeAuthorshipResult:
     """POST an advisory code-authorship record to /v1/code-authorship.
     Needs a key with ``code_authorship:write``; returns the server envelope."""

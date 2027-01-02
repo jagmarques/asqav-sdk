@@ -111,7 +111,6 @@ def test_sign_and_export_posts_advisory_and_binds_server_subject(monkeypatch, tm
         repo_ref="owner/repo",
         commit_sha="c" * 40,
         base_sha="b" * 40,
-        change_ref="https://github.com/owner/repo/pull/7",
         change_digest=advisory,
     )
     intoto_path = tmp_path / "out.intoto.jsonl"
@@ -133,7 +132,8 @@ def test_sign_and_export_posts_advisory_and_binds_server_subject(monkeypatch, tm
     assert body["change_digest"] == advisory
     assert body["change_class"] == "write"
     assert body["author"] == "model:claude-opus-4-8"
-    assert body["anchor"] == "https://github.com/owner/repo/pull/7"
+    # The server reads anchor as a boolean and refuses any reference string
+    assert "anchor" not in body
 
     # The written Statement binds the SERVER subject digest, not the advisory one.
     stmt = json.loads(intoto_path.read_text())
@@ -167,7 +167,6 @@ def test_sign_and_export_reports_digest_match_true(monkeypatch, tmp_path):
         repo_ref="owner/repo",
         commit_sha="c" * 40,
         base_sha="b" * 40,
-        change_ref=None,
         change_digest=advisory,
     )
     intoto_path = tmp_path / "out.intoto.jsonl"
@@ -185,6 +184,47 @@ def test_sign_and_export_reports_digest_match_true(monkeypatch, tmp_path):
     stmt = json.loads(intoto_path.read_text())
     assert stmt["subject"][0]["digest"]["sha256"] == ADVISORY_HEX
     assert stmt["predicate"]["digest_match"] is True
+
+
+# --- git context and inputs ---------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("event", "base_sha"),
+    [
+        ({"before": "a" * 40}, "a" * 40),
+        ({"before": "0" * 40}, None),
+        ({"pull_request": {"base": {"sha": "b" * 40}}, "before": "a" * 40}, "b" * 40),
+    ],
+)
+def test_git_context_takes_the_base_from_the_event(monkeypatch, tmp_path, event, base_sha):
+    event_path = tmp_path / "event.json"
+    event_path.write_text(json.dumps(event))
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_path))
+    monkeypatch.setattr(mod, "compute_change_digest", lambda *_: "sha256:" + ADVISORY_HEX)
+
+    assert mod._read_git_context().base_sha == base_sha
+
+
+@pytest.mark.parametrize(("value", "anchored"), [("", False), ("false", False), ("true", True)])
+def test_anchor_input_reaches_the_request_as_a_boolean(monkeypatch, value, anchored):
+    seen: dict = {}
+    monkeypatch.setenv("ASQAV_API_KEY", "sk_test")
+    monkeypatch.setenv("ASQAV_ANCHOR", value)
+    monkeypatch.setattr(mod, "sign_and_export", lambda **kwargs: seen.update(kwargs))
+
+    assert mod.main() == 0
+    assert seen["anchor"] is anchored
+
+
+def test_anchor_input_that_is_not_a_boolean_is_refused(monkeypatch):
+    calls: list = []
+    monkeypatch.setenv("ASQAV_API_KEY", "sk_test")
+    monkeypatch.setenv("ASQAV_ANCHOR", "https://github.com/owner/repo/pull/7")
+    monkeypatch.setattr(mod, "sign_and_export", lambda **kwargs: calls.append(kwargs))
+
+    assert mod.main() == 2
+    assert calls == []
 
 
 if __name__ == "__main__":

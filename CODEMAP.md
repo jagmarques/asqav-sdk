@@ -8,7 +8,7 @@ names | tests: test files named after the module.
 ## github-action/
 
 - `sign_code_authorship.py` - Record an Asqav code-authorship receipt from a GitHub Actions run | symbols: GitContext compute_change_digest sign_and_export main
-- `test_sign_code_authorship.py` - Unit tests for the code-authorship recording action | symbols: test_change_digest_hashes_supplied_diff_text test_change_digest_is_sha256_wire_form test_change_digest_falls_back_to_head_sha_without_base test_sign_and_export_posts_advisory_and_binds_server_subject test_sign_and_export_reports_digest_match_true
+- `test_sign_code_authorship.py` - Unit tests for the code-authorship recording action | symbols: test_change_digest_hashes_supplied_diff_text test_change_digest_is_sha256_wire_form test_change_digest_falls_back_to_head_sha_without_base test_sign_and_export_posts_advisory_and_binds_server_subject test_sign_and_export_reports_digest_match_true test_git_context_takes_the_base_from_the_event test_anchor_input_reaches_the_request_as_a_boolean test_anchor_input_that_is_not_a_boolean_is_refused
 
 ## github-action-risk-acceptance/
 

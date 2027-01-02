@@ -3,6 +3,17 @@
 All notable changes to the Asqav SDK are documented here.
 Both language halves version together; tags are independent (`py-v*`, `ts-v*`).
 
+## [Unreleased]
+
+### Fixed
+
+- **Code-authorship calls with an anchor.** The action, `submit_code_authorship` and
+  `asqav hook code-authorship` sent `anchor` as a string, which the server refuses with 422, and
+  the TypeScript `submitCodeAuthorship` took a string too. The action sent the pull request or
+  run URL on every run. `anchor` is now a boolean that requests an RFC3161 timestamp: `--anchor`
+  takes no value, and the action input takes `true` or `false`.
+- **The action on a push.** It now sends the previous branch tip as `base_sha`.
+
 ## [0.10.16] - 2027-01-01
 
 ### Added
