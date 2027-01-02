@@ -20,8 +20,8 @@ PR_RUNNER = (
 #: Every job that may write, all others keep the read-only default
 WRITE_GRANTS = {
     ("build-verifier-binary.yml", "release"): {"contents", "id-token", "attestations"},
-    ("publish.yml", "publish-python"): {"id-token"},
-    ("publish.yml", "publish-typescript"): {"id-token"},
+    ("publish.yml", "publish-python"): {"id-token", "attestations"},
+    ("publish.yml", "publish-typescript"): {"id-token", "attestations"},
 }
 
 
@@ -253,3 +253,10 @@ def test_NEGCTL_a_missing_or_writing_default_is_refused(default: str) -> None:
 def test_NEGCTL_a_write_grant_of_a_job_is_seen(granted: object) -> None:
     assert len(_write_scopes({"permissions": granted})) == 1
     assert _write_scopes({"permissions": {"contents": "read"}}) == set()
+
+
+def test_NEGCTL_contents_write_on_the_python_upload_job_is_refused() -> None:
+    doc = yaml.safe_load((WORKFLOWS / "publish.yml").read_text())
+    job = doc["jobs"]["publish-python"]
+    job["permissions"]["contents"] = "write"
+    assert _write_scopes(job) != WRITE_GRANTS[("publish.yml", "publish-python")]
