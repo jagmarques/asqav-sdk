@@ -4,6 +4,8 @@ Every command wraps a public Python API; run ``asqav --help`` for the list."""
 from __future__ import annotations
 
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 try:
@@ -58,6 +60,48 @@ compliance_app = typer.Typer(
 )
 app.add_typer(compliance_app, name="compliance")
 app.add_typer(hook_app, name="hook")
+
+
+@contextmanager
+def _sdk_errors(label: str = "Error") -> Iterator[None]:
+    # A failed call or a refused id ends in one line and exit 1
+    from asqav import AsqavError
+
+    try:
+        yield
+    except (AsqavError, ValueError) as exc:
+        print(f"{label}: {exc}")
+        raise typer.Exit(code=1) from exc
+
+
+def _seg(value: object) -> str:
+    from asqav.client._transport import _segment
+
+    try:
+        return _segment(value)
+    except ValueError as exc:
+        print(f"Error: {exc}")
+        raise typer.Exit(code=1) from exc
+
+
+def _local_queue() -> Any:
+    from asqav.local import LocalQueue
+
+    try:
+        return LocalQueue()
+    except PermissionError as exc:
+        print(f"Error: {exc}")
+        raise typer.Exit(code=1) from exc
+
+
+def _require_secure(url: str) -> None:
+    from asqav._http import require_secure_url
+
+    try:
+        require_secure_url(url)
+    except ValueError as exc:
+        print(f"Error: {exc}")
+        raise typer.Exit(code=1) from exc
 
 
 def _version_callback(value: bool) -> None:
@@ -151,7 +195,7 @@ def verify(
             raise typer.Exit(code=1) from exc
         print(f"Error: {exc}")
         raise typer.Exit(code=1) from exc
-    except AsqavError as exc:
+    except (AsqavError, ValueError) as exc:
         print(f"Error: {exc}")
         raise typer.Exit(code=1) from exc
     except (httpx.RequestError, urllib.error.URLError) as exc:
@@ -365,7 +409,7 @@ def verify_litellm_log(
     Prints ``verified N/N`` and exits non-zero if any receipt fails."""
     import json as json_mod
 
-    from asqav import APIError, strict_json, verify_signature
+    from asqav import AsqavError, strict_json, verify_signature
 
     try:
         with open(path) as fh:
@@ -395,7 +439,7 @@ def verify_litellm_log(
         total += 1
         try:
             result = verify_signature(sig_id)
-        except APIError as exc:
+        except (AsqavError, ValueError) as exc:
             failures.append(
                 {"line": lineno, "signature_id": sig_id, "reason": str(exc)}
             )
@@ -603,7 +647,7 @@ def sign(
     """Issue a Compliance Receipt via the cloud `/agents/{id}/sign` route.
     Mirrors :py:meth:`asqav.Agent.sign`; each flag maps 1:1 to a kwarg."""
     _init_sdk()
-    from asqav import Agent, APIError
+    from asqav import Agent
 
     action_obj = _load_json_arg(action_json, "action JSON") or {}
     policy_artefact_obj = _load_json_arg(policy_artefact, "policy artefact")
@@ -614,11 +658,8 @@ def sign(
         )
         raise typer.Exit(code=1)
 
-    try:
+    with _sdk_errors("Error fetching agent"):
         agent = Agent.get(agent_id)
-    except APIError as exc:
-        print(f"Error fetching agent: {exc}")
-        raise typer.Exit(code=1) from exc
 
     sign_kwargs = _build_sign_kwargs(
         compliance_mode=compliance_mode,
@@ -646,11 +687,8 @@ def sign(
             f"{agent.algorithm}. The cloud signs under the agent's algorithm."
         )
 
-    try:
+    with _sdk_errors("Error signing"):
         sig = agent.sign(action_type, context=context, **sign_kwargs)
-    except (APIError, ValueError) as exc:
-        print(f"Error signing: {exc}")
-        raise typer.Exit(code=1) from exc
 
     if output == "json":
         _print_sign_result_json(sig)
@@ -724,14 +762,10 @@ def replay(
 
         _init_sdk()
 
-        from asqav import APIError
         from asqav import replay as replay_api
 
-        try:
+        with _sdk_errors():
             timeline = replay_api(agent_id, session_id)
-        except APIError as exc:
-            print(f"Error: {exc}")
-            raise typer.Exit(code=1) from exc
 
     if output:
         timeline.to_file(output)
@@ -761,14 +795,7 @@ def _rows(data: Any) -> list[Any]:
 @agents_app.command("list")
 def agents_list() -> None:
     # List all agents for your organization.
-    api_key = resolve_api_key()
-    if not api_key:
-        print("Error: API key required. Run `asqav login` or set ASQAV_API_KEY.")
-        raise typer.Exit(code=1)
-
-    import asqav
-
-    asqav.init(api_key=api_key)
+    _init_sdk()
 
     from asqav.client._transport import _get
 
@@ -793,14 +820,9 @@ def agents_list() -> None:
 @agents_app.command("create")
 def agents_create(name: str = typer.Argument(help="Name for the new agent.")) -> None:
     # Create a new agent.
-    api_key = resolve_api_key()
-    if not api_key:
-        print("Error: API key required. Run `asqav login` or set ASQAV_API_KEY.")
-        raise typer.Exit(code=1)
+    _init_sdk()
 
     import asqav
-
-    asqav.init(api_key=api_key)
 
     try:
         agent = asqav.Agent.create(name)
@@ -820,14 +842,10 @@ def agents_revoke(
 ) -> None:
     # Revoke an agent's credentials. Irreversible.
     _init_sdk()
-    from asqav import Agent, APIError
+    from asqav import Agent
 
-    try:
-        agent = Agent.get(agent_id)
-        agent.revoke(reason=reason)
-    except APIError as exc:
-        print(f"Error: {exc}")
-        raise typer.Exit(code=1) from exc
+    with _sdk_errors():
+        Agent.get(agent_id).revoke(reason=reason)
     print(f"Revoked {agent_id}")
 
 
@@ -882,8 +900,9 @@ def sessions_end(
     _init_sdk()
     from asqav.client._transport import _patch
 
+    path = f"/sessions/{_seg(session_id)}"
     try:
-        _patch(f"/sessions/{session_id}", {"status": status})
+        _patch(path, {"status": status})
     except Exception as exc:
         print(f"Error: {exc}")
         raise typer.Exit(code=1) from exc
@@ -955,8 +974,9 @@ def policies_delete(policy_id: str = typer.Argument(help="Policy ID to delete.")
     _init_sdk()
     from asqav.client._transport import _delete
 
+    path = f"/policies/{_seg(policy_id)}"
     try:
-        _delete(f"/policies/{policy_id}")
+        _delete(path)
     except Exception as exc:
         print(f"Error: {exc}")
         raise typer.Exit(code=1) from exc
@@ -1036,8 +1056,9 @@ def webhooks_delete(webhook_id: str = typer.Argument(help="Webhook ID.")) -> Non
     _init_sdk()
     from asqav.client._transport import _delete
 
+    path = f"/alerts/webhooks/{_seg(webhook_id)}"
     try:
-        _delete(f"/alerts/webhooks/{webhook_id}")
+        _delete(path)
     except Exception as exc:
         print(f"Error: {exc}")
         raise typer.Exit(code=1) from exc
@@ -1055,7 +1076,9 @@ def _init_sdk() -> None:
     if not api_key:
         print("Error: API key required. Run `asqav login` or set ASQAV_API_KEY.")
         raise typer.Exit(code=1)
-    asqav.init(api_key=api_key)
+    # A base from an earlier init in this process must not get this key
+    with _sdk_errors():
+        asqav.init(api_key=api_key, base_url=resolve_api_base())
 
 
 @app.command()
@@ -1063,9 +1086,7 @@ def sync() -> None:
     # Sync local queue to the Asqav API.
     _init_sdk()
 
-    from asqav.local import LocalQueue
-
-    queue = LocalQueue()
+    queue = _local_queue()
     pending = queue.count()
 
     if pending == 0:
@@ -1098,9 +1119,7 @@ def sync() -> None:
 @queue_app.command("list")
 def queue_list() -> None:
     # List pending items in the local queue.
-    from asqav.local import LocalQueue
-
-    queue = LocalQueue()
+    queue = _local_queue()
     items = queue.list_pending()
 
     if not items:
@@ -1118,9 +1137,7 @@ def queue_list() -> None:
 @queue_app.command("count")
 def queue_count() -> None:
     # Show number of pending items in the local queue.
-    from asqav.local import LocalQueue
-
-    queue = LocalQueue()
+    queue = _local_queue()
     n = queue.count()
     print(f"{n} pending items.")
 
@@ -1546,6 +1563,7 @@ def init_cmd(
 def doctor() -> None:
     # Validate your governance setup.
     all_ok = True
+    api_base = resolve_api_base()
 
     # Check 1: API key
     api_key = resolve_api_key()
@@ -1562,15 +1580,17 @@ def doctor() -> None:
 
     typer.echo(
         typer.style("INFO", fg=typer.colors.BLUE, bold=True)
-        + f"  API base: {resolve_api_base()}"
+        + f"  API base: {api_base}"
     )
 
     # Check 2: API reachable
+    ready = False
     if api_key:
         import asqav
 
-        asqav.init(api_key=api_key)
         try:
+            asqav.init(api_key=api_key, base_url=api_base)
+            ready = True
             from asqav.client import health_check
 
             health_check()
@@ -1590,9 +1610,9 @@ def doctor() -> None:
             + "  API reachable (no key)"
         )
 
-    # Check 2b: force the stdlib fallback path (_urllib_request + _join_url) via
-    # /agents (only under the API prefix); /health passes with a broken join.
-    if api_key:
+    # Check 2b: probe the stdlib path on /agents, /health passes with a bad join
+    # A refused init keeps the default base, and the key must not go there
+    if ready:
         from asqav import client as _probe_mod
         from asqav.client import APIError as _APIError
 
@@ -1624,7 +1644,7 @@ def doctor() -> None:
     else:
         typer.echo(
             typer.style("SKIP", fg=typer.colors.YELLOW, bold=True)
-            + "  URL join probe (no key)"
+            + "  URL join probe (client not set up)"
         )
 
     # Check 3: API edge accepts this client (catches the Cloudflare 403/1010
@@ -1632,19 +1652,26 @@ def doctor() -> None:
     import urllib.error
     import urllib.request
 
-    from asqav import client as _client_mod
+    from asqav._http import open_no_redirect, require_secure_url
+    from asqav.client._transport import _join_url
 
-    edge_url = _client_mod._transport._join_url(_client_mod._transport._api_base, "/health")
-    edge_req = urllib.request.Request(
-        edge_url, headers={"User-Agent": USER_AGENT}, method="GET"
-    )
+    edge_url = _join_url(api_base, "/health")
     try:
-        with urllib.request.urlopen(edge_req, timeout=10):
-            pass
+        require_secure_url(edge_url)
+        edge_req = urllib.request.Request(
+            edge_url, headers={"User-Agent": USER_AGENT}, method="GET"
+        )
+        open_no_redirect(edge_req, timeout=10)
         typer.echo(
             typer.style("PASS", fg=typer.colors.GREEN, bold=True)
             + "  API edge accepts this client (sign path reachable)"
         )
+    except ValueError as exc:
+        typer.echo(
+            typer.style("FAIL", fg=typer.colors.RED, bold=True)
+            + f"  API edge probe refused: {exc}"
+        )
+        all_ok = False
     except urllib.error.HTTPError as exc:
         if exc.code == 403:
             typer.echo(
@@ -1690,9 +1717,7 @@ def queue_clear(
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation."),
 ) -> None:
     # Clear all pending items from the local queue.
-    from asqav.local import LocalQueue
-
-    queue = LocalQueue()
+    queue = _local_queue()
     n = queue.count()
 
     if n == 0:
@@ -1726,14 +1751,10 @@ def preflight(
     import json as json_mod
 
     _init_sdk()
-    from asqav import Agent, APIError
+    from asqav import Agent
 
-    try:
-        agent = Agent.get(agent_id)
-        result = agent.preflight(action_type)
-    except APIError as exc:
-        print(f"Error: {exc}")
-        raise typer.Exit(code=1) from exc
+    with _sdk_errors():
+        result = Agent.get(agent_id).preflight(action_type)
 
     if json_out:
         print(json_mod.dumps({
@@ -1781,7 +1802,8 @@ def budget_check(
     _init_sdk()
     from asqav import Agent, BudgetTracker
 
-    agent = Agent.get(agent_id)
+    with _sdk_errors():
+        agent = Agent.get(agent_id)
     tracker = BudgetTracker(agent, limit=limit, currency=currency)
     tracker._spend = float(current_spend)
     result = tracker.check(estimated_cost)
@@ -1825,16 +1847,13 @@ def budget_record(
     cumulative spend after the record, and the configured limit.
     """
     _init_sdk()
-    from asqav import Agent, APIError, BudgetTracker
+    from asqav import Agent, BudgetTracker
 
-    try:
+    with _sdk_errors():
         agent = Agent.get(agent_id)
         tracker = BudgetTracker(agent, limit=limit, currency=currency)
         tracker._spend = float(current_spend)
         sig = tracker.record(action_type, actual_cost=actual_cost)
-    except APIError as exc:
-        print(f"Error: {exc}")
-        raise typer.Exit(code=1) from exc
 
     typer.echo(f"signature_id: {sig.signature_id}")
     typer.echo(f"action_id:    {sig.action_id}")
@@ -1854,13 +1873,10 @@ def approve(
     import json as json_mod
 
     _init_sdk()
-    from asqav import APIError, approve_action
+    from asqav import approve_action
 
-    try:
+    with _sdk_errors():
         result = approve_action(session_id=session_id, entity_id=entity_id)
-    except APIError as exc:
-        print(f"Error: {exc}")
-        raise typer.Exit(code=1) from exc
 
     if json_out:
         print(json_mod.dumps({
@@ -2135,16 +2151,16 @@ def audit_pack_policy(
     import json as json_mod
 
     _init_sdk()
+    from asqav.client._sign_checks import _SHA256_HEX_RE
     from asqav.client._transport import _get
 
     if not digest.startswith("sha256:"):
-        if len(digest) == 64 and all(c in "0123456789abcdefABCDEF" for c in digest):
-            digest = "sha256:" + digest.lower()
-        else:
-            print(
-                "Error: digest must be `sha256:<64-hex>` or a bare 64-hex string."
-            )
-            raise typer.Exit(code=1)
+        digest = "sha256:" + digest.lower()
+    if not _SHA256_HEX_RE.fullmatch(digest):
+        print(
+            "Error: digest must be `sha256:<64-hex>` or a bare 64-hex string."
+        )
+        raise typer.Exit(code=1)
 
     try:
         data = _get(f"/audit-pack/policy/{digest}")
@@ -2397,8 +2413,9 @@ def payloads_erase(
     _init_sdk()
     from asqav.client._transport import _delete
 
+    path = f"/signatures/payloads/{_seg(signature_id)}"
     try:
-        _delete(f"/signatures/payloads/{signature_id}")
+        _delete(path)
     except Exception as exc:
         print(f"Error erasing payload: {exc}")
         raise typer.Exit(code=1) from exc
@@ -2431,10 +2448,12 @@ def _session_request(
         )
         raise typer.Exit(code=1)
 
+    from asqav._http import open_no_redirect
     from asqav.client._transport import _join_url
 
     base = resolve_api_base()
     url = _join_url(base, path)
+    _require_secure(url)
     body = json_mod.dumps(data).encode("utf-8") if data is not None else b"{}"
     req = urllib.request.Request(
         url,
@@ -2447,8 +2466,7 @@ def _session_request(
         data=body if method in {"POST", "PATCH", "PUT", "DELETE"} else None,
     )
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            raw = resp.read().decode("utf-8")
+        raw = open_no_redirect(req, timeout=30).decode("utf-8")
     except urllib.error.HTTPError as exc:
         try:
             detail = exc.read().decode("utf-8")
@@ -2501,7 +2519,7 @@ def org_halt(
     body: dict = {}
     if reason:
         body["reason"] = reason
-    out = _session_request("POST", f"/orgs/{org_id}/emergency-halt", body)
+    out = _session_request("POST", f"/orgs/{_seg(org_id)}/emergency-halt", body)
 
     print(f"Emergency halt RAISED for org {org_id}.")
     if isinstance(out, dict):
@@ -2521,7 +2539,7 @@ def org_resume(
     never gated by the halt flag, so an org can always lift its own halt
     (no self-lockout). Admin/owner-scoped via `ASQAV_SESSION_TOKEN`.
     """
-    out = _session_request("POST", f"/orgs/{org_id}/emergency-halt/deactivate", {})
+    out = _session_request("POST", f"/orgs/{_seg(org_id)}/emergency-halt/deactivate", {})
     print(f"Emergency halt LIFTED for org {org_id}. Signing resumes.")
     if isinstance(out, dict) and out.get("emergency_halt") is False:
         print("server confirms: emergency_halt=False")
@@ -2542,9 +2560,10 @@ def org_set_compliance_strict(
     _init_sdk()
     from asqav.client._transport import _patch
 
+    path = f"/orgs/{_seg(org_id)}"
     body = {"compliance_mode_strict": bool(enable)}
     try:
-        out = _patch(f"/orgs/{org_id}", body)
+        out = _patch(path, body)
     except Exception as exc:
         print(f"Error updating organization: {exc}")
         raise typer.Exit(code=1) from exc
@@ -2594,18 +2613,15 @@ def keys_generate(
         raise typer.Exit(code=1) from exc
 
     if out:
+        from asqav import _private_fs
+
         try:
-            with open(out, "wb") as f:
-                f.write(kp.private_key_pem)
+            _private_fs.write_private_file(out, kp.private_key_pem)
         except OSError as exc:
             print(f"Error writing key file: {exc}")
             raise typer.Exit(code=1) from exc
-        try:
-            os_module = __import__("os")
-            os_module.chmod(out, 0o600)
-        except Exception:
-            pass
-        print(f"Private key written to {out} (mode 0600).")
+        mode = " (mode 0600)" if _private_fs.POSIX_MODES else ""
+        print(f"Private key written to {out}{mode}.")
 
     print("--- public key ---")
     sys.stdout.write(kp.public_key_pem.decode("utf-8", errors="replace"))
@@ -2677,7 +2693,7 @@ def keys_revoke(
         if not ok:
             print("Cancelled.")
             raise typer.Exit()
-    out = _session_request("DELETE", f"/keys/{key_id}")
+    out = _session_request("DELETE", f"/keys/{_seg(key_id)}")
     print(f"Revoked API key {key_id}.")
     if isinstance(out, dict) and out.get("message"):
         print(out["message"])
@@ -2708,14 +2724,10 @@ def replay_verify_cmd(
     import json as json_mod
 
     _init_sdk()
-    from asqav import APIError
     from asqav import replay as replay_api
 
-    try:
+    with _sdk_errors("Error fetching timeline"):
         timeline = replay_api(agent_id, session_id)
-    except APIError as exc:
-        print(f"Error fetching timeline: {exc}")
-        raise typer.Exit(code=1) from exc
 
     timeline.verify_chain()
     chain_valid = bool(timeline.compliance_chain_valid)
@@ -2799,17 +2811,18 @@ def migrate_run(
 
     # `_post` cannot inject headers, so use urllib with X-Maintenance-Key.
     from asqav import init as _init
+    from asqav._http import open_no_redirect
+    from asqav.client._transport import _join_url
 
     api_key = resolve_api_key()
     if not api_key:
         print("Error: API key required. Run `asqav login` or set ASQAV_API_KEY.")
         raise typer.Exit(code=1)
-    _init(api_key=api_key)
-
-    from asqav.client._transport import _join_url
 
     base = resolve_api_base()
     url = _join_url(base, f"/maintenance/run-migration-{migration}")
+    _require_secure(url)
+    _init(api_key=api_key)
 
     import urllib.error
     import urllib.request
@@ -2826,8 +2839,7 @@ def migrate_run(
         data=b"{}",
     )
     try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            body = resp.read().decode("utf-8")
+        body = open_no_redirect(req, timeout=60).decode("utf-8")
     except urllib.error.HTTPError as exc:
         try:
             detail = exc.read().decode("utf-8")
@@ -2869,21 +2881,14 @@ def compliance_export(
     Run 'asqav compliance frameworks' to see valid framework keys.
     """
     _init_sdk()
-    from asqav import APIError
     from asqav.client import get_session_signatures
     from asqav.compliance import export_bundle
 
-    try:
+    with _sdk_errors("Error fetching signatures"):
         sigs = get_session_signatures(session)
-    except APIError as exc:
-        print(f"Error fetching signatures: {exc}")
-        raise typer.Exit(code=1) from exc
 
-    try:
+    with _sdk_errors():
         bundle = export_bundle(sigs, framework=framework)
-    except ValueError as exc:
-        print(f"Error: {exc}")
-        raise typer.Exit(code=1) from exc
 
     bundle.to_file(output)
     typer.echo(f"wrote {bundle.receipt_count} receipts to {output}")
@@ -3023,19 +3028,20 @@ def compliance_download(
 
     _init_sdk()
     from asqav import client as _client_mod
+    from asqav._http import open_no_redirect
 
     url = _client_mod._transport._join_url(
         _client_mod._transport._api_base,
-        f"/compliance-reports/{report_id}/download",
+        f"/compliance-reports/{_seg(report_id)}/download",
     )
+    _require_secure(url)
     req = urllib.request.Request(
         url,
         method="GET",
         headers={"X-API-Key": _client_mod._transport._api_key or "", "User-Agent": USER_AGENT},
     )
     try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            data = resp.read()
+        data = open_no_redirect(req, timeout=60)
     except urllib.error.HTTPError as exc:
         try:
             detail = exc.read().decode("utf-8")

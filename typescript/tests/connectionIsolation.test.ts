@@ -6,6 +6,7 @@ import {
   type InitOptions,
 } from "../src/index.js";
 import { canonicalizeAction } from "../src/canonicalize.js";
+import { answerAt } from "./helpers/jsonResponse.js";
 
 const tenants = {
   A: { apiKey: "fixture-key-A-not-a-credential", baseUrl: "https://tenant-a.invalid/api/v1" },
@@ -49,9 +50,9 @@ beforeEach(() => {
     const call: Call = { tenant, path: url.pathname, body: JSON.parse(String(options?.body ?? "{}")) };
     calls.push(call);
     await intercept?.(call);
-    if (url.pathname.endsWith("/policies")) return Response.json([]);
-    if (url.pathname.endsWith("/status")) return Response.json({ revoked: false, suspended: false });
-    return Response.json({ ...payload(tenant), ...signResponse,
+    if (url.pathname.endsWith("/policies")) return answerAt(url, []);
+    if (url.pathname.endsWith("/status")) return answerAt(url, { revoked: false, suspended: false });
+    return answerAt(url, { ...payload(tenant), ...signResponse,
       session_id: `ses_${tenant}`, status: "active", started_at: "2026-09-08" });
   });
 });

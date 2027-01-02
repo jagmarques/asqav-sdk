@@ -7,7 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 import socket
-from dataclasses import fields, replace
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any, Callable
 
@@ -19,6 +19,7 @@ import asqav
 from asqav import async_client, cli, strict_json
 from asqav.client import _models, _transport, _verify, _vocabulary
 from tests import fuzz_targets
+from tests._security_helpers import Resp, isolate_transport, make_async_agent, patch_opener
 from tests.test_client_hash_mode import _make_agent
 
 DEEP = "[" * 100_000 + "]" * 100_000
@@ -40,7 +41,7 @@ VERIFIED = {
     "algorithm": "ml-dsa-65",
     "signed_at": 1.0,
     "verified": True,
-    "verification_url": "http://stub.invalid/verify/sig_1",
+    "verification_url": "https://stub.invalid/verify/sig_1",
     "verification_detail": DETAIL,
     "execution_evidence": {"present": False, "label": "none"},
 }
@@ -68,10 +69,10 @@ class Server:
 def server(monkeypatch: pytest.MonkeyPatch) -> Server:
     server = Server()
     transport = httpx.MockTransport(server)
-    client = httpx.Client(transport=transport, base_url="http://stub.invalid")
+    client = httpx.Client(transport=transport, base_url="https://stub.invalid")
     real_async = httpx.AsyncClient
     monkeypatch.setattr(_transport, "_api_key", "stub")
-    monkeypatch.setattr(_transport, "_api_base", "http://stub.invalid")
+    monkeypatch.setattr(_transport, "_api_base", "https://stub.invalid")
     monkeypatch.setattr(_transport, "_client", client)
     monkeypatch.setattr(httpx, "get", lambda url, **_: client.get(url))
     monkeypatch.setattr(
@@ -94,8 +95,7 @@ def _agent() -> Any:
 
 
 def _async_agent() -> Any:
-    agent = _agent()
-    return async_client.AsyncAgent(**{f.name: getattr(agent, f.name) for f in fields(agent) if f.init})
+    return make_async_agent("agt_1")
 
 
 CALLS: dict[str, Callable[[], Any]] = {
@@ -132,7 +132,7 @@ CALLS: dict[str, Callable[[], Any]] = {
 def test_answer_of_the_wrong_shape_is_a_response_error(
     server: Server, name: str, body: str
 ) -> None:
-    if name in ("list_agents", "sign_batch") and body == '{"x": 1}':
+    if name == "list_agents" and body == '{"x": 1}':
         pytest.skip("an absent list is an empty one here")
     server.answer(body)
     assert isinstance(outcome(CALLS[name]), asqav.AsqavResponseError)
@@ -140,10 +140,47 @@ def test_answer_of_the_wrong_shape_is_a_response_error(
 
 @pytest.mark.parametrize("name", ["list_agents", "sign_batch"])
 def test_member_that_is_no_list_is_a_response_error(server: Server, name: str) -> None:
-    server.answer({})
-    assert outcome(CALLS[name]) == []
     server.answer({"agents": None, "signatures": None})
     assert isinstance(outcome(CALLS[name]), asqav.AsqavResponseError)
+
+
+def test_an_absent_agent_list_is_an_empty_one(server: Server) -> None:
+    server.answer({})
+    assert outcome(CALLS["list_agents"]) == []
+
+
+@pytest.mark.parametrize("name", CALLS)
+def test_negctl_redirect_with_a_valid_body_is_refused(server: Server, name: str) -> None:
+    server.answer(VERIFIED, 302)
+    error = outcome(CALLS[name])
+    assert isinstance(error, asqav.APIError)
+    assert error.status_code == 302
+
+
+@pytest.mark.parametrize("name", ["get_agent", "async get_agent"])
+def test_negctl_a_client_the_sdk_builds_follows_no_redirect(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    sent: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        sent.append(str(request.url))
+        if request.url.host == "other.test":
+            return httpx.Response(200, json={})
+        return httpx.Response(302, headers={"Location": "https://other.test/steal"})
+
+    transport = httpx.MockTransport(answer)
+    isolate_transport(monkeypatch)
+    monkeypatch.setattr(_transport, "_HTTPX_AVAILABLE", True)
+    for kind in ("Client", "AsyncClient"):
+        real = getattr(httpx, kind)
+        monkeypatch.setattr(
+            httpx, kind, lambda real=real, **options: real(transport=transport, **options)
+        )
+    _transport.init(api_key="stub", base_url="https://stub.invalid")
+    error = outcome(CALLS[name])
+    assert sent == ["https://stub.invalid/agents/agt_1"]
+    assert isinstance(error, asqav.APIError)
 
 
 @pytest.mark.parametrize("status", [200, 400, 502])
@@ -224,17 +261,13 @@ def test_preflight_does_not_clear_on_an_unknown_status(
 def test_urllib_route_maps_malformed_answers(
     monkeypatch: pytest.MonkeyPatch, server: Server
 ) -> None:
-    import io
-    import urllib.request
-
     monkeypatch.setattr(_transport, "_HTTPX_AVAILABLE", False)
     for body in (b"\xff", b"<html>", DEEP.encode()):
-        monkeypatch.setattr(urllib.request, "urlopen", lambda *_, **__: io.BytesIO(body))
+        patch_opener(monkeypatch, lambda request: Resp(body, request.full_url))
         assert isinstance(outcome(CALLS["verify_signature"]), asqav.AsqavResponseError)
         assert isinstance(outcome(CALLS["get_agent"]), asqav.AsqavResponseError)
-    monkeypatch.setattr(
-        urllib.request, "urlopen", lambda *_, **__: io.BytesIO(json.dumps(VERIFIED).encode())
-    )
+    good = json.dumps(VERIFIED).encode()
+    patch_opener(monkeypatch, lambda request: Resp(good, request.full_url))
     assert _verify.verify("sig_1")["verified"] is True
 
 
@@ -307,7 +340,7 @@ SIGNED = {
     "signature_id": "sig_1",
     "action_id": "act_1",
     "timestamp": 1.0,
-    "verification_url": "http://stub.invalid/verify/sig_1",
+    "verification_url": "https://stub.invalid/verify/sig_1",
 }
 YES_NO_CALLS: dict[str, tuple[Callable[[], Any], Any, Callable[[Any], Any]]] = {
     "approval": (CALLS["approve_action"], APPROVAL, lambda b: b),
