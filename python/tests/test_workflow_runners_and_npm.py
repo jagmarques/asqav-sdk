@@ -17,30 +17,147 @@ from tests.test_publish_runner_isolation import (
 
 OWN_LABELS = """'["self-hosted","hz-ci-light"]'"""
 PR_TRIGGERS = frozenset({"pull_request", "pull_request_target"})
-PIN = "npm install -g npm@11.5.1"
-PIN_STEP = {"run": PIN}
+PIN_STEP = {
+    "name": "Install the hash-checked npm",
+    "env": {
+        "NPM_VERSION": "11.21.3",
+        "NPM_SHA512": (
+            "5Cf+jE+XctbhH/zjOOqXC+ity7eec/Tkk4Ql38tf6w+1htp2wYPHmE4c1R1Es3DY227Ac14+SLrl"
+            "YJwkBicbTg=="
+        ),
+    },
+    "run": (
+        "set -euo pipefail\n"
+        'npm pack "npm@$NPM_VERSION" --pack-destination "$RUNNER_TEMP"\n'
+        'tarball="$RUNNER_TEMP/npm-$NPM_VERSION.tgz"\n'
+        'test "$(openssl dgst -sha512 -binary "$tarball" | openssl base64 -A)" = '
+        '"$NPM_SHA512"\n'
+        'npm install -g "$tarball"\n'
+    ),
+}
+PIN = PIN_STEP["run"]
+PACK_STEP = {
+    "name": "Pack the release tarball",
+    "id": "pack",
+    "working-directory": "typescript",
+    "run": (
+        "set -euo pipefail\n"
+        'tarball="$RUNNER_TEMP/$(npm pack --silent --ignore-scripts '
+        '--pack-destination "$RUNNER_TEMP")"\n'
+        'echo "tarball=$tarball" >> "$GITHUB_OUTPUT"\n'
+        'echo "sha256=$(openssl dgst -sha256 -r "$tarball" | cut -d \' \' -f 1)" >> '
+        '"$GITHUB_OUTPUT"\n'
+    ),
+}
+SBOM_STEP = {
+    "name": "Write the SBOM of the locked runtime dependencies",
+    "working-directory": "typescript",
+    "run": (
+        "set -euo pipefail\n"
+        "npm sbom --omit dev --sbom-format cyclonedx | node -e '\n"
+        '  const read = (from) => JSON.parse(require("fs").readFileSync(from, '
+        '"utf8"));\n'
+        "  const sbom = read(0);\n"
+        '  const { name } = read("package.json");\n'
+        '  if (!name) throw new Error("package.json has no name");\n'
+        "  sbom.metadata.component.name = name;\n"
+        "  console.log(JSON.stringify(sbom, null, 2));\n"
+        '\' > "$RUNNER_TEMP/sbom.cdx.json"\n'
+    ),
+}
+STAGE_STEP = {
+    "name": "Stage the attested tarball",
+    "env": {
+        "TARBALL": "${{ steps.pack.outputs.tarball }}",
+        "SHA256": "${{ steps.pack.outputs.sha256 }}",
+        "NODE_AUTH_TOKEN": "${{ secrets.NPM_STAGE_TOKEN }}",
+    },
+    "run": 'tools/stage-npm-tarball.sh "$TARBALL" "$SHA256"',
+}
 TS = "typescript"
+#: They call npm further down the script, where the prefix check does not look
+NPM_STEPS = (PACK_STEP, SBOM_STEP, STAGE_STEP)
 #: Every run step a publish job may have, matched as a whole mapping
 RUN_STEPS = (
-    {"run": "pip install build"},
-    {"run": "python -m build", "working-directory": "python"},
-    PIN_STEP,
-    {"run": "npm ci", "working-directory": TS},
-    {"run": "npm run build", "working-directory": TS},
     {
-        "run": "npm publish --access public",
-        "working-directory": TS,
-        "env": {"NODE_AUTH_TOKEN": "${{ secrets.NPM_TOKEN }}"},
+        "run": (
+            "python -m pip install --require-hashes --no-deps --only-binary=:all: \\\n"
+            "  -r tools/publish-build-requirements.txt\n"
+        ),
     },
+    {
+        "run": "python -m build --no-isolation",
+        "working-directory": "python",
+    },
+    {
+        "name": "Write the SBOM of the locked runtime dependencies",
+        "run": (
+            "uv export --project ./python --frozen --no-dev --preview-features "
+            "sbom-export \\\n"
+            "  --format cyclonedx1.5 -o python/sbom.cdx.json\n"
+        ),
+    },
+    {
+        "name": "Name the digests of the release files",
+        "id": "digests",
+        "working-directory": "python",
+        "run": (
+            "set -euo pipefail\n"
+            "sums=$(sha256sum dist/* sbom.cdx.json)\n"
+            'printf \'sha256sums<<END\\n%s\\nEND\\n\' "$sums" >> "$GITHUB_OUTPUT"\n'
+        ),
+    },
+    {
+        "run": (
+            "python -m pip install --require-hashes --no-deps --only-binary=:all: \\\n"
+            "  -r tools/pypi-upload-requirements.txt\n"
+        ),
+    },
+    {
+        "run": "python tools/pypi_release.py check release",
+    },
+    {
+        "run": "python tools/pypi_release.py upload release",
+    },
+    PIN_STEP,
+    {
+        "run": "npm ci",
+        "working-directory": "typescript",
+    },
+    {
+        "run": "npm run build",
+        "working-directory": "typescript",
+    },
+    PACK_STEP,
+    SBOM_STEP,
+    STAGE_STEP,
 )
 SETUP_NODE = "actions/setup-node"
 ACTIONS = frozenset(
-    {"actions/checkout", "actions/setup-python", SETUP_NODE, "pypa/gh-action-pypi-publish"}
+    {
+        "actions/checkout",
+        "actions/setup-python",
+        SETUP_NODE,
+        "actions/upload-artifact",
+        "actions/download-artifact",
+        "actions/attest",
+        "actions/attest-build-provenance",
+    }
 )
 #: Other keys, env and defaults among them, can change what a step runs
 #: YAML reads the "on" key as True
 WORKFLOW_KEYS = frozenset({"name", True, "concurrency", "permissions", "jobs"})
 JOB_KEYS = frozenset({"if", "runs-on", "timeout-minutes", "permissions", "environment", "steps"})
+#: The two Python jobs pass the digests on, each key with only this value
+JOB_EXTRAS = {
+    "build-python": {
+        "outputs": {"sha256sums": "${{ steps.digests.outputs.sha256sums }}"},
+    },
+    "publish-python": {
+        "needs": "build-python",
+        "env": {"SHA256SUMS": "${{ needs.build-python.outputs.sha256sums }}"},
+    },
+}
 
 
 def _runner_problems(text: str) -> list[str]:
@@ -101,7 +218,9 @@ def _is_permitted(step: dict) -> bool:
 
 
 def _runs_npm(step: dict) -> bool:
-    return step != PIN_STEP and step.get("run", "").startswith("npm ")
+    if step == PIN_STEP:
+        return False
+    return step in NPM_STEPS or step.get("run", "").startswith("npm ")
 
 
 def _pin_is_placed(steps: list[dict]) -> bool:
@@ -114,7 +233,12 @@ def _pin_is_placed(steps: list[dict]) -> bool:
 
 def _job_problems(name: str, job: dict) -> list[str]:
     steps = job.get("steps", [])
-    problems = [f"{name}: key {key}" for key in job if key not in JOB_KEYS]
+    extras = JOB_EXTRAS.get(name, {})
+    problems = [
+        f"{name}: key {key}"
+        for key, value in job.items()
+        if key not in JOB_KEYS and (key not in extras or value != extras[key])
+    ]
     problems += [
         f"{name}: step {number} is not permitted"
         for number, step in enumerate(steps)
@@ -151,7 +275,7 @@ def _publish_doc() -> dict:
 
 
 def _steps(doc: dict) -> list[dict]:
-    """Checkout, Node setup, pin, npm ci, build and publish, in that order."""
+    """Checkout, Node setup, pin, npm ci, build, pack, SBOM and stage in order."""
     return doc["jobs"][NPM_JOB]["steps"]
 
 
@@ -175,10 +299,21 @@ def _second_job_runs_a_variable(doc: dict) -> None:
         (lambda doc: doc.update(env=DRY_RUN), ["workflow: key env"]),
         (lambda doc: doc["jobs"][NPM_JOB].update(env=DRY_RUN), [f"{NPM_JOB}: key env"]),
         (_second_job_runs_a_variable, ["workflow: key env", "other: step 0 is not permitted"]),
+        (
+            lambda doc: _steps(doc)[2]["env"].update(NPM_VERSION="11.21.4"),
+            [_refused(2), UNPINNED],
+        ),
+        (
+            lambda doc: _steps(doc)[2]["env"].update(
+                NPM_SHA512=PIN_STEP["env"]["NPM_SHA512"].swapcase()
+            ),
+            [_refused(2), UNPINNED],
+        ),
     ],
     ids=[
         "setup-node after the pin", "pin behind a vertical tab", "workflow shell", "job shell",
         "dry run on the pin", "workflow dry run", "job dry run", "variable in a second job",
+        "another npm version", "another npm digest",
     ],
 )
 def test_NEGCTL_a_change_that_swaps_or_silences_npm_is_refused(
@@ -237,8 +372,14 @@ def test_a_pin_step_with_any_other_script_is_refused(script: str) -> None:
         lambda steps: steps.append(steps.pop(2)),
         lambda steps: steps.insert(2, steps[2]),
         lambda steps: steps.pop(2),
+        lambda steps: steps.insert(2, steps.pop(5)),
+        lambda steps: steps.insert(2, steps.pop(7)),
+        lambda steps: steps.insert(2, steps.pop(9)),
     ],
-    ids=["pin after publish", "same pin twice", "no pin"],
+    ids=[
+        "pin after publish", "same pin twice", "no pin",
+        "pin after pack", "pin after sbom", "pin after stage",
+    ],
 )
 def test_a_pin_that_is_not_once_before_npm_is_refused(
     change: Callable[[list[dict]], object]
@@ -248,7 +389,7 @@ def test_a_pin_that_is_not_once_before_npm_is_refused(
     assert _npm_problems(doc) == [UNPINNED]
 
 
-@pytest.mark.parametrize("number", [2, 5], ids=["pin", "publish"])
+@pytest.mark.parametrize("number", [2, 9], ids=["pin", "publish"])
 @pytest.mark.parametrize(
     ("key", "value"),
     [("if", "false"), ("continue-on-error", True), ("shell", "cat {0}"), ("working-directory", "x")],
@@ -261,7 +402,7 @@ def test_a_step_that_may_not_run_is_refused(number: int, key: str, value: object
 
 def test_a_pin_of_another_job_does_not_count() -> None:
     doc = _publish_doc()
-    doc["jobs"]["other"] = {"steps": [_steps(doc)[5]]}
+    doc["jobs"]["other"] = {"steps": [_steps(doc)[9]]}
     assert _npm_problems(doc) == ["other: npm runs without the one pin after Node setup"]
 
 
