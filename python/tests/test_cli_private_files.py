@@ -74,3 +74,23 @@ def test_a_queue_others_can_open_ends_the_command(
         result = CliRunner().invoke(app, argv, env=env)
     assert result.exit_code == 1, result.output
     assert f"Error: refusing queue dir {folder}: mode is 0755" in result.output
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [["queue", "count"], ["queue", "list"], ["queue", "clear", "--yes"], ["sync"]],
+    ids=" ".join,
+)
+@pytest.mark.parametrize("parts", [("sub", "..", "queue"), ("a-file",)], ids=["dots", "file"])
+def test_an_unusable_queue_path_ends_in_one_line(
+    monkeypatch, tmp_path: Path, argv: list[str], parts: tuple[str, ...]
+) -> None:
+    isolate_transport(monkeypatch)
+    monkeypatch.setattr(_transport, "_HTTPX_AVAILABLE", False)
+    (tmp_path / "a-file").write_text("not a folder")
+    env = {"ASQAV_API_KEY": "sk_test", "ASQAV_QUEUE_DIR": str(tmp_path.joinpath(*parts))}
+    result = CliRunner().invoke(app, argv, env=env)
+    assert isinstance(result.exception, SystemExit), repr(result.exception)
+    assert result.exit_code == 1
+    assert result.output.startswith("Error: "), result.output
+    assert result.output.count("\n") == 1, result.output

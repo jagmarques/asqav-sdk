@@ -6,28 +6,23 @@ import os
 import sys
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 from typer.testing import CliRunner
 
-from asqav import __version__
+from asqav import AsqavResponseError, AuthenticationError, __version__
 from asqav.cli import app
 from asqav.credentials import resolve_api_base
+from tests._security_helpers import Resp
 
 runner = CliRunner()
 
 
 def _answer_at_the_url_asked(mock_open: MagicMock, body: bytes = b"{}") -> None:
     """Each answer names the URL of its request, as urllib's does."""
-
-    def answer(request, **_kwargs) -> MagicMock:
-        response = MagicMock()
-        response.__enter__.return_value = response
-        response.read.return_value = body
-        response.geturl.return_value = request.full_url
-        return response
-
-    mock_open.side_effect = answer
+    mock_open.side_effect = lambda request, **_kw: Resp(body, request.full_url)
 
 
 # === Version ===
@@ -619,8 +614,10 @@ def test_doctor_url_join_broken_fails(
 
     mock_health.return_value = {"status": "ok"}
     mock_urllib_req.side_effect = APIError("HTTP Error 404: Not Found", 404)
+    _answer_at_the_url_asked(mock_urlopen)
     result = runner.invoke(app, ["doctor"], env={"ASQAV_API_KEY": "sk_test"})
     assert result.exit_code == 1
+    assert "API edge accepts this client" in result.output
     assert "URL join drops the API base path" in result.output
     assert "All checks passed" not in result.output
 
@@ -637,8 +634,10 @@ def test_doctor_api_unreachable(
     mock_urllib_req: MagicMock,
 ) -> None:
     mock_health.side_effect = Exception("Connection refused")
+    _answer_at_the_url_asked(mock_urlopen)
     result = runner.invoke(app, ["doctor"], env={"ASQAV_API_KEY": "sk_test"})
     assert result.exit_code == 1
+    assert "API edge accepts this client" in result.output
     assert "API unreachable" in result.output
     assert "Connection refused" in result.output
 
@@ -848,6 +847,22 @@ def test_budget_check_exhausted(mock_init: MagicMock, mock_get: MagicMock) -> No
     assert "budget_exhausted" in result.output
 
 
+    # A limit the tracker refuses ends in one line, not a traceback.
+@patch("asqav.Agent.get")
+@patch("asqav.init")
+def test_budget_check_negative_limit(mock_init: MagicMock, mock_get: MagicMock) -> None:
+    mock_get.return_value = MagicMock()
+    result = runner.invoke(
+        app,
+        ["budget", "check", "--agent-id", "agt_x", "--limit", "-1",
+         "--estimated-cost", "1"],
+        env={"ASQAV_API_KEY": "sk_test"},
+    )
+    assert isinstance(result.exception, SystemExit), repr(result.exception)
+    assert result.exit_code == 1
+    assert "Error: budget limit must be non-negative" in result.output
+
+
     # budget record signs a spend record and prints the signature_id.
 @patch("asqav.BudgetTracker.record")
 @patch("asqav.Agent.get")
@@ -1030,6 +1045,24 @@ def test_sessions_list_prints_rows(
     assert result.exit_code == 0
     assert "sess_1" in result.output
     assert "active" in result.output
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        AuthenticationError("bad key"),
+        AsqavResponseError("not a list", docs_url="https://docs.example.test"),
+    ],
+    ids=["auth", "shape"],
+)
+def test_sessions_list_failure_is_one_line(error: Exception) -> None:
+    with patch("asqav.init"), patch("asqav.list_sessions", side_effect=error):
+        result = runner.invoke(
+            app, ["sessions", "list"], env={"ASQAV_API_KEY": "sk_test"}
+        )
+    assert isinstance(result.exception, SystemExit), repr(result.exception)
+    assert result.exit_code == 1
+    assert result.output == f"Error: {error}\n"
 
 
 @patch("asqav.client._transport._patch")

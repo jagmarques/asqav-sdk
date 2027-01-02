@@ -846,8 +846,8 @@ def hook_code_authorship(
 
     import asqav
 
-    asqav.init(api_key=api_key, base_url=resolve_api_base())
     try:
+        asqav.init(api_key=api_key, base_url=resolve_api_base())
         result = submit_code_authorship(
             repo=repo,
             commit_sha=commit_sha,

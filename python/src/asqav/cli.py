@@ -89,7 +89,7 @@ def _local_queue() -> Any:
 
     try:
         return LocalQueue()
-    except PermissionError as exc:
+    except (OSError, ValueError) as exc:
         print(f"Error: {exc}")
         raise typer.Exit(code=1) from exc
 
@@ -868,18 +868,15 @@ def sessions_list(
 ) -> None:
     # List sessions for the current org.
     _init_sdk()
-    from asqav import APIError, list_sessions
+    from asqav import list_sessions
 
-    try:
-        kwargs: dict = {"limit": limit}
-        if status:
-            kwargs["status"] = status
-        if agent_id:
-            kwargs["agent_id"] = agent_id
+    kwargs: dict = {"limit": limit}
+    if status:
+        kwargs["status"] = status
+    if agent_id:
+        kwargs["agent_id"] = agent_id
+    with _sdk_errors():
         rows = list_sessions(**kwargs)
-    except APIError as exc:
-        print(f"Error: {exc}")
-        raise typer.Exit(code=1) from exc
 
     if not rows:
         print("No sessions found.")
@@ -1480,7 +1477,9 @@ def init_cmd(
         import asqav
 
         try:
-            agent = asqav.govern(api_key=key, agent_name="asqav-init-demo")
+            agent = asqav.govern(
+                api_key=key, agent_name="asqav-init-demo", base_url=resolve_api_base()
+            )
             sig = agent.sign("asqav:init-demo", {"label": "asqav init demo", "demo": True})
         except Exception as exc:
             typer.echo(f"\nDemo sign failed: {exc}")
@@ -1804,7 +1803,7 @@ def budget_check(
 
     with _sdk_errors():
         agent = Agent.get(agent_id)
-    tracker = BudgetTracker(agent, limit=limit, currency=currency)
+        tracker = BudgetTracker(agent, limit=limit, currency=currency)
     tracker._spend = float(current_spend)
     result = tracker.check(estimated_cost)
 
