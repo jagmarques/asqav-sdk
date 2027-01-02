@@ -173,3 +173,24 @@ async def test_async_countersign_posts_to_correct_path(mock_post: AsyncMock) -> 
     assert path == "/agents/agent_bob/countersign/sig_async"
     assert resp.co_signatures is not None
     assert resp.co_signatures[0]["agent_id"] == "agent_bob"
+
+
+@pytest.mark.asyncio
+async def test_async_countersign_returns_what_sync_countersign_returns() -> None:
+    row = {
+        "signature": "sig_bytes",
+        "signature_id": "sig_01",
+        "action_id": "act_01",
+        "timestamp": "2026-04-28T10:00:00Z",
+        "verification_url": "https://api.asqav.com/api/v1/verify/sig_01",
+        "payload": {"type": "protectmcp:decision"},
+        "anchors": [{"type": "rfc3161"}],
+        "receipt_type": "protectmcp:decision",
+    }
+    with patch("asqav.client._transport._post", return_value=row):
+        expected = _make_agent().countersign("sig_01")
+    with patch("asqav.async_client._async_post", new_callable=AsyncMock, return_value=row):
+        resp = await _make_async_agent().countersign("sig_01")
+    assert resp == expected
+    assert (resp.payload, resp.anchors) == (row["payload"], row["anchors"])
+    assert resp.receipt_type == row["receipt_type"]

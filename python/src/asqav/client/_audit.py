@@ -113,7 +113,11 @@ def export_audit_csv(
         path += "?" + "&".join(params)
 
     if _transport._HTTPX_AVAILABLE and _transport._client:
-        response = _transport._client.get(path)
+        try:
+            response = _transport._client.get(path)
+        except _transport.httpx.RequestError as exc:
+            url = _transport._join_url(_transport._api_base, path)
+            raise _connection_error(url, exc) from exc
         _transport._handle_response(response)
         return response.text
     else:

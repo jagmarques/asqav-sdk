@@ -25,13 +25,11 @@ from .client._common import _parse_timestamp
 from .client._errors import (
     _connection_error,
     _error_message,
-    optional_bool,
     require_asked_id,
     require_bool,
     require_field,
     require_object,
 )
-from .client._models import _parse_bitcoin_anchor
 from .client._transport import (
     _handle_response,
     _join_url,
@@ -297,27 +295,9 @@ class AsyncAgent:
             f"/agents/{_segment(self.agent_id)}/countersign/{_segment(signature_id)}",
             {},
         )
-        return SignatureResponse(
-            signature=require_field(data, "signature"),
-            signature_id=require_field(data, "signature_id"),
-            action_id=require_field(data, "action_id"),
-            timestamp=require_field(data, "timestamp"),
-            verification_url=require_field(data, "verification_url"),
-            algorithm=data.get("algorithm"),
-            chain_hash=data.get("chain_hash") or data.get("record_hash"),
-            rfc3161_tsa=(data.get("rfc3161_timestamp") or {}).get("tsa"),
-            rfc3161_serial=(data.get("rfc3161_timestamp") or {}).get("serial_number"),
-            policy_digest=data.get("policy_digest"),
-            policy_decision=data.get("policy_decision", "permit"),
-            authorization_ref=data.get("authorization_ref"),
-            bitcoin_anchor=_parse_bitcoin_anchor(data.get("bitcoin_anchor")),
-            required_co_signers=data.get("required_co_signers"),
-            co_signatures=data.get("co_signatures"),
-            countersign_url=data.get("countersign_url"),
-            user_intent_verified=optional_bool(data, "user_intent_verified"),
-        )
+        return _signature_response(data)
 
-        # Start a new session (async).
+    # Start a new session (async).
     async def start_session(self) -> SessionResponse:
         data = await _async_post("/sessions/", {"agent_id": self.agent_id})
 

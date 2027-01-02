@@ -159,6 +159,18 @@ def test_a_refused_init_keeps_the_settings_in_use(monkeypatch, bad, error_type) 
     assert _transport._api_base == HTTPS_BASE
 
 
+def test_csv_export_on_httpx_maps_a_network_fault(monkeypatch) -> None:
+    def unreachable(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection refused", request=request)
+
+    mock = httpx.MockTransport(unreachable)
+    monkeypatch.setattr(_transport, "_api_base", HTTPS_BASE)
+    monkeypatch.setattr(_transport, "_HTTPX_AVAILABLE", True)
+    monkeypatch.setattr(_transport, "_client", httpx.Client(base_url=HTTPS_BASE, transport=mock))
+    error = caught(export_audit_csv)
+    assert isinstance(error, AsqavConnectionError) and "/export/csv" in str(error)
+
+
 def test_csv_export_without_httpx_refuses_http_and_maps_a_network_fault(monkeypatch) -> None:
     def unreachable(request: urllib.request.Request) -> Resp:
         raise urllib.error.URLError("connection refused")
